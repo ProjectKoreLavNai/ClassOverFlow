@@ -47,12 +47,22 @@ async def check_database_connection() -> None:
                 "AND to_regprocedure('public.app_course_code_exists(text,integer)') IS NOT NULL "
                 "AND to_regprocedure('public.app_current_user_teaches_course(integer)') IS NOT NULL "
                 "AND to_regprocedure('public.app_current_user_enrolled_in_course(integer)') IS NOT NULL "
+                "AND to_regprocedure('public.audit_legacy_assignment_grade(integer,integer,numeric,text)') IS NOT NULL "
                 "AND to_regprocedure('public.current_app_user_id()') IS NOT NULL "
                 "AND to_regprocedure('public.current_app_user_role()') IS NOT NULL "
                 "AND to_regclass('public.token_revocations') IS NOT NULL "
                 "AND EXISTS (SELECT 1 FROM information_schema.columns "
                 "WHERE table_schema = 'public' AND table_name = 'courses' "
-                "AND column_name = 'marks_distribution')"
+                "AND column_name = 'marks_distribution') "
+                "AND EXISTS (SELECT 1 FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'assignments' "
+                "AND column_name = 'status') "
+                "AND EXISTS (SELECT 1 FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'submissions' "
+                "AND column_name = 'wax_seal_token') "
+                "AND EXISTS (SELECT 1 FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'files' "
+                "AND column_name = 'sha256_hash')"
             )
         )
         if not result.scalar_one():

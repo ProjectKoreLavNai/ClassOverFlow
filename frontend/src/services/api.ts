@@ -77,9 +77,52 @@ export interface BackendGradebook {
 
 export interface BackendAssignment {
   assignment_id: number;
+  course_id?: number;
   title: string;
+  description?: string | null;
   deadline: string | null;
   total_marks: number;
+  status?: string;
+  attachments?: BackendAssignmentFile[];
+  submission?: {
+    submission_id: number | null;
+    status: 'UNSUBMITTED' | 'SUBMITTED' | 'GRADED' | null;
+    submitted_at?: string | null;
+    sha256_hash?: string | null;
+    wax_seal_token?: string | null;
+    wax_seal_signature_valid?: boolean;
+    marks_obtained?: number | null;
+    feedback?: string | null;
+    files?: BackendAssignmentFile[];
+  } | null;
+}
+
+export interface BackendAssignmentFile {
+  file_id: number;
+  file_name: string;
+  file_size: number;
+  mime_type: string;
+  sha256_hash?: string | null;
+}
+
+export interface BackendSubmission {
+  submission_id: number | null;
+  assignment_id: number;
+  student_id: number;
+  full_name?: string;
+  username?: string;
+  status: 'UNSUBMITTED' | 'SUBMITTED' | 'GRADED';
+  submitted_at?: string | null;
+  sha256_hash?: string | null;
+  wax_seal_token?: string | null;
+  wax_seal_signature_valid?: boolean;
+  legacy_override_available?: boolean;
+  files?: BackendAssignmentFile[];
+  file_id?: number | null;
+  file_name?: string | null;
+  file_size?: number | null;
+  marks_obtained?: number | null;
+  feedback?: string | null;
 }
 
 export interface BackendCourseMember {
@@ -281,6 +324,21 @@ class ApiClient {
     }
   }
 
+  private async requestBlob(endpoint: string): Promise<Blob> {
+    const headers = new Headers();
+    const currentToken = this.getToken();
+    if (currentToken) {
+      headers.set('Authorization', `Bearer ${currentToken}`);
+    }
+    const response = await fetch(`${API_BASE_URL}${endpoint}`, { headers });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      const detail = data.detail || data.error || response.statusText || 'Unable to download file';
+      throw new ApiError(detail, response.status, data);
+    }
+    return response.blob();
+  }
+
   // --- Health Checks ---
   public async checkHealth(): Promise<{ status: string }> {
     return this.request<{ status: string }>('/health/live');
@@ -467,6 +525,109 @@ class ApiClient {
       `/api/v1/courses/${courseId}/upcoming`
     );
     return res.data;
+  }
+
+  public async listCourseAssignments(courseId: number): Promise<BackendAssignment[]> {
+    const res = await this.request<{ data: BackendAssignment[] }>(
+      `/api/v1/courses/${courseId}/assignments`
+    );
+    return res.data;
+  }
+
+  public async createAssignment(
+    courseId: number,
+    payload: { title: string; description?: string | null; deadline: string; total_marks: number }
+  ): Promise<BackendAssignment> {
+    const res = await this.request<{ data: BackendAssignment }>(
+      `/api/v1/courses/${courseId}/assignments`,
+      { method: 'POST', body: JSON.stringify({ ...payload, course_id: courseId }) }
+    );
+    return res.data;
+  }
+
+  public async updateAssignment(
+    assignmentId: number,
+    payload: {
+      title?: string;
+      description?: string | null;
+      deadline?: string;
+      total_marks?: number;
+      status?: 'DRAFT' | 'PUBLISHED' | 'CLOSED' | 'ARCHIVED';
+    }
+  ): Promise<BackendAssignment> {
+    const res = await this.request<{ data: BackendAssignment }>(
+      `/api/v1/assignments/${assignmentId}`,
+      { method: 'PATCH', body: JSON.stringify(payload) }
+    );
+    return res.data;
+  }
+
+  public async uploadAssignmentSubmission(
+    assignmentId: number,
+    files: File[]
+  ): Promise<Record<string, unknown>> {
+    const form = new FormData();
+    files.forEach((file) => form.append('files', file));
+    const res = await this.request<{ data: Record<string, unknown> }>(
+      `/api/v1/assignments/${assignmentId}/submissions`,
+      { method: 'POST', body: form }
+    );
+    return res.data;
+  }
+
+  public async uploadAssignmentAttachments(
+    assignmentId: number,
+    files: File[]
+  ): Promise<BackendAssignmentFile[]> {
+    const form = new FormData();
+    files.forEach((file) => form.append('files', file));
+    const res = await this.request<{ data: BackendAssignmentFile[] }>(
+      `/api/v1/assignments/${assignmentId}/attachments`,
+      { method: 'POST', body: form }
+    );
+    return res.data;
+  }
+
+  public async downloadAssignmentAttachment(assignmentId: number, fileId: number): Promise<Blob> {
+    return this.requestBlob(`/api/v1/assignments/${assignmentId}/attachments/${fileId}`);
+  }
+
+  public async updateSubmission(
+    submissionId: number,
+    payload: {
+      action?: 'submit' | 'unsubmit';
+      marks_obtained?: number;
+      feedback?: string;
+      legacy_override?: boolean;
+      legacy_override_reason?: string;
+    }
+  ): Promise<BackendSubmission> {
+    const res = await this.request<{ data: BackendSubmission }>(
+      `/api/v1/submissions/${submissionId}`,
+      { method: 'PATCH', body: JSON.stringify(payload) }
+    );
+    return res.data;
+  }
+
+  public async listAssignmentSubmissions(assignmentId: number): Promise<BackendSubmission[]> {
+    const res = await this.request<{ data: BackendSubmission[] }>(
+      `/api/v1/assignments/${assignmentId}/submissions`
+    );
+    return res.data;
+  }
+
+  public async downloadSubmission(submissionId: number): Promise<Blob> {
+    return this.requestBlob(`/api/v1/submissions/${submissionId}/file`);
+  }
+
+  public async downloadSubmissionFile(submissionId: number, fileId: number): Promise<Blob> {
+    return this.requestBlob(`/api/v1/submissions/${submissionId}/files/${fileId}`);
+  }
+
+  public async deleteSubmissionFile(submissionId: number, fileId: number): Promise<void> {
+    await this.request(`/api/v1/submissions/${submissionId}/files/${fileId}`, {
+      method: 'DELETE',
+    });
   }
 
   public async joinCourse(classCode: string): Promise<{ course_id: number; role: string }> {

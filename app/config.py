@@ -26,6 +26,12 @@ class Settings(BaseSettings):
     db_echo: bool = False
     db_pool_min_size: int = 5
     db_pool_max_size: int = 20
+    supabase_url: str | None = None
+    supabase_service_role_key: str | None = None
+    submission_max_file_size_bytes: int = 10 * 1024 * 1024
+    submission_max_pdf_pages: int = 10
+    assignment_max_upload_files: int = 5
+    assignment_max_total_file_size_bytes: int = 10 * 1024 * 1024
 
     @field_validator("jwt_secret_key")
     @classmethod
