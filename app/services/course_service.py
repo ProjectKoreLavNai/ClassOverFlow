@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
 import secrets
 
+import bcrypt
 from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -45,26 +47,59 @@ class CourseService:
             repository = CourseRepository(session)
             courses = await repository.list_for_user(user)
             if user["role"] in ("teacher", "admin"):
-                dirty = False
                 for course in courses:
-                    fixed_code = CourseService.get_course_class_code(course)
-                    course["class_code"] = fixed_code
-                    cid = course["course_id"]
-                    if cid not in _synced_course_codes:
-                        matched = await repository.find_by_class_code(fixed_code)
-                        if matched != cid:
-                            code_hash = await repository.hash_class_code(fixed_code)
-                            await repository.update_class_code_hash(cid, code_hash)
-                            dirty = True
-                        _synced_course_codes.add(cid)
-                if dirty:
-                    await session.commit()
+                    course["class_code"] = CourseService.get_course_class_code(course)
+                await CourseService._sync_class_code_hashes(courses, repository, session)
             return courses
         return [
             CourseService._serialize(course, user)
             for course in InMemoryStore.courses.values()
             if CourseService._can_access(course, user)
         ]
+
+    @staticmethod
+    async def _sync_class_code_hashes(
+        courses: list[dict],
+        repository: CourseRepository,
+        session: AsyncSession,
+    ) -> None:
+        """Make each course's stored class_code_hash match its displayed class code.
+
+        Fetches all unsynced hashes in one query and checks each course only against its
+        own hash, in Python. The old approach called app_find_course_by_code per course,
+        and that function runs bcrypt against every row of the courses table, so a cold
+        course list cost courses x total-courses bcrypt runs plus one round trip each.
+        """
+        pending = {
+            course["course_id"]: course["class_code"]
+            for course in courses
+            if course["course_id"] not in _synced_course_codes
+        }
+        if not pending:
+            return
+        stored_hashes = await repository.get_class_code_hashes(list(pending))
+
+        def find_mismatches() -> list[int]:
+            mismatched = []
+            for course_id, class_code in pending.items():
+                stored = stored_hashes.get(course_id)
+                try:
+                    matches = bool(stored) and bcrypt.checkpw(
+                        class_code.encode("utf-8"), stored.encode("utf-8")
+                    )
+                except ValueError:
+                    matches = False
+                if not matches:
+                    mismatched.append(course_id)
+            return mismatched
+
+        mismatched = await asyncio.to_thread(find_mismatches)
+        for course_id in mismatched:
+            code_hash = await repository.hash_class_code(pending[course_id])
+            await repository.update_class_code_hash(course_id, code_hash)
+        if mismatched:
+            await session.commit()
+        _synced_course_codes.update(pending)
 
     @staticmethod
     async def create_course(

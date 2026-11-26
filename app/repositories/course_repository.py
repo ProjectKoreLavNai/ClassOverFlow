@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -109,6 +109,20 @@ class CourseRepository:
             {"course_code": course_code, "exclude_id": exclude_id},
         )
         return bool(result.scalar_one())
+
+    async def get_class_code_hashes(self, course_ids: list[int]) -> dict[int, str | None]:
+        if not course_ids:
+            return {}
+        # Expanding IN (...) with scalar params, not ANY(:array): asyncpg introspects array
+        # types on each new connection, which costs several extra round trips.
+        result = await self.session.execute(
+            text(
+                "SELECT course_id, class_code_hash FROM public.courses "
+                "WHERE course_id IN :course_ids"
+            ).bindparams(bindparam("course_ids", expanding=True)),
+            {"course_ids": course_ids},
+        )
+        return {row.course_id: row.class_code_hash for row in result}
 
     async def hash_class_code(self, class_code: str) -> str:
         result = await self.session.execute(
