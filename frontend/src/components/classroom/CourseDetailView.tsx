@@ -6,6 +6,7 @@ import {
   Sliders
 } from 'lucide-react';
 import { CourseBlueprint } from '../../patterns/prototype/CoursePrototype';
+import { CourseStreamingToggle } from './CourseStreamingToggle';
 import { ClassroomAcademicFacade } from '../../patterns/facade/ClassroomAcademicFacade';
 import type { CourseAnnouncement } from '../../patterns/facade/ClassroomAcademicFacade';
 import { JoinCourseModal } from './JoinCourseModal';
@@ -1109,24 +1110,30 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
       {activeTab === 'stream' && (
         <div className="stream">
 
-          {/* Left Column: Upcoming Deadlines */}
-          <aside className="panel" aria-labelledby="upcoming-title">
-            <h2 id="upcoming-title" className="panel-title" style={{ marginBottom: '4px' }}>Upcoming</h2>
-            {dataError && <p className="notice notice-negative" role="alert">{dataError}</p>}
-            <ul className="rows">
-              {upcoming.map((item) => (
-                <li key={item.assignment_id} className="row" style={{ minHeight: '56px' }}>
-                  <div className="row-main">
-                    <span className="row-title">{item.title}</span>
-                    <span className="row-meta">
-                      Due {item.deadline ? new Date(item.deadline).toLocaleString() : 'No deadline'} · {item.total_marks} marks
-                    </span>
-                  </div>
-                </li>
-              ))}
-              {upcoming.length === 0 && <li className="row muted">No upcoming coursework.</li>}
-            </ul>
-          </aside>
+          {/* Left Column: Upcoming Deadlines & External Streaming */}
+          <div className="stack">
+            <aside className="panel" aria-labelledby="upcoming-title">
+              <h2 id="upcoming-title" className="panel-title" style={{ marginBottom: '4px' }}>Upcoming</h2>
+              {dataError && <p className="notice notice-negative" role="alert">{dataError}</p>}
+              <ul className="rows">
+                {upcoming.map((item) => (
+                  <li key={item.assignment_id} className="row" style={{ minHeight: '56px' }}>
+                    <div className="row-main">
+                      <span className="row-title">{item.title}</span>
+                      <span className="row-meta">
+                        Due {item.deadline ? new Date(item.deadline).toLocaleString() : 'No deadline'} · {item.total_marks} marks
+                      </span>
+                    </div>
+                  </li>
+                ))}
+                {upcoming.length === 0 && <li className="row muted">No upcoming coursework.</li>}
+              </ul>
+            </aside>
+
+            {isLearner && course.courseId && (
+              <CourseStreamingToggle courseId={course.courseId} />
+            )}
+          </div>
 
           {/* Right Column: Announcements Feed */}
           <div className="stack">

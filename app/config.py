@@ -32,6 +32,11 @@ class Settings(BaseSettings):
     submission_max_pdf_pages: int = 10
     assignment_max_upload_files: int = 5
     assignment_max_total_file_size_bytes: int = 10 * 1024 * 1024
+    streaming_encryption_key: str | None = None
+    streaming_retry_delay_seconds: int = 3
+    streaming_max_retries: int = 3
+    streaming_circuit_failure_threshold: int = 3
+    streaming_circuit_cooldown_seconds: int = 30
 
     @field_validator("jwt_secret_key")
     @classmethod

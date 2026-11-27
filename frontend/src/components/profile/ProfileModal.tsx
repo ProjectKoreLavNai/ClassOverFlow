@@ -15,6 +15,7 @@ import {
   Save
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { StreamingConnectionsCard } from './StreamingConnectionsCard';
 
 interface Props {
   isOpen: boolean;
@@ -280,6 +281,10 @@ export const ProfileModal: React.FC<Props> = ({ isOpen, onClose }) => {
               </div>
             )}
           </div>
+        )}
+
+        {(session.role === 'student' || session.role === 'cr') && (
+          <StreamingConnectionsCard />
         )}
 
         {/* Authorized Features Section */}

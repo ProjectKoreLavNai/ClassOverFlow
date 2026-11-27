@@ -286,7 +286,9 @@ class AssignmentService:
             )
             row = result.mappings().one()
             await session.commit()
-            return AssignmentService.serialize_assignment(dict(row), None)
+            serialized = AssignmentService.serialize_assignment(dict(row), None)
+            await AssignmentService._stream_published_assignment(dict(row), user, session)
+            return serialized
         except IntegrityError as exc:
             await session.rollback()
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment could not be created") from exc
@@ -353,7 +355,41 @@ class AssignmentService:
         )
         saved = updated.mappings().one()
         await session.commit()
+        if row["status"] != "PUBLISHED" and saved["status"] == "PUBLISHED":
+            await AssignmentService._stream_published_assignment(dict(saved), user, session)
         return AssignmentService.serialize_assignment(dict(saved))
+
+    @staticmethod
+    async def _stream_published_assignment(
+        assignment: dict,
+        author: dict,
+        session: AsyncSession,
+    ) -> None:
+        try:
+            from app.repositories.streaming_repository import StreamingRepository
+            from app.services.streaming.payload_factory import StreamingEvent
+            from app.services.streaming.service import StreamingService
+
+            course_id = assignment["course_id"]
+            course = await StreamingRepository(session).get_course_summary(course_id)
+            course_code = (course or {}).get("course_code") or f"COURSE-{course_id}"
+            course_name = (course or {}).get("course_name") or course_code
+            event = StreamingEvent(
+                course_id=course_id,
+                course_code=course_code,
+                course_name=course_name,
+                event_type="ASSIGNMENT_PUBLISHED",
+                reference_id=assignment.get("assignment_id"),
+                title=assignment["title"],
+                content=assignment.get("description") or "A new assignment has been published.",
+                author_name=author.get("email", "Instructor"),
+                triggered_by_user=author.get("user_id"),
+                deadline=assignment.get("deadline"),
+                total_marks=str(assignment.get("total_marks")) if assignment.get("total_marks") is not None else None,
+            )
+            await StreamingService.stream_course_event(event, author=author, session=session)
+        except Exception as exc:
+            logger.warning("Failed to stream assignment %s: %s", assignment.get("assignment_id"), exc)
 
     @staticmethod
     async def list_assignments(course_id: int, user: dict, session: AsyncSession | None) -> list[dict]:

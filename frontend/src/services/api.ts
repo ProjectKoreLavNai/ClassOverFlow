@@ -809,6 +809,73 @@ class ApiClient {
       method: 'DELETE',
     });
   }
+
+  // --- External Streaming ---
+  public async listStreamingPlatforms(): Promise<StreamingPlatformStatus[]> {
+    const res = await this.request<{ data: StreamingPlatformStatus[] }>('/api/v1/streaming/platforms');
+    return res.data;
+  }
+
+  public async upsertStreamingPlatform(
+    platformName: string,
+    payload: { destination_id?: string; is_enabled: boolean }
+  ): Promise<StreamingPlatformStatus> {
+    const res = await this.request<{ data: StreamingPlatformStatus }>(`/api/v1/streaming/platforms/${platformName}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    return res.data;
+  }
+
+  public async deleteStreamingPlatform(platformName: string): Promise<void> {
+    await this.request(`/api/v1/streaming/platforms/${platformName}`, {
+      method: 'DELETE',
+    });
+  }
+
+  public async testStreamingPlatform(platformName: string): Promise<{ platform_name: string; delivered: boolean; detail: string }> {
+    const res = await this.request<{ data: { platform_name: string; delivered: boolean; detail: string } }>(
+      `/api/v1/streaming/platforms/${platformName}/test`,
+      { method: 'POST' }
+    );
+    return res.data;
+  }
+
+  public async listCourseStreamingPreferences(courseId: number): Promise<CourseStreamingPreference[]> {
+    const res = await this.request<{ data: CourseStreamingPreference[] }>(`/api/v1/courses/${courseId}/streaming-preferences`);
+    return res.data;
+  }
+
+  public async updateCourseStreamingPreference(
+    courseId: number,
+    payload: { platform_name: string; is_enabled: boolean }
+  ): Promise<CourseStreamingPreference> {
+    const res = await this.request<{ data: CourseStreamingPreference }>(`/api/v1/courses/${courseId}/streaming-preferences`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    return res.data;
+  }
+}
+
+export interface StreamingPlatformStatus {
+  platform_name: 'DISCORD' | 'TELEGRAM' | 'WHATSAPP' | 'MESSENGER' | 'EMAIL';
+  label: string;
+  supported: boolean;
+  coming_soon: boolean;
+  is_configured: boolean;
+  is_enabled: boolean;
+  masked_destination?: string | null;
+  updated_at?: string | null;
+}
+
+export interface CourseStreamingPreference {
+  platform_name: 'DISCORD' | 'TELEGRAM' | 'WHATSAPP' | 'MESSENGER' | 'EMAIL';
+  label: string;
+  supported: boolean;
+  coming_soon: boolean;
+  is_connected: boolean;
+  is_enabled: boolean;
 }
 
 export const api = new ApiClient();

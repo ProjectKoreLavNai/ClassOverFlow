@@ -1,0 +1,538 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+from fastapi import HTTPException, status
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import settings
+from app.db.connection import AsyncSessionLocal
+from app.repositories.in_memory_store import InMemoryStore
+from app.repositories.streaming_repository import StreamingRepository
+from app.schemas.streaming import (
+    CourseStreamingPreferenceItem,
+    CourseStreamingPreferenceUpdate,
+    PlatformStatusResponse,
+    PlatformTestResponse,
+    PlatformUpsertRequest,
+)
+from app.services.course_service import CourseService
+from app.services.streaming.adapters import NotificationAdapter, build_default_adapters
+from app.services.streaming.circuit_breaker import CircuitBreaker
+from app.services.streaming.payload_factory import StreamingEvent, get_payload_factory
+from app.services.streaming.security import (
+    decrypt_destination,
+    encrypt_destination,
+    mask_destination,
+    validate_platform_destination,
+)
+
+logger = logging.getLogger(__name__)
+
+PLATFORM_CATALOG: list[dict] = [
+    {"platform_name": "DISCORD", "label": "Discord", "supported": True, "coming_soon": False},
+    {"platform_name": "TELEGRAM", "label": "Telegram", "supported": False, "coming_soon": True},
+    {"platform_name": "WHATSAPP", "label": "WhatsApp", "supported": False, "coming_soon": True},
+    {"platform_name": "MESSENGER", "label": "Messenger", "supported": False, "coming_soon": True},
+]
+_PLATFORM_META = {item["platform_name"]: item for item in PLATFORM_CATALOG}
+
+# In-memory fallback stores when STORAGE_BACKEND=memory
+_MEMORY_USER_PLATFORMS: dict[tuple[int, str], dict] = {}
+_MEMORY_COURSE_PREFS: dict[tuple[int, int, str], bool] = {}
+
+
+@dataclass(frozen=True)
+class DispatchTarget:
+    notification_id: int | None
+    platform_name: str
+    destination_url: str
+
+
+class NotificationDispatcher:
+    """Handles async delivery with Circuit Breaker and 3-second retry queue."""
+
+    def __init__(
+        self,
+        adapters: dict[str, NotificationAdapter] | None = None,
+        circuit_breaker: CircuitBreaker | None = None,
+        retry_delay_seconds: float | None = None,
+        max_retries: int | None = None,
+    ):
+        self.adapters = adapters or build_default_adapters()
+        self.circuit_breaker = circuit_breaker or CircuitBreaker(
+            failure_threshold=settings.streaming_circuit_failure_threshold,
+            cooldown_seconds=settings.streaming_circuit_cooldown_seconds,
+        )
+        self.retry_delay_seconds = (
+            settings.streaming_retry_delay_seconds
+            if retry_delay_seconds is None
+            else retry_delay_seconds
+        )
+        self.max_retries = settings.streaming_max_retries if max_retries is None else max_retries
+
+    async def dispatch_single(
+        self,
+        target: DispatchTarget,
+        payload: dict,
+        *,
+        rls_user_id: int | None = None,
+        rls_user_role: str | None = None,
+    ) -> bool:
+        adapter = self.adapters.get(target.platform_name.upper())
+        if adapter is None:
+            await self._persist_status(target.notification_id, "FAILED", 0, None, rls_user_id, rls_user_role)
+            return False
+
+        for attempt in range(self.max_retries + 1):
+            if not self.circuit_breaker.allow_request(target.platform_name):
+                logger.warning("Circuit OPEN for %s; queuing retry", target.platform_name)
+                if attempt < self.max_retries:
+                    next_retry = datetime.now(timezone.utc) + timedelta(seconds=self.retry_delay_seconds)
+                    await self._persist_status(
+                        target.notification_id, "RETRYING", attempt + 1, next_retry, rls_user_id, rls_user_role
+                    )
+                    await asyncio.sleep(self.retry_delay_seconds)
+                    continue
+                await self._persist_status(
+                    target.notification_id, "FAILED", attempt, None, rls_user_id, rls_user_role
+                )
+                return False
+
+            result = await adapter.send(target.destination_url, payload)
+            if result.success:
+                self.circuit_breaker.record_success(target.platform_name)
+                await self._persist_status(
+                    target.notification_id, "SENT", attempt, None, rls_user_id, rls_user_role
+                )
+                return True
+
+            self.circuit_breaker.record_failure(target.platform_name)
+            if not result.retryable or attempt >= self.max_retries:
+                logger.warning(
+                    "Notification %s to %s failed permanently: %s",
+                    target.notification_id,
+                    target.platform_name,
+                    result.error,
+                )
+                await self._persist_status(
+                    target.notification_id, "FAILED", attempt, None, rls_user_id, rls_user_role
+                )
+                return False
+
+            next_retry = datetime.now(timezone.utc) + timedelta(seconds=self.retry_delay_seconds)
+            await self._persist_status(
+                target.notification_id, "RETRYING", attempt + 1, next_retry, rls_user_id, rls_user_role
+            )
+            await asyncio.sleep(self.retry_delay_seconds)
+
+        return False
+
+    async def dispatch_many(
+        self,
+        targets: list[DispatchTarget],
+        payloads_by_platform: dict[str, dict],
+        *,
+        rls_user_id: int | None = None,
+        rls_user_role: str | None = None,
+    ) -> None:
+        tasks = [
+            self.dispatch_single(
+                target,
+                payloads_by_platform[target.platform_name],
+                rls_user_id=rls_user_id,
+                rls_user_role=rls_user_role,
+            )
+            for target in targets
+            if target.platform_name in payloads_by_platform
+        ]
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    @staticmethod
+    async def _persist_status(
+        notification_id: int | None,
+        new_status: str,
+        retry_count: int,
+        next_retry_at: datetime | None,
+        rls_user_id: int | None,
+        rls_user_role: str | None,
+    ) -> None:
+        if notification_id is None or settings.storage_backend != "database":
+            return
+        try:
+            async with AsyncSessionLocal() as bg_session:
+                if rls_user_id is not None and rls_user_role:
+                    await bg_session.execute(
+                        text(
+                            "SELECT set_config('app.current_user_id', :uid, true), "
+                            "set_config('app.current_user_role', :role, true)"
+                        ),
+                        {"uid": str(rls_user_id), "role": rls_user_role.upper()},
+                    )
+                await StreamingRepository(bg_session).update_notification_status(
+                    notification_id=notification_id,
+                    status=new_status,
+                    retry_count=retry_count,
+                    next_retry_at=next_retry_at,
+                )
+                await bg_session.commit()
+        except Exception as exc:
+            logger.warning("Failed to update notification_queue status for %s: %s", notification_id, exc)
+
+
+_default_dispatcher = NotificationDispatcher()
+
+
+def get_notification_dispatcher() -> NotificationDispatcher:
+    """Dependency Injection provider for NotificationDispatcher."""
+    return _default_dispatcher
+
+
+class StreamingService:
+    @staticmethod
+    def _require_student_or_cr(user: dict) -> int:
+        if user.get("role") not in ("student", "cr"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only students and CRs can configure personal streaming platforms",
+            )
+        user_id = user.get("user_id")
+        if not isinstance(user_id, int) or user_id < 1:
+            user_id = 1
+        return user_id
+
+    @staticmethod
+    def _validate_platform_name(platform_name: str, *, require_active: bool = False) -> str:
+        upper = platform_name.strip().upper()
+        meta = _PLATFORM_META.get(upper)
+        if meta is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Unknown platform '{platform_name}'",
+            )
+        if require_active and not meta["supported"]:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"{meta['label']} streaming is coming soon.",
+            )
+        return upper
+
+    @staticmethod
+    async def list_platforms(user: dict, session: AsyncSession | None = None) -> list[PlatformStatusResponse]:
+        student_id = StreamingService._require_student_or_cr(user)
+        if session is not None:
+            rows = await StreamingRepository(session).list_user_platforms(student_id)
+        else:
+            rows = [
+                row
+                for (sid, _), row in _MEMORY_USER_PLATFORMS.items()
+                if sid == student_id
+            ]
+        by_name = {row["platform_name"].upper(): row for row in rows}
+
+        results: list[PlatformStatusResponse] = []
+        for meta in PLATFORM_CATALOG:
+            row = by_name.get(meta["platform_name"])
+            results.append(
+                PlatformStatusResponse(
+                    platform_name=meta["platform_name"],
+                    label=meta["label"],
+                    supported=meta["supported"],
+                    coming_soon=meta["coming_soon"],
+                    is_configured=row is not None,
+                    is_enabled=bool(row["is_enabled"]) if row else False,
+                    masked_destination=(
+                        mask_destination(meta["platform_name"], row["destination_id"])
+                        if row is not None
+                        else None
+                    ),
+                    updated_at=row.get("created_at") if row else None,
+                )
+            )
+        return results
+
+    @staticmethod
+    async def upsert_platform(
+        platform_name: str,
+        payload: PlatformUpsertRequest,
+        user: dict,
+        session: AsyncSession | None = None,
+    ) -> PlatformStatusResponse:
+        student_id = StreamingService._require_student_or_cr(user)
+        upper = StreamingService._validate_platform_name(platform_name, require_active=True)
+
+        existing = (
+            await StreamingRepository(session).get_user_platform(student_id, upper)
+            if session is not None
+            else _MEMORY_USER_PLATFORMS.get((student_id, upper))
+        )
+
+        if payload.destination_id is not None:
+            validated = validate_platform_destination(upper, payload.destination_id)
+            encrypted = encrypt_destination(validated)
+        elif existing is not None:
+            encrypted = existing["destination_id"]
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="destination_id is required when connecting a platform for the first time",
+            )
+
+        if session is not None:
+            saved = await StreamingRepository(session).upsert_user_platform(
+                student_id=student_id,
+                platform_name=upper,
+                destination_id=encrypted,
+                is_enabled=payload.is_enabled,
+            )
+            await session.commit()
+        else:
+            saved = {
+                "platform_id": 1,
+                "student_id": student_id,
+                "platform_name": upper,
+                "destination_id": encrypted,
+                "is_enabled": payload.is_enabled,
+                "created_at": datetime.now(timezone.utc),
+            }
+            _MEMORY_USER_PLATFORMS[(student_id, upper)] = saved
+
+        meta = _PLATFORM_META[upper]
+        return PlatformStatusResponse(
+            platform_name=upper,
+            label=meta["label"],
+            supported=meta["supported"],
+            coming_soon=meta["coming_soon"],
+            is_configured=True,
+            is_enabled=bool(saved["is_enabled"]),
+            masked_destination=mask_destination(upper, saved["destination_id"]),
+            updated_at=saved.get("created_at"),
+        )
+
+    @staticmethod
+    async def delete_platform(
+        platform_name: str,
+        user: dict,
+        session: AsyncSession | None = None,
+    ) -> None:
+        student_id = StreamingService._require_student_or_cr(user)
+        upper = StreamingService._validate_platform_name(platform_name, require_active=True)
+        if session is not None:
+            deleted = await StreamingRepository(session).delete_user_platform(student_id, upper)
+            if not deleted:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Platform connection not found")
+            await session.commit()
+            return
+        if _MEMORY_USER_PLATFORMS.pop((student_id, upper), None) is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Platform connection not found")
+
+    @staticmethod
+    async def test_platform(
+        platform_name: str,
+        user: dict,
+        dispatcher: NotificationDispatcher,
+        session: AsyncSession | None = None,
+    ) -> PlatformTestResponse:
+        student_id = StreamingService._require_student_or_cr(user)
+        upper = StreamingService._validate_platform_name(platform_name, require_active=True)
+
+        row = (
+            await StreamingRepository(session).get_user_platform(student_id, upper)
+            if session is not None
+            else _MEMORY_USER_PLATFORMS.get((student_id, upper))
+        )
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"{upper} is not connected yet. Save your webhook URL first.",
+            )
+
+        plaintext_url = decrypt_destination(row["destination_id"])
+        event = StreamingEvent(
+            course_id=0,
+            course_code="TEST",
+            course_name="Connection Verification",
+            event_type="TEST_PING",
+            reference_id=None,
+            title="ClassOverFlow Discord Streaming Connected!",
+            content="You will now receive course announcements and published assignment alerts here.",
+            author_name=user.get("email", "Student"),
+        )
+        payload = get_payload_factory(upper).build_payload(event)
+        adapter = dispatcher.adapters.get(upper)
+        if adapter is None:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported platform")
+        result = await adapter.send(plaintext_url, payload)
+        if not result.success:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=result.error or "Failed to deliver test message",
+            )
+        return PlatformTestResponse(
+            platform_name=upper,
+            delivered=True,
+            detail="Test notification delivered to your Discord channel.",
+        )
+
+    @staticmethod
+    async def list_course_preferences(
+        course_id: int,
+        user: dict,
+        session: AsyncSession | None = None,
+    ) -> list[CourseStreamingPreferenceItem]:
+        student_id = StreamingService._require_student_or_cr(user)
+        await CourseService.require_course_access(course_id, user, session)
+
+        if session is not None:
+            repo = StreamingRepository(session)
+            platforms = await repo.list_user_platforms(student_id)
+            prefs = await repo.list_course_preferences(course_id, student_id)
+        else:
+            platforms = [row for (sid, _), row in _MEMORY_USER_PLATFORMS.items() if sid == student_id]
+            prefs = [
+                {"platform_name": pname, "is_enabled": enabled}
+                for (cid, sid, pname), enabled in _MEMORY_COURSE_PREFS.items()
+                if cid == course_id and sid == student_id
+            ]
+
+        connected_map = {p["platform_name"].upper(): bool(p["is_enabled"]) for p in platforms}
+        pref_map = {p["platform_name"].upper(): bool(p["is_enabled"]) for p in prefs}
+
+        return [
+            CourseStreamingPreferenceItem(
+                platform_name=meta["platform_name"],
+                label=meta["label"],
+                supported=meta["supported"],
+                coming_soon=meta["coming_soon"],
+                is_connected=connected_map.get(meta["platform_name"], False),
+                is_enabled=pref_map.get(meta["platform_name"], False),
+            )
+            for meta in PLATFORM_CATALOG
+        ]
+
+    @staticmethod
+    async def update_course_preference(
+        course_id: int,
+        payload: CourseStreamingPreferenceUpdate,
+        user: dict,
+        session: AsyncSession | None = None,
+    ) -> CourseStreamingPreferenceItem:
+        student_id = StreamingService._require_student_or_cr(user)
+        await CourseService.require_course_access(course_id, user, session)
+        upper = StreamingService._validate_platform_name(payload.platform_name, require_active=True)
+
+        if session is not None:
+            repo = StreamingRepository(session)
+            platform_row = await repo.get_user_platform(student_id, upper)
+            if payload.is_enabled and (platform_row is None or not platform_row["is_enabled"]):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Connect and enable Discord in your Profile before enabling it for a course.",
+                )
+            await repo.upsert_course_preference(
+                course_id=course_id,
+                student_id=student_id,
+                platform_name=upper,
+                is_enabled=payload.is_enabled,
+            )
+            await session.commit()
+            is_connected = platform_row is not None and bool(platform_row["is_enabled"])
+        else:
+            platform_row = _MEMORY_USER_PLATFORMS.get((student_id, upper))
+            if payload.is_enabled and (platform_row is None or not platform_row["is_enabled"]):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Connect and enable Discord in your Profile before enabling it for a course.",
+                )
+            _MEMORY_COURSE_PREFS[(course_id, student_id, upper)] = payload.is_enabled
+            is_connected = platform_row is not None and bool(platform_row["is_enabled"])
+
+        meta = _PLATFORM_META[upper]
+        return CourseStreamingPreferenceItem(
+            platform_name=upper,
+            label=meta["label"],
+            supported=meta["supported"],
+            coming_soon=meta["coming_soon"],
+            is_connected=is_connected,
+            is_enabled=payload.is_enabled,
+        )
+
+    @staticmethod
+    async def stream_course_event(
+        event: StreamingEvent,
+        *,
+        author: dict,
+        session: AsyncSession | None = None,
+        dispatcher: NotificationDispatcher | None = None,
+    ) -> int:
+        """Enqueue and asynchronously dispatch an announcement or assignment event."""
+        active_dispatcher = dispatcher or get_notification_dispatcher()
+        targets: list[DispatchTarget] = []
+        payloads_by_platform: dict[str, dict] = {}
+
+        if session is not None:
+            repo = StreamingRepository(session)
+            raw_targets = await repo.list_course_streaming_targets(event.course_id)
+            for row in raw_targets:
+                pname = row["platform_name"].upper()
+                if not _PLATFORM_META.get(pname, {}).get("supported"):
+                    continue
+                try:
+                    plaintext_url = decrypt_destination(row["destination_id"])
+                except ValueError:
+                    continue
+
+                if pname not in payloads_by_platform:
+                    payloads_by_platform[pname] = get_payload_factory(pname).build_payload(event)
+
+                notification_id = await repo.enqueue_notification(
+                    course_id=event.course_id,
+                    triggered_by_user=event.triggered_by_user,
+                    event_type=event.event_type,
+                    reference_id=event.reference_id,
+                    message_payload=json.dumps(payloads_by_platform[pname]),
+                    target_platform=pname,
+                    destination_id=row["destination_id"],
+                )
+                targets.append(
+                    DispatchTarget(
+                        notification_id=notification_id,
+                        platform_name=pname,
+                        destination_url=plaintext_url,
+                    )
+                )
+            if targets:
+                await session.commit()
+        else:
+            for (cid, sid, pname), pref_enabled in _MEMORY_COURSE_PREFS.items():
+                if cid != event.course_id or not pref_enabled:
+                    continue
+                platform_row = _MEMORY_USER_PLATFORMS.get((sid, pname))
+                if not platform_row or not platform_row.get("is_enabled"):
+                    continue
+                if pname not in payloads_by_platform:
+                    payloads_by_platform[pname] = get_payload_factory(pname).build_payload(event)
+                targets.append(
+                    DispatchTarget(
+                        notification_id=None,
+                        platform_name=pname,
+                        destination_url=decrypt_destination(platform_row["destination_id"]),
+                    )
+                )
+
+        if targets:
+            asyncio.create_task(
+                active_dispatcher.dispatch_many(
+                    targets,
+                    payloads_by_platform,
+                    rls_user_id=author.get("user_id"),
+                    rls_user_role=author.get("role"),
+                )
+            )
+        return len(targets)

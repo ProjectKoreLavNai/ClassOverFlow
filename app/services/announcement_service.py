@@ -1,12 +1,19 @@
 from __future__ import annotations
 
+import logging
+
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.repositories.announcement_repository import AnnouncementRepository
 from app.repositories.in_memory_store import InMemoryStore
+from app.repositories.streaming_repository import StreamingRepository
 from app.schemas.announcement import AnnouncementCreate, AnnouncementUpdate
 from app.services.course_service import CourseService
+from app.services.streaming.payload_factory import StreamingEvent
+from app.services.streaming.service import StreamingService
+
+logger = logging.getLogger(__name__)
 
 
 class AnnouncementService:
@@ -26,6 +33,7 @@ class AnnouncementService:
                 content=payload.content,
             )
             await session.commit()
+            await AnnouncementService._stream_announcement(announcement, author, session)
             return announcement
 
         announcement_id = max(InMemoryStore.announcements.keys(), default=0) + 1
@@ -37,7 +45,37 @@ class AnnouncementService:
             "author_email": author["email"],
         }
         InMemoryStore.announcements[announcement_id] = announcement
+        await AnnouncementService._stream_announcement(announcement, author, None)
         return announcement
+
+    @staticmethod
+    async def _stream_announcement(
+        announcement: dict,
+        author: dict,
+        session: AsyncSession | None,
+    ) -> None:
+        try:
+            course_id = announcement["course_id"]
+            if session is not None:
+                course = await StreamingRepository(session).get_course_summary(course_id)
+            else:
+                course = InMemoryStore.courses.get(course_id)
+            course_code = (course or {}).get("course_code") or f"COURSE-{course_id}"
+            course_name = (course or {}).get("course_name") or course_code
+            event = StreamingEvent(
+                course_id=course_id,
+                course_code=course_code,
+                course_name=course_name,
+                event_type="ANNOUNCEMENT",
+                reference_id=announcement.get("announcement_id"),
+                title=announcement["title"],
+                content=announcement["content"],
+                author_name=author.get("email", "Instructor"),
+                triggered_by_user=author.get("user_id"),
+            )
+            await StreamingService.stream_course_event(event, author=author, session=session)
+        except Exception as exc:
+            logger.warning("Failed to stream announcement %s: %s", announcement.get("announcement_id"), exc)
 
     @staticmethod
     async def list_announcements(
