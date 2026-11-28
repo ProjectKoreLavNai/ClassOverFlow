@@ -20,24 +20,29 @@ from app.schemas.streaming import (
     PlatformStatusResponse,
     PlatformTestResponse,
     PlatformUpsertRequest,
+    WhatsAppOtpRequest,
+    WhatsAppOtpResponse,
 )
 from app.services.course_service import CourseService
 from app.services.streaming.adapters import NotificationAdapter, build_default_adapters
 from app.services.streaming.circuit_breaker import CircuitBreaker
 from app.services.streaming.payload_factory import StreamingEvent, get_payload_factory
 from app.services.streaming.security import (
+    create_whatsapp_otp_challenge,
     decrypt_destination,
     encrypt_destination,
     mask_destination,
+    mask_plaintext_destination,
     validate_platform_destination,
+    verify_whatsapp_otp_challenge,
 )
 
 logger = logging.getLogger(__name__)
 
 PLATFORM_CATALOG: list[dict] = [
     {"platform_name": "DISCORD", "label": "Discord", "supported": True, "coming_soon": False},
+    {"platform_name": "WHATSAPP", "label": "WhatsApp", "supported": True, "coming_soon": False},
     {"platform_name": "TELEGRAM", "label": "Telegram", "supported": False, "coming_soon": True},
-    {"platform_name": "WHATSAPP", "label": "WhatsApp", "supported": False, "coming_soon": True},
     {"platform_name": "MESSENGER", "label": "Messenger", "supported": False, "coming_soon": True},
 ]
 _PLATFORM_META = {item["platform_name"]: item for item in PLATFORM_CATALOG}
@@ -275,12 +280,24 @@ class StreamingService:
 
         if payload.destination_id is not None:
             validated = validate_platform_destination(upper, payload.destination_id)
+            if upper == "WHATSAPP":
+                if not payload.otp_code or not payload.verification_token:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail="Verify your WhatsApp number with the 6-digit OTP code before saving.",
+                    )
+                verify_whatsapp_otp_challenge(
+                    student_id,
+                    validated,
+                    payload.otp_code,
+                    payload.verification_token,
+                )
             encrypted = encrypt_destination(validated)
         elif existing is not None:
             encrypted = existing["destination_id"]
         else:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="destination_id is required when connecting a platform for the first time",
             )
 
@@ -333,6 +350,46 @@ class StreamingService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Platform connection not found")
 
     @staticmethod
+    async def request_whatsapp_otp(
+        payload: WhatsAppOtpRequest,
+        user: dict,
+        dispatcher: NotificationDispatcher,
+    ) -> WhatsAppOtpResponse:
+        student_id = StreamingService._require_student_or_cr(user)
+        normalized_phone = validate_platform_destination("WHATSAPP", payload.destination_id)
+        otp_code, verification_token = create_whatsapp_otp_challenge(student_id, normalized_phone)
+
+        event = StreamingEvent(
+            course_id=0,
+            course_code="VERIFY",
+            course_name="WhatsApp Verification",
+            event_type="OTP_VERIFICATION",
+            reference_id=None,
+            title="Verify WhatsApp Streaming",
+            content=otp_code,
+            author_name=user.get("email", "Student"),
+        )
+        message_payload = get_payload_factory("WHATSAPP").build_payload(event)
+        adapter = dispatcher.adapters.get("WHATSAPP")
+        if adapter is None:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="WhatsApp adapter unavailable")
+
+        result = await adapter.send(normalized_phone, message_payload)
+        if not result.success:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=result.error or "Failed to send WhatsApp OTP code",
+            )
+
+        masked = mask_plaintext_destination("WHATSAPP", normalized_phone)
+        return WhatsAppOtpResponse(
+            masked_destination=masked,
+            verification_token=verification_token,
+            expires_in_seconds=max(60, settings.whatsapp_otp_ttl_seconds),
+            detail=f"6-digit verification code sent to {masked}.",
+        )
+
+    @staticmethod
     async def test_platform(
         platform_name: str,
         user: dict,
@@ -350,17 +407,18 @@ class StreamingService:
         if row is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"{upper} is not connected yet. Save your webhook URL first.",
+                detail=f"{upper} is not connected yet. Connect it first.",
             )
 
-        plaintext_url = decrypt_destination(row["destination_id"])
+        meta = _PLATFORM_META[upper]
+        plaintext_dest = decrypt_destination(row["destination_id"])
         event = StreamingEvent(
             course_id=0,
             course_code="TEST",
             course_name="Connection Verification",
             event_type="TEST_PING",
             reference_id=None,
-            title="ClassOverFlow Discord Streaming Connected!",
+            title=f"ClassOverFlow {meta['label']} Streaming Connected!",
             content="You will now receive course announcements and published assignment alerts here.",
             author_name=user.get("email", "Student"),
         )
@@ -368,7 +426,7 @@ class StreamingService:
         adapter = dispatcher.adapters.get(upper)
         if adapter is None:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported platform")
-        result = await adapter.send(plaintext_url, payload)
+        result = await adapter.send(plaintext_dest, payload)
         if not result.success:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
@@ -377,7 +435,7 @@ class StreamingService:
         return PlatformTestResponse(
             platform_name=upper,
             delivered=True,
-            detail="Test notification delivered to your Discord channel.",
+            detail=f"Test notification delivered to your {meta['label']}.",
         )
 
     @staticmethod
@@ -431,9 +489,10 @@ class StreamingService:
             repo = StreamingRepository(session)
             platform_row = await repo.get_user_platform(student_id, upper)
             if payload.is_enabled and (platform_row is None or not platform_row["is_enabled"]):
+                label = _PLATFORM_META[upper]["label"]
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Connect and enable Discord in your Profile before enabling it for a course.",
+                    detail=f"Connect and enable {label} in your Profile before enabling it for a course.",
                 )
             await repo.upsert_course_preference(
                 course_id=course_id,
@@ -446,9 +505,10 @@ class StreamingService:
         else:
             platform_row = _MEMORY_USER_PLATFORMS.get((student_id, upper))
             if payload.is_enabled and (platform_row is None or not platform_row["is_enabled"]):
+                label = _PLATFORM_META[upper]["label"]
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Connect and enable Discord in your Profile before enabling it for a course.",
+                    detail=f"Connect and enable {label} in your Profile before enabling it for a course.",
                 )
             _MEMORY_COURSE_PREFS[(course_id, student_id, upper)] = payload.is_enabled
             is_connected = platform_row is not None and bool(platform_row["is_enabled"])

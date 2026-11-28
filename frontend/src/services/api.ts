@@ -818,11 +818,24 @@ class ApiClient {
 
   public async upsertStreamingPlatform(
     platformName: string,
-    payload: { destination_id?: string; is_enabled: boolean }
+    payload: {
+      destination_id?: string;
+      is_enabled: boolean;
+      otp_code?: string;
+      verification_token?: string;
+    }
   ): Promise<StreamingPlatformStatus> {
     const res = await this.request<{ data: StreamingPlatformStatus }>(`/api/v1/streaming/platforms/${platformName}`, {
       method: 'PUT',
       body: JSON.stringify(payload),
+    });
+    return res.data;
+  }
+
+  public async requestWhatsAppOtp(destinationId: string): Promise<WhatsAppOtpResponse> {
+    const res = await this.request<{ data: WhatsAppOtpResponse }>('/api/v1/streaming/platforms/WHATSAPP/otp', {
+      method: 'POST',
+      body: JSON.stringify({ destination_id: destinationId }),
     });
     return res.data;
   }
@@ -876,6 +889,14 @@ export interface CourseStreamingPreference {
   coming_soon: boolean;
   is_connected: boolean;
   is_enabled: boolean;
+}
+
+export interface WhatsAppOtpResponse {
+  platform_name: 'WHATSAPP';
+  masked_destination: string;
+  verification_token: string;
+  expires_in_seconds: number;
+  detail: string;
 }
 
 export const api = new ApiClient();

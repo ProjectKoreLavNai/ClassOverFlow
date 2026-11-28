@@ -2,6 +2,7 @@ import asyncio
 import os
 from datetime import datetime, timezone
 
+import httpx
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -9,12 +10,21 @@ from fastapi.testclient import TestClient
 os.environ.setdefault("STORAGE_BACKEND", "memory")
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-for-streaming-unit-tests-32bytes")
 
+from app.config import settings  # noqa: E402
 from app.main import app  # noqa: E402
 from app.core.security import create_access_token  # noqa: E402
 from app.repositories.in_memory_store import InMemoryStore  # noqa: E402
-from app.services.streaming.adapters import DeliveryResult, NotificationAdapter  # noqa: E402
+from app.services.streaming.adapters import (  # noqa: E402
+    DeliveryResult,
+    NotificationAdapter,
+    WhatsAppCloudAdapter,
+)
 from app.services.streaming.circuit_breaker import CircuitBreaker  # noqa: E402
-from app.services.streaming.payload_factory import DiscordPayloadFactory, StreamingEvent  # noqa: E402
+from app.services.streaming.payload_factory import (  # noqa: E402
+    DiscordPayloadFactory,
+    StreamingEvent,
+    WhatsAppPayloadFactory,
+)
 from app.services.streaming.security import (  # noqa: E402
     decrypt_destination,
     encrypt_destination,
@@ -189,5 +199,206 @@ def test_streaming_api_flow_with_mock_adapter():
         course_prefs = {p["platform_name"]: p for p in resp.json()["data"]}
         assert course_prefs["DISCORD"]["is_enabled"] is True
         assert course_prefs["DISCORD"]["is_connected"] is True
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_whatsapp_validation_encryption_masking_and_payload_factory():
+    normalized = validate_platform_destination("WHATSAPP", " +880 1712-345678 ")
+    assert normalized == "+8801712345678"
+
+    encrypted = encrypt_destination(normalized)
+    assert encrypted != normalized
+    assert "8801712345678" not in encrypted
+    assert decrypt_destination(encrypted) == normalized
+    assert mask_destination("WHATSAPP", encrypted) == "+880••••5678"
+
+    with pytest.raises(HTTPException) as exc:
+        validate_platform_destination("WHATSAPP", "01712345678")
+    assert exc.value.status_code == 422
+
+    factory = WhatsAppPayloadFactory()
+    ann_payload = factory.build_payload(
+        StreamingEvent(
+            course_id=1,
+            course_code="CSE-3102",
+            course_name="Software Engineering Lab",
+            event_type="ANNOUNCEMENT",
+            reference_id=11,
+            title="Lab Quiz Tomorrow",
+            content="Bring your laptop.",
+            author_name="gojo.teacher@university.edu",
+        )
+    )
+    assert ann_payload["messaging_product"] == "whatsapp"
+    assert ann_payload["type"] == "text"
+    assert "[CSE-3102] Lab Quiz Tomorrow" in ann_payload["text"]["body"]
+
+    assign_payload = factory.build_payload(
+        StreamingEvent(
+            course_id=1,
+            course_code="CSE-3102",
+            course_name="Software Engineering Lab",
+            event_type="ASSIGNMENT_PUBLISHED",
+            reference_id=22,
+            title="Design Patterns Report",
+            content="Upload PDF.",
+            author_name="gojo.teacher@university.edu",
+            deadline=datetime(2026, 12, 5, 15, 30, tzinfo=timezone.utc),
+            total_marks="30",
+        )
+    )
+    assert "New Assignment Published" in assign_payload["text"]["body"]
+    assert "Total Marks: 30" in assign_payload["text"]["body"]
+
+
+def test_whatsapp_cloud_adapter_sends_and_handles_meta_errors(monkeypatch):
+    monkeypatch.setattr(settings, "whatsapp_access_token", "meta-test-token")
+    monkeypatch.setattr(settings, "whatsapp_phone_number_id", "9988776655")
+    monkeypatch.setattr(settings, "whatsapp_api_version", "v21.0")
+    monkeypatch.setattr(settings, "whatsapp_template_name", None)
+
+    captured = {}
+
+    def handle_success(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["auth"] = request.headers.get("authorization")
+        captured["body"] = request.read().decode("utf-8")
+        return httpx.Response(200, json={"messages": [{"id": "wamid.123"}]})
+
+    original_async_client = httpx.AsyncClient
+
+    class PatchedClient(original_async_client):
+        def __init__(self, *args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(handle_success)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", PatchedClient)
+
+    adapter = WhatsAppCloudAdapter()
+    payload = WhatsAppPayloadFactory().build_payload(
+        StreamingEvent(
+            course_id=1,
+            course_code="CSE-3102",
+            course_name="SE Lab",
+            event_type="ANNOUNCEMENT",
+            reference_id=1,
+            title="Notice",
+            content="Class at 10 AM",
+            author_name="Prof",
+        )
+    )
+    res = asyncio.run(adapter.send("+8801712345678", payload))
+    assert res.success is True
+    assert captured["url"] == "https://graph.facebook.com/v21.0/9988776655/messages"
+    assert captured["auth"] == "Bearer meta-test-token"
+    assert '"to":"8801712345678"' in captured["body"].replace(" ", "")
+
+    class AllowlistErrorClient(original_async_client):
+        def __init__(self, *args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(
+                lambda req: httpx.Response(
+                    400,
+                    json={"error": {"code": 131030, "message": "Recipient not in allowed list"}},
+                )
+            )
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", AllowlistErrorClient)
+    err_res = asyncio.run(adapter.send("+8801712345678", payload))
+    assert err_res.success is False
+    assert err_res.retryable is False
+    assert "allowlist" in (err_res.error or "").lower()
+
+
+def test_whatsapp_otp_and_course_streaming_api_flow():
+    class WhatsAppMockAdapter(MockNotificationAdapter):
+        platform_name = "WHATSAPP"
+
+    wa_adapter = WhatsAppMockAdapter()
+    mock_dispatcher = NotificationDispatcher(
+        adapters={"DISCORD": MockNotificationAdapter(), "WHATSAPP": wa_adapter},
+        retry_delay_seconds=0.01,
+    )
+    app.dependency_overrides[get_notification_dispatcher] = lambda: mock_dispatcher
+
+    try:
+        client = TestClient(app)
+        student_token = create_access_token("ayanokoji.student@university.edu", "student", user_id=3)
+        headers = {"Authorization": f"Bearer {student_token}"}
+
+        # 1. WhatsApp is active in catalog
+        resp = client.get("/api/v1/streaming/platforms", headers=headers)
+        assert resp.status_code == 200
+        platforms = {p["platform_name"]: p for p in resp.json()["data"]}
+        assert platforms["WHATSAPP"]["supported"] is True
+        assert platforms["WHATSAPP"]["coming_soon"] is False
+
+        # 2. Saving WhatsApp without OTP must fail
+        resp = client.put(
+            "/api/v1/streaming/platforms/WHATSAPP",
+            json={"destination_id": "+8801712345678", "is_enabled": True},
+            headers=headers,
+        )
+        assert resp.status_code == 422
+
+        # 3. Request 6-digit OTP
+        resp = client.post(
+            "/api/v1/streaming/platforms/WHATSAPP/otp",
+            json={"destination_id": "+8801712345678"},
+            headers=headers,
+        )
+        assert resp.status_code == 200
+        otp_data = resp.json()["data"]
+        verification_token = otp_data["verification_token"]
+        assert otp_data["masked_destination"] == "+880••••5678"
+        assert len(wa_adapter.calls) == 1
+        sent_body = wa_adapter.calls[0][1]["text"]["body"]
+        # Extract 6-digit code sent to WhatsApp
+        otp_code = [tok for tok in sent_body.split() if tok.isdigit() and len(tok) == 6][0]
+
+        # 4. Wrong OTP rejected
+        resp = client.put(
+            "/api/v1/streaming/platforms/WHATSAPP",
+            json={
+                "destination_id": "+8801712345678",
+                "is_enabled": True,
+                "otp_code": "000000" if otp_code != "000000" else "999999",
+                "verification_token": verification_token,
+            },
+            headers=headers,
+        )
+        assert resp.status_code == 400
+
+        # 5. Correct OTP links & encrypts WhatsApp number
+        resp = client.put(
+            "/api/v1/streaming/platforms/WHATSAPP",
+            json={
+                "destination_id": "+8801712345678",
+                "is_enabled": True,
+                "otp_code": otp_code,
+                "verification_token": verification_token,
+            },
+            headers=headers,
+        )
+        assert resp.status_code == 200
+        assert resp.json()["data"]["is_configured"] is True
+        assert resp.json()["data"]["masked_destination"] == "+880••••5678"
+
+        # 6. Enable WhatsApp for course 1
+        resp = client.put(
+            "/api/v1/courses/1/streaming-preferences",
+            json={"platform_name": "WHATSAPP", "is_enabled": True},
+            headers=headers,
+        )
+        assert resp.status_code == 200
+        assert resp.json()["data"]["is_enabled"] is True
+        assert resp.json()["data"]["is_connected"] is True
+
+        # 7. Test ping works
+        resp = client.post("/api/v1/streaming/platforms/WHATSAPP/test", headers=headers)
+        assert resp.status_code == 200
+        assert resp.json()["data"]["delivered"] is True
+        assert len(wa_adapter.calls) == 2
     finally:
         app.dependency_overrides.clear()

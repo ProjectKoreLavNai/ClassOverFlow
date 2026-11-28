@@ -9,6 +9,8 @@ from app.schemas.streaming import (
     PlatformStatusResponse,
     PlatformTestResponse,
     PlatformUpsertRequest,
+    WhatsAppOtpRequest,
+    WhatsAppOtpResponse,
 )
 from app.services.streaming.service import (
     NotificationDispatcher,
@@ -26,6 +28,15 @@ async def list_platforms(
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
     return {"data": await StreamingService.list_platforms(user, session)}
+
+
+@streaming_router.post("/platforms/WHATSAPP/otp", response_model=dict[str, WhatsAppOtpResponse])
+async def request_whatsapp_otp(
+    payload: WhatsAppOtpRequest,
+    user: dict = Depends(get_current_user),
+    dispatcher: NotificationDispatcher = Depends(get_notification_dispatcher),
+):
+    return {"data": await StreamingService.request_whatsapp_otp(payload, user, dispatcher)}
 
 
 @streaming_router.put("/platforms/{platform_name}", response_model=dict[str, PlatformStatusResponse])

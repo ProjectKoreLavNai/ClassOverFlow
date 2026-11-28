@@ -53,7 +53,7 @@ export const CourseStreamingToggle: React.FC<Props> = ({ courseId }) => {
     }
   };
 
-  const discord = prefs.find((p) => p.platform_name === 'DISCORD');
+  const hasUnlinked = prefs.some((p) => p.supported && !p.is_connected);
 
   return (
     <section className="panel" aria-labelledby="course-streaming-title">
@@ -99,9 +99,9 @@ export const CourseStreamingToggle: React.FC<Props> = ({ courseId }) => {
             </label>
           ))}
 
-          {discord && !discord.is_connected && (
+          {hasUnlinked && (
             <p className="muted" style={{ fontSize: '0.75rem', margin: '4px 0 0' }}>
-              Open your Profile (top right) to connect your Discord Webhook URL first.
+              Open your Profile (top right) to connect unlinked apps first.
             </p>
           )}
         </div>

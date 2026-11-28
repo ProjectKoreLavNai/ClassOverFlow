@@ -86,8 +86,67 @@ class DiscordPayloadFactory(NotificationPayloadFactory):
         }
 
 
+class WhatsAppPayloadFactory(NotificationPayloadFactory):
+    """Builds Meta WhatsApp Cloud API message payloads (text or template)."""
+
+    def build_payload(self, event: StreamingEvent) -> dict:
+        if event.event_type == "OTP_VERIFICATION":
+            body = (
+                f"*ClassOverFlow Verification Code:* {event.content}\n"
+                "Enter this 6-digit code in your Profile to link WhatsApp streaming.\n"
+                "_This code expires in 10 minutes._"
+            )
+        elif event.event_type == "TEST_PING":
+            body = (
+                "✅ *ClassOverFlow WhatsApp Streaming Connected!*\n"
+                f"{event.content}"
+            )
+        elif event.event_type == "ASSIGNMENT_PUBLISHED":
+            lines = [
+                f"📘 *[{event.course_code}] New Assignment Published*",
+                f"*{event.title}*",
+                f"Course: {event.course_name}",
+                f"Posted by: {event.author_name}",
+            ]
+            if event.deadline is not None:
+                deadline_utc = (
+                    event.deadline.replace(tzinfo=timezone.utc)
+                    if event.deadline.tzinfo is None
+                    else event.deadline.astimezone(timezone.utc)
+                )
+                lines.append(f"Deadline: {deadline_utc.strftime('%b %d, %Y at %H:%M UTC')}")
+            if event.total_marks:
+                lines.append(f"Total Marks: {event.total_marks}")
+            details = (event.content or "").strip()
+            if details:
+                lines.append("")
+                lines.append(details[:1200] + ("..." if len(details) > 1200 else ""))
+            body = "\n".join(lines)
+        else:
+            details = (event.content or "").strip()
+            if len(details) > 1400:
+                details = details[:1397] + "..."
+            body = (
+                f"📢 *[{event.course_code}] {event.title}*\n"
+                f"_{event.course_name} • {event.author_name}_\n\n"
+                f"{details or 'No additional details.'}"
+            )
+
+        return {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "type": "text",
+            "text": {
+                "preview_url": False,
+                "body": body[:4096],
+            },
+        }
+
+
 def get_payload_factory(platform_name: str) -> NotificationPayloadFactory:
     upper = platform_name.upper()
     if upper == "DISCORD":
         return DiscordPayloadFactory()
+    if upper == "WHATSAPP":
+        return WhatsAppPayloadFactory()
     raise ValueError(f"No payload factory registered for platform {upper}")

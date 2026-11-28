@@ -37,6 +37,12 @@ class Settings(BaseSettings):
     streaming_max_retries: int = 3
     streaming_circuit_failure_threshold: int = 3
     streaming_circuit_cooldown_seconds: int = 30
+    whatsapp_access_token: str | None = None
+    whatsapp_phone_number_id: str | None = None
+    whatsapp_api_version: str = "v21.0"
+    whatsapp_template_name: str | None = None
+    whatsapp_template_language: str = "en_US"
+    whatsapp_otp_ttl_seconds: int = 600
 
     @field_validator("jwt_secret_key")
     @classmethod
