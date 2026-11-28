@@ -1,0 +1,1145 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { ChevronDown, Download, FileText, Paperclip, Pencil, Plus, X } from 'lucide-react';
+import api, {
+  type BackendAssignment,
+  type BackendAssignmentFile,
+  type BackendSubmission,
+} from '../../services/api';
+import { getInitials, getPersonTint } from '../../utils/courseTheme';
+import {
+  ATTACHMENT_ACCEPT,
+  ATTACHMENT_TYPES_LABEL,
+  MAX_ATTACHMENT_FILES,
+  formatBytes,
+  formatDue,
+  formatRelative,
+  toDateTimeLocal,
+} from '../../utils/assignmentFormat';
+import { AttachmentPicker } from './AttachmentPicker';
+
+type Visibility = 'DRAFT' | 'PUBLISHED' | 'CLOSED' | 'ARCHIVED';
+type Tone = 'neutral' | 'positive' | 'negative';
+interface Feedback { text: string; tone: Tone }
+
+interface Props {
+  courseId?: number;
+  assignments: BackendAssignment[];
+  dataError: string | null;
+  isLearner: boolean;
+  canManage: boolean;
+  onRefresh: () => Promise<void>;
+}
+
+const CREATE_KEY = -1;
+const errorText = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
+const studentName = (submission: BackendSubmission) => (
+  submission.full_name || submission.username || `Student ${submission.student_id}`
+);
+const ROSTER_ORDER: Record<BackendSubmission['status'], number> = { SUBMITTED: 0, UNSUBMITTED: 1, GRADED: 2 };
+
+const saveDownload = (blob: Blob, fileName: string) => {
+  const url = window.URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+};
+
+/** Graded, waiting and missing work as one bar at their true shares of the class. */
+const TurnInBar: React.FC<{ graded: number; toGrade: number; missing: number }> = ({ graded, toGrade, missing }) => {
+  const total = graded + toGrade + missing;
+  const share = (count: number) => `${total ? (count / total) * 100 : 0}%`;
+  return (
+    <div
+      className="turnin"
+      role="img"
+      aria-label={`${toGrade} to grade, ${graded} graded, ${missing} not turned in, of ${total} students`}
+    >
+      <div className="turnin-legend" aria-hidden="true">
+        <span><i className="turnin-swatch is-tograde" />{toGrade} to grade</span>
+        <span><i className="turnin-swatch is-graded" />{graded} graded</span>
+        <span><i className="turnin-swatch is-missing" />{missing} not turned in</span>
+      </div>
+      <div className="turnin-track" aria-hidden="true">
+        {toGrade > 0 && <span className="turnin-seg is-tograde" style={{ width: share(toGrade) }} />}
+        {graded > 0 && <span className="turnin-seg is-graded" style={{ width: share(graded) }} />}
+      </div>
+    </div>
+  );
+};
+
+const FileLink: React.FC<{ file: BackendAssignmentFile; onOpen: () => void; disabled?: boolean }> = ({
+  file,
+  onOpen,
+  disabled,
+}) => (
+  <button
+    className="file-row file-link"
+    type="button"
+    onClick={onOpen}
+    disabled={disabled}
+    aria-label={`Download ${file.file_name}, ${formatBytes(file.file_size)}`}
+  >
+    <FileText size={16} aria-hidden="true" className="file-row-icon" />
+    <span className="file-row-name truncate">{file.file_name}</span>
+    <span className="file-row-meta num">{formatBytes(file.file_size)}</span>
+    <Download size={16} aria-hidden="true" className="file-row-icon" />
+  </button>
+);
+
+export const ClassworkTab: React.FC<Props> = ({
+  courseId,
+  assignments,
+  dataError,
+  isLearner,
+  canManage,
+  onRefresh,
+}) => {
+  const [clock, setClock] = useState(Date.now());
+
+  // New assignment
+  const [isComposerOpen, setIsComposerOpen] = useState(false);
+  const [newTitle, setNewTitle] = useState('');
+  const [newDescription, setNewDescription] = useState('');
+  const [newDeadline, setNewDeadline] = useState('');
+  const [newTotalMarks, setNewTotalMarks] = useState('100');
+  const [newFiles, setNewFiles] = useState<File[]>([]);
+  const titleInputRef = useRef<HTMLInputElement>(null);
+
+  // Edit
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editDeadline, setEditDeadline] = useState('');
+  const [editTotalMarks, setEditTotalMarks] = useState('');
+  const [editStatus, setEditStatus] = useState<Visibility>('PUBLISHED');
+  const [editFiles, setEditFiles] = useState<File[]>([]);
+
+  // Messages live beside the thing they are about: key -1 is the new-assignment form.
+  const [feedback, setFeedback] = useState<Record<number, Feedback>>({});
+  const [busyId, setBusyId] = useState<number | null>(null);
+
+  // Student work (teacher)
+  const [submissionsById, setSubmissionsById] = useState<Record<number, BackendSubmission[]>>({});
+  const [loadState, setLoadState] = useState<Record<number, 'loading' | 'error'>>({});
+  const [rosterOpen, setRosterOpen] = useState<Record<number, boolean>>({});
+  const requestedRef = useRef(new Set<number>());
+  const [gradeMarks, setGradeMarks] = useState<Record<number, string>>({});
+  const [gradeFeedback, setGradeFeedback] = useState<Record<number, string>>({});
+  const [overrideChecks, setOverrideChecks] = useState<Record<number, boolean>>({});
+  const [overrideReasons, setOverrideReasons] = useState<Record<number, string>>({});
+
+  // Confirmations fade after a few seconds; problems stay until the next action replaces them.
+  const say = (key: number, text: string, tone: Tone = 'neutral') => {
+    setFeedback((current) => ({ ...current, [key]: { text, tone } }));
+    if (tone !== 'negative') {
+      window.setTimeout(() => setFeedback((current) => {
+        if (current[key]?.text !== text) return current;
+        const next = { ...current };
+        delete next[key];
+        return next;
+      }), 6000);
+    }
+  };
+  const clear = (key: number) => setFeedback((current) => {
+    const next = { ...current };
+    delete next[key];
+    return next;
+  });
+
+  const isAccepting = (assignment: BackendAssignment) => (
+    assignment.status === 'PUBLISHED'
+    && Boolean(assignment.deadline)
+    && Date.parse(assignment.deadline ?? '') >= clock
+  );
+
+  // Re-render when the next deadline passes, so Turn in disappears on time.
+  useEffect(() => {
+    const nextDeadline = assignments
+      .map((assignment) => (assignment.deadline ? Date.parse(assignment.deadline) : NaN))
+      .filter((deadline) => Number.isFinite(deadline) && deadline > clock)
+      .sort((left, right) => left - right)[0];
+    if (nextDeadline === undefined) return;
+    const timeout = window.setTimeout(() => setClock(Date.now()), Math.max(0, nextDeadline - clock + 1));
+    return () => window.clearTimeout(timeout);
+  }, [assignments, clock]);
+
+  const loadSubmissions = async (assignmentId: number) => {
+    setLoadState((current) => ({ ...current, [assignmentId]: 'loading' }));
+    try {
+      const rows = await api.listAssignmentSubmissions(assignmentId);
+      setSubmissionsById((current) => ({ ...current, [assignmentId]: rows }));
+      setLoadState((current) => {
+        const next = { ...current };
+        delete next[assignmentId];
+        return next;
+      });
+    } catch {
+      setLoadState((current) => ({ ...current, [assignmentId]: 'error' }));
+    }
+  };
+
+  // The teacher sees who has turned in without asking: each assignment's roster loads once, in parallel.
+  useEffect(() => {
+    if (!canManage) return;
+    for (const assignment of assignments) {
+      if (requestedRef.current.has(assignment.assignment_id)) continue;
+      requestedRef.current.add(assignment.assignment_id);
+      void loadSubmissions(assignment.assignment_id);
+    }
+    // loadSubmissions only sets state; the ref keeps each assignment to one request.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canManage, assignments]);
+
+  /* ---------------------------------------------------------------- create */
+
+  const resetComposer = () => {
+    setNewTitle('');
+    setNewDescription('');
+    setNewDeadline('');
+    setNewTotalMarks('100');
+    setNewFiles([]);
+  };
+
+  const handleCreate = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const totalMarks = Number(newTotalMarks);
+    if (!courseId || !newTitle.trim() || !newDeadline || !Number.isFinite(totalMarks) || totalMarks <= 0) {
+      say(CREATE_KEY, 'Add a title, a due date and a points value above zero.', 'negative');
+      return;
+    }
+    if (Date.parse(newDeadline) <= Date.now()) {
+      say(CREATE_KEY, 'Choose a due date in the future.', 'negative');
+      return;
+    }
+    setBusyId(CREATE_KEY);
+    clear(CREATE_KEY);
+    let created: BackendAssignment;
+    try {
+      created = await api.createAssignment(courseId, {
+        title: newTitle.trim(),
+        description: newDescription.trim() || null,
+        deadline: new Date(newDeadline).toISOString(),
+        total_marks: totalMarks,
+      });
+    } catch (error) {
+      say(CREATE_KEY, errorText(error, 'Unable to publish the assignment. Try again.'), 'negative');
+      setBusyId(null);
+      return;
+    }
+
+    const filesToUpload = newFiles;
+    resetComposer();
+    setIsComposerOpen(false);
+    if (filesToUpload.length) {
+      try {
+        await api.uploadAssignmentAttachments(created.assignment_id, filesToUpload);
+        say(created.assignment_id, `Published with ${filesToUpload.length} attached ${filesToUpload.length === 1 ? 'file' : 'files'}.`, 'positive');
+      } catch (error) {
+        say(
+          created.assignment_id,
+          `Published, but the files didn't upload: ${errorText(error, 'upload failed')}. Add them again from Edit.`,
+          'negative',
+        );
+      }
+    } else {
+      say(created.assignment_id, 'Published.', 'positive');
+    }
+    await onRefresh();
+    setBusyId(null);
+  };
+
+  /* ------------------------------------------------------------------ edit */
+
+  const startEdit = (assignment: BackendAssignment) => {
+    setEditingId(assignment.assignment_id);
+    setEditTitle(assignment.title);
+    setEditDescription(assignment.description ?? '');
+    setEditDeadline(toDateTimeLocal(assignment.deadline));
+    setEditTotalMarks(String(assignment.total_marks));
+    setEditFiles([]);
+    setEditStatus(
+      assignment.status === 'DRAFT' || assignment.status === 'CLOSED' || assignment.status === 'ARCHIVED'
+        ? assignment.status
+        : 'PUBLISHED',
+    );
+    clear(assignment.assignment_id);
+  };
+
+  const handleSaveEdit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (editingId === null) return;
+    const assignmentId = editingId;
+    const totalMarks = Number(editTotalMarks);
+    if (!editTitle.trim() || !editDeadline || !Number.isFinite(totalMarks) || totalMarks <= 0) {
+      say(assignmentId, 'Add a title, a due date and a points value above zero.', 'negative');
+      return;
+    }
+    setBusyId(assignmentId);
+    try {
+      await api.updateAssignment(assignmentId, {
+        title: editTitle.trim(),
+        description: editDescription.trim() || null,
+        deadline: new Date(editDeadline).toISOString(),
+        total_marks: totalMarks,
+        status: editStatus,
+      });
+    } catch (error) {
+      say(assignmentId, errorText(error, 'Unable to save the changes. Try again.'), 'negative');
+      setBusyId(null);
+      return;
+    }
+    if (editFiles.length) {
+      try {
+        await api.uploadAssignmentAttachments(assignmentId, editFiles);
+      } catch (error) {
+        say(assignmentId, `Changes saved, but the files didn't upload: ${errorText(error, 'upload failed')}.`, 'negative');
+        await onRefresh();
+        setBusyId(null);
+        return;
+      }
+    }
+    say(
+      assignmentId,
+      editFiles.length ? `Changes saved and ${editFiles.length} ${editFiles.length === 1 ? 'file' : 'files'} added.` : 'Changes saved.',
+      'positive',
+    );
+    setEditingId(null);
+    setEditFiles([]);
+    await onRefresh();
+    setBusyId(null);
+  };
+
+  /* -------------------------------------------------------- student's work */
+
+  const handleUploadWork = async (assignment: BackendAssignment, files: File[]) => {
+    if (!files.length || !isAccepting(assignment)) {
+      say(assignment.assignment_id, 'This assignment is no longer accepting work.', 'negative');
+      return;
+    }
+    const already = assignment.submission?.files?.length ?? 0;
+    if (already + files.length > MAX_ATTACHMENT_FILES) {
+      say(assignment.assignment_id, `Your work can hold ${MAX_ATTACHMENT_FILES} files. Remove one to add another.`, 'negative');
+      return;
+    }
+    setBusyId(assignment.assignment_id);
+    try {
+      await api.uploadAssignmentSubmission(assignment.assignment_id, files);
+      say(assignment.assignment_id, 'Files added. Check them, then turn in.');
+      await onRefresh();
+    } catch (error) {
+      say(assignment.assignment_id, errorText(error, 'Unable to add the files. Try again.'), 'negative');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRemoveWorkFile = async (assignment: BackendAssignment, submissionId: number, fileId: number) => {
+    setBusyId(submissionId);
+    try {
+      await api.deleteSubmissionFile(submissionId, fileId);
+      say(assignment.assignment_id, 'File removed.');
+      await onRefresh();
+    } catch (error) {
+      say(assignment.assignment_id, errorText(error, 'Unable to remove the file. Try again.'), 'negative');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleTurnIn = async (assignment: BackendAssignment, submissionId: number) => {
+    if (!isAccepting(assignment)) {
+      say(assignment.assignment_id, 'This assignment is no longer accepting work.', 'negative');
+      return;
+    }
+    setBusyId(submissionId);
+    try {
+      await api.updateSubmission(submissionId, { action: 'submit' });
+      say(assignment.assignment_id, 'Turned in. You can unsubmit and change it until the due date.', 'positive');
+      await onRefresh();
+    } catch (error) {
+      say(assignment.assignment_id, errorText(error, 'Unable to turn in. Try again.'), 'negative');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleUnsubmit = async (assignment: BackendAssignment, submissionId: number) => {
+    if (assignment.submission?.status !== 'SUBMITTED' || !isAccepting(assignment)) {
+      say(assignment.assignment_id, 'You can only unsubmit before the due date.', 'negative');
+      return;
+    }
+    setBusyId(submissionId);
+    try {
+      await api.updateSubmission(submissionId, { action: 'unsubmit' });
+      say(assignment.assignment_id, 'Unsubmitted. Change your files and turn in again before the due date.');
+      await onRefresh();
+    } catch (error) {
+      say(assignment.assignment_id, errorText(error, 'Unable to unsubmit. Try again.'), 'negative');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  /* ---------------------------------------------------------------- grading */
+
+  const handleGrade = async (submission: BackendSubmission, totalMarks: number) => {
+    const submissionId = submission.submission_id;
+    const assignmentId = submission.assignment_id;
+    if (submission.status !== 'SUBMITTED' || typeof submissionId !== 'number') {
+      say(assignmentId, 'Only turned-in work can be graded.', 'negative');
+      return;
+    }
+    const rawMarks = gradeMarks[submissionId] ?? '';
+    const marks = Number(rawMarks);
+    const useOverride = !submission.wax_seal_signature_valid && overrideChecks[submissionId] === true;
+    const reason = overrideReasons[submissionId] ?? '';
+    if (!rawMarks.trim() || !Number.isFinite(marks) || marks < 0 || marks > totalMarks) {
+      say(assignmentId, `Enter a score from 0 to ${totalMarks} for ${studentName(submission)}.`, 'negative');
+      return;
+    }
+    if (!submission.wax_seal_signature_valid && !useOverride) {
+      say(assignmentId, 'Verify the submission evidence before grading.', 'negative');
+      return;
+    }
+    if (useOverride && (!submission.legacy_override_available || reason.trim().length < 10)) {
+      say(assignmentId, 'An integrity override needs unavailable original evidence and a reason of at least 10 characters.', 'negative');
+      return;
+    }
+    setBusyId(submissionId);
+    try {
+      await api.updateSubmission(submissionId, {
+        marks_obtained: marks,
+        feedback: gradeFeedback[submissionId] ?? '',
+        legacy_override: useOverride,
+        ...(useOverride ? { legacy_override_reason: reason.trim() } : {}),
+      });
+      say(assignmentId, `Graded ${studentName(submission)}: ${marks} / ${totalMarks}.`, 'positive');
+      await loadSubmissions(assignmentId);
+    } catch (error) {
+      say(assignmentId, errorText(error, 'Unable to save the grade. Try again.'), 'negative');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const download = async (load: () => Promise<Blob>, fileName: string, assignmentId: number) => {
+    try {
+      saveDownload(await load(), fileName);
+    } catch (error) {
+      say(assignmentId, errorText(error, `Unable to download ${fileName}. Try again.`), 'negative');
+    }
+  };
+
+  /* ------------------------------------------------------------- the title */
+
+  const upcomingDeadlines = assignments
+    .filter((assignment) => assignment.deadline && Date.parse(assignment.deadline) > clock)
+    .sort((left, right) => Date.parse(left.deadline ?? '') - Date.parse(right.deadline ?? ''));
+  const nextDue = upcomingDeadlines[0];
+  const nextDueText = nextDue ? `next due ${formatDue(nextDue.deadline)}` : 'nothing due';
+
+  let summary: string;
+  if (assignments.length === 0) {
+    summary = canManage ? 'Nothing assigned yet.' : 'Nothing has been assigned yet.';
+  } else if (canManage) {
+    const loaded = assignments.every((assignment) => submissionsById[assignment.assignment_id]);
+    const toGrade = assignments.reduce(
+      (sum, assignment) => sum + (submissionsById[assignment.assignment_id] ?? []).filter((row) => row.status === 'SUBMITTED').length,
+      0,
+    );
+    summary = [
+      `${assignments.length} ${assignments.length === 1 ? 'assignment' : 'assignments'}`,
+      loaded ? `${toGrade} to grade` : null,
+      nextDueText,
+    ].filter(Boolean).join(' · ');
+  } else {
+    const open = assignments.filter((assignment) => (
+      isAccepting(assignment)
+      && assignment.submission?.status !== 'SUBMITTED'
+      && assignment.submission?.status !== 'GRADED'
+    )).length;
+    summary = open ? `${open} to turn in · ${nextDueText}` : 'Everything due is turned in.';
+  }
+
+  const renderFeedback = (key: number) => {
+    const item = feedback[key];
+    if (!item) return null;
+    return (
+      <p className={`inline-note is-${item.tone}`} role={item.tone === 'negative' ? 'alert' : 'status'}>
+        {item.text}
+      </p>
+    );
+  };
+
+  /* ------------------------------------------------------------------ view */
+
+  return (
+    <div className="stack classwork">
+      <div className="page-head classwork-head">
+        <div>
+          <h2 className="section-title" style={{ marginBottom: 0 }}>Classwork</h2>
+          <p className="page-sub">{summary}</p>
+        </div>
+        {canManage && !isComposerOpen && (
+          <button
+            className="btn btn-primary"
+            type="button"
+            aria-expanded={false}
+            aria-controls="new-assignment"
+            onClick={() => {
+              setIsComposerOpen(true);
+              clear(CREATE_KEY);
+              window.requestAnimationFrame(() => titleInputRef.current?.focus());
+            }}
+          >
+            <Plus size={16} aria-hidden="true" />
+            New assignment
+          </button>
+        )}
+      </div>
+
+      {dataError && <p className="notice notice-negative" role="alert">{dataError}</p>}
+
+      {canManage && isComposerOpen && (
+        <form
+          id="new-assignment"
+          className="panel composer-form"
+          aria-labelledby="new-assignment-heading"
+          onSubmit={(event) => void handleCreate(event)}
+          noValidate
+        >
+          <div className="composer-head">
+            <h3 id="new-assignment-heading" className="composer-title">New assignment</h3>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm btn-icon"
+              aria-label="Close without publishing"
+              onClick={() => setIsComposerOpen(false)}
+            >
+              <X size={16} aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="composer-grid">
+            <div className="composer-main">
+              <label className="field">
+                <span className="field-label">Title</span>
+                <input
+                  ref={titleInputRef}
+                  id="new-assignment-title"
+                  className="input"
+                  name="title"
+                  autoComplete="off"
+                  maxLength={200}
+                  value={newTitle}
+                  onChange={(event) => setNewTitle(event.target.value)}
+                  placeholder="e.g. Lab 3: DFA minimisation…"
+                  required
+                />
+              </label>
+              <label className="field">
+                <span className="field-label">Instructions <span className="field-optional">(optional)</span></span>
+                <textarea
+                  className="textarea"
+                  name="instructions"
+                  value={newDescription}
+                  onChange={(event) => setNewDescription(event.target.value)}
+                  placeholder="What to do, how it's marked, what to hand in…"
+                  rows={6}
+                />
+              </label>
+            </div>
+
+            <div className="composer-side">
+              <div className="composer-pair">
+                <label className="field">
+                  <span className="field-label">Due</span>
+                  <input
+                    className="input num"
+                    type="datetime-local"
+                    name="deadline"
+                    min={toDateTimeLocal(clock)}
+                    value={newDeadline}
+                    onChange={(event) => setNewDeadline(event.target.value)}
+                    required
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">Points</span>
+                  <span className="input-suffixed">
+                    <input
+                      className="input num"
+                      type="number"
+                      name="points"
+                      inputMode="decimal"
+                      min="0.01"
+                      step="0.01"
+                      value={newTotalMarks}
+                      onChange={(event) => setNewTotalMarks(event.target.value)}
+                      required
+                    />
+                    <span className="input-suffix" aria-hidden="true">pts</span>
+                  </span>
+                </label>
+              </div>
+              <AttachmentPicker
+                files={newFiles}
+                onChange={setNewFiles}
+                disabled={busyId === CREATE_KEY}
+                inputTestId="create"
+              />
+            </div>
+          </div>
+
+          <div className="composer-foot">
+            {renderFeedback(CREATE_KEY)}
+            <div className="composer-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  resetComposer();
+                  clear(CREATE_KEY);
+                  setIsComposerOpen(false);
+                }}
+              >
+                Discard
+              </button>
+              <button className="btn btn-primary" type="submit" disabled={busyId === CREATE_KEY}>
+                {busyId === CREATE_KEY
+                  ? (newFiles.length ? 'Publishing and uploading…' : 'Publishing…')
+                  : 'Publish assignment'}
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {assignments.length === 0 ? (
+        <section className="panel classwork-empty" aria-label="Assignments">
+          <p>{dataError ? 'Classwork could not be loaded.' : 'No assignments have been published yet.'}</p>
+          {canManage && !isComposerOpen && (
+            <button type="button" className="link-button" onClick={() => setIsComposerOpen(true)}>
+              Create the first assignment
+            </button>
+          )}
+        </section>
+      ) : (
+        <ol className="assignment-list" aria-label="Assignments">
+          {assignments.map((item) => {
+            const id = item.assignment_id;
+            const accepting = isAccepting(item);
+            const deadlineMs = item.deadline ? Date.parse(item.deadline) : NaN;
+            const isPast = Number.isFinite(deadlineMs) && deadlineMs < clock;
+            const mySubmission = item.submission ?? null;
+            const myStatus = mySubmission?.status ?? null;
+            const myFiles = mySubmission?.files ?? [];
+            const submissionId = mySubmission?.submission_id;
+            const isDone = myStatus === 'SUBMITTED' || myStatus === 'GRADED';
+            const isMissing = isLearner && !isDone && isPast;
+            const isDueSoon = isLearner && !isDone && !isPast && deadlineMs - clock < 48 * 3600000;
+
+            const rows = submissionsById[id];
+            const sortedRows = rows
+              ? [...rows].sort((left, right) => (
+                ROSTER_ORDER[left.status] - ROSTER_ORDER[right.status]
+                || studentName(left).localeCompare(studentName(right))
+              ))
+              : [];
+            const toGrade = rows?.filter((row) => row.status === 'SUBMITTED').length ?? 0;
+            const graded = rows?.filter((row) => row.status === 'GRADED').length ?? 0;
+            const missing = rows?.filter((row) => row.status === 'UNSUBMITTED').length ?? 0;
+            const isRosterOpen = rosterOpen[id] ?? toGrade > 0;
+            const isEditing = editingId === id;
+
+            let pill: { label: string; tone: string } | null = null;
+            if (isLearner) {
+              if (myStatus === 'GRADED') pill = { label: 'Graded', tone: 'pill-positive' };
+              else if (myStatus === 'SUBMITTED') pill = { label: 'Turned in', tone: '' };
+              else if (isMissing) pill = { label: 'Missing', tone: 'pill-negative' };
+              else if (myFiles.length) pill = { label: 'Not turned in yet', tone: 'pill-warning' };
+            } else if (item.status && item.status !== 'PUBLISHED') {
+              pill = { label: item.status.charAt(0) + item.status.slice(1).toLowerCase(), tone: '' };
+            }
+
+            return (
+              <li key={id}>
+                <article className="panel assignment" aria-labelledby={`assignment-${id}-title`}>
+                  <header className="assignment-head">
+                    <div className="assignment-head-main">
+                      <div className="assignment-title-line">
+                        <h3 className="assignment-title" id={`assignment-${id}-title`}>{item.title}</h3>
+                        {pill && <span className={`pill ${pill.tone}`}>{pill.label}</span>}
+                      </div>
+                      <p className="assignment-meta num">
+                        <span>Due {formatDue(item.deadline)}</span>
+                        {item.deadline && (
+                          <span className={isMissing ? 'is-negative' : isDueSoon ? 'is-warning' : undefined}>
+                            {isPast ? `closed ${formatRelative(item.deadline, clock)}` : formatRelative(item.deadline, clock)}
+                          </span>
+                        )}
+                        <span>{item.total_marks} points</span>
+                      </p>
+                    </div>
+                    {canManage && !isEditing && (
+                      <button className="btn btn-secondary btn-sm" type="button" onClick={() => startEdit(item)}>
+                        <Pencil size={14} aria-hidden="true" />
+                        Edit
+                      </button>
+                    )}
+                  </header>
+
+                  {isEditing ? (
+                    <form
+                      className="assignment-edit"
+                      aria-label={`Edit ${item.title}`}
+                      onSubmit={(event) => void handleSaveEdit(event)}
+                      noValidate
+                    >
+                      <div className="composer-grid">
+                        <div className="composer-main">
+                          <label className="field">
+                            <span className="field-label">Title</span>
+                            <input
+                              className="input"
+                              name="title"
+                              autoComplete="off"
+                              value={editTitle}
+                              onChange={(event) => setEditTitle(event.target.value)}
+                              maxLength={200}
+                              required
+                            />
+                          </label>
+                          <label className="field">
+                            <span className="field-label">Instructions <span className="field-optional">(optional)</span></span>
+                            <textarea
+                              className="textarea"
+                              name="instructions"
+                              value={editDescription}
+                              onChange={(event) => setEditDescription(event.target.value)}
+                              rows={6}
+                            />
+                          </label>
+                        </div>
+                        <div className="composer-side">
+                          <div className="composer-pair">
+                            <label className="field">
+                              <span className="field-label">Due</span>
+                              <input
+                                className="input num"
+                                type="datetime-local"
+                                name="deadline"
+                                value={editDeadline}
+                                onChange={(event) => setEditDeadline(event.target.value)}
+                                required
+                              />
+                            </label>
+                            <label className="field">
+                              <span className="field-label">Points</span>
+                              <span className="input-suffixed">
+                                <input
+                                  className="input num"
+                                  type="number"
+                                  name="points"
+                                  inputMode="decimal"
+                                  min="0.01"
+                                  step="0.01"
+                                  value={editTotalMarks}
+                                  onChange={(event) => setEditTotalMarks(event.target.value)}
+                                  required
+                                />
+                                <span className="input-suffix" aria-hidden="true">pts</span>
+                              </span>
+                            </label>
+                          </div>
+                          <label className="field">
+                            <span className="field-label">Visibility</span>
+                            <select
+                              className="select input"
+                              name="visibility"
+                              value={editStatus}
+                              onChange={(event) => setEditStatus(event.target.value as Visibility)}
+                            >
+                              <option value="PUBLISHED">Published</option>
+                              <option value="DRAFT">Draft (hidden from students)</option>
+                              <option value="CLOSED">Closed (no new work)</option>
+                              <option value="ARCHIVED">Archived</option>
+                            </select>
+                          </label>
+                          <AttachmentPicker
+                            files={editFiles}
+                            onChange={setEditFiles}
+                            existing={item.attachments ?? []}
+                            disabled={busyId === id}
+                          />
+                        </div>
+                      </div>
+                      <div className="composer-foot">
+                        {renderFeedback(id)}
+                        <div className="composer-actions">
+                          <button
+                            className="btn btn-secondary"
+                            type="button"
+                            onClick={() => {
+                              setEditingId(null);
+                              setEditFiles([]);
+                              clear(id);
+                            }}
+                          >
+                            Cancel
+                          </button>
+                          <button className="btn btn-primary" type="submit" disabled={busyId === id}>
+                            {busyId === id ? 'Saving…' : 'Save changes'}
+                          </button>
+                        </div>
+                      </div>
+                    </form>
+                  ) : (
+                    <>
+                      {item.description && <p className="assignment-description">{item.description}</p>}
+
+                      {(item.attachments ?? []).length > 0 && (
+                        <section className="assignment-block" aria-labelledby={`assignment-${id}-materials`}>
+                          <h4 className="block-title" id={`assignment-${id}-materials`}>Materials</h4>
+                          <div className="file-grid">
+                            {(item.attachments ?? []).map((file) => (
+                              <FileLink
+                                key={file.file_id}
+                                file={file}
+                                onOpen={() => void download(
+                                  () => api.downloadAssignmentAttachment(id, file.file_id),
+                                  file.file_name,
+                                  id,
+                                )}
+                              />
+                            ))}
+                          </div>
+                        </section>
+                      )}
+                      {renderFeedback(id)}
+                    </>
+                  )}
+
+                  {/* -------------------------------------------- the student's own work */}
+                  {isLearner && (
+                    <section className="assignment-block your-work" aria-labelledby={`assignment-${id}-yours`}>
+                      <div className="block-head">
+                        <h4 className="block-title" id={`assignment-${id}-yours`}>Your work</h4>
+                        <span className="block-note num">
+                          {myStatus === 'GRADED' || myStatus === 'SUBMITTED'
+                            ? `Turned in ${formatDue(mySubmission?.submitted_at)}`
+                            : isPast
+                              ? 'The due date has passed'
+                              : !accepting
+                                ? 'Not accepting work right now'
+                                : `${myFiles.length} of ${MAX_ATTACHMENT_FILES} files`}
+                        </span>
+                      </div>
+
+                      {myStatus === 'GRADED' && (
+                        <div className="grade-result">
+                          <p className="grade-score num">
+                            {mySubmission?.marks_obtained ?? '—'}
+                            <span> / {item.total_marks}</span>
+                          </p>
+                          {mySubmission?.feedback && <blockquote className="grade-feedback">{mySubmission.feedback}</blockquote>}
+                        </div>
+                      )}
+
+                      {myFiles.length > 0 ? (
+                        <ul className="file-rows">
+                          {myFiles.map((file) => (
+                            <li className="file-row-wrap" key={file.file_id}>
+                              <FileLink
+                                file={file}
+                                disabled={typeof submissionId !== 'number'}
+                                onOpen={() => {
+                                  if (typeof submissionId === 'number') {
+                                    void download(() => api.downloadSubmissionFile(submissionId, file.file_id), file.file_name, id);
+                                  }
+                                }}
+                              />
+                              {myStatus === 'UNSUBMITTED' && accepting && typeof submissionId === 'number' && (
+                                <button
+                                  className="btn btn-ghost btn-sm btn-icon"
+                                  type="button"
+                                  aria-label={`Remove ${file.file_name}`}
+                                  disabled={busyId === submissionId}
+                                  onClick={() => void handleRemoveWorkFile(item, submissionId, file.file_id)}
+                                >
+                                  <X size={16} aria-hidden="true" />
+                                </button>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        !isDone && accepting && <p className="block-empty">No files added yet.</p>
+                      )}
+
+                      {myStatus === 'SUBMITTED' && (
+                        <p className="block-note">
+                          {mySubmission?.wax_seal_signature_valid ? 'Integrity seal verified.' : 'Integrity seal not verified.'}
+                        </p>
+                      )}
+
+                      {accepting && !isDone && (
+                        <div className="work-actions">
+                          <label
+                            className="btn btn-secondary file-button"
+                            data-disabled={busyId === id || myFiles.length >= MAX_ATTACHMENT_FILES || undefined}
+                          >
+                            <Paperclip size={14} aria-hidden="true" />
+                            {busyId === id ? 'Uploading…' : 'Add files'}
+                            <input
+                              className="visually-hidden"
+                              type="file"
+                              accept={ATTACHMENT_ACCEPT}
+                              multiple
+                              aria-label={`Add files to your work for ${item.title}`}
+                              aria-describedby={`assignment-${id}-types`}
+                              disabled={busyId === id || myFiles.length >= MAX_ATTACHMENT_FILES}
+                              onChange={(event) => {
+                                const selected = Array.from(event.target.files ?? []);
+                                if (selected.length) void handleUploadWork(item, selected);
+                                event.target.value = '';
+                              }}
+                            />
+                          </label>
+                          {typeof submissionId === 'number' && (
+                            <button
+                              className="btn btn-primary"
+                              type="button"
+                              disabled={busyId === submissionId || myFiles.length === 0}
+                              onClick={() => void handleTurnIn(item, submissionId)}
+                            >
+                              {busyId === submissionId ? 'Turning in…' : 'Turn in'}
+                            </button>
+                          )}
+                          <span className="field-hint" id={`assignment-${id}-types`}>
+                            {ATTACHMENT_TYPES_LABEL}, up to 10&nbsp;MB in total.
+                          </span>
+                        </div>
+                      )}
+
+                      {myStatus === 'SUBMITTED' && accepting && typeof submissionId === 'number' && (
+                        <div className="work-actions">
+                          <button
+                            className="btn btn-secondary"
+                            type="button"
+                            disabled={busyId === submissionId}
+                            onClick={() => void handleUnsubmit(item, submissionId)}
+                          >
+                            {busyId === submissionId ? 'Unsubmitting…' : 'Unsubmit'}
+                          </button>
+                          <span className="field-hint">You can change your work until it's due.</span>
+                        </div>
+                      )}
+                    </section>
+                  )}
+
+                  {/* -------------------------------------------- the class's work (teacher) */}
+                  {canManage && (
+                    <section className="assignment-block" aria-labelledby={`assignment-${id}-work`}>
+                      <div className="block-head">
+                        <h4 className="block-title" id={`assignment-${id}-work`}>Student work</h4>
+                        {rows && rows.length > 0 && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm roster-toggle"
+                            aria-expanded={isRosterOpen}
+                            aria-controls={`assignment-${id}-roster`}
+                            onClick={() => setRosterOpen((current) => ({ ...current, [id]: !isRosterOpen }))}
+                          >
+                            {isRosterOpen ? 'Hide students' : `Show ${rows.length} ${rows.length === 1 ? 'student' : 'students'}`}
+                            <ChevronDown size={14} aria-hidden="true" data-open={isRosterOpen || undefined} />
+                          </button>
+                        )}
+                      </div>
+
+                      {loadState[id] === 'error' ? (
+                        <p className="block-empty">
+                          Couldn't load student work.{' '}
+                          <button type="button" className="link-button" onClick={() => void loadSubmissions(id)}>Retry</button>
+                        </p>
+                      ) : !rows ? (
+                        <div className="turnin is-loading" aria-busy="true">
+                          <div className="turnin-legend"><span>Loading student work…</span></div>
+                          <div className="turnin-track" />
+                        </div>
+                      ) : rows.length === 0 ? (
+                        <p className="block-empty">No students are enrolled yet.</p>
+                      ) : (
+                        <TurnInBar graded={graded} toGrade={toGrade} missing={missing} />
+                      )}
+
+                      {rows && rows.length > 0 && isRosterOpen && (
+                        <ul className="roster" id={`assignment-${id}-roster`}>
+                          {sortedRows.map((submission) => {
+                            const key = submission.submission_id ?? submission.student_id;
+                            const name = studentName(submission);
+                            const files = submission.files ?? [];
+                            const sid = submission.submission_id;
+                            const needsOverride = !submission.wax_seal_signature_valid;
+                            return (
+                              <li className="roster-row" key={submission.student_id} data-status={submission.status.toLowerCase()}>
+                                <div className="roster-line">
+                                  <span className="avatar" style={{ backgroundColor: getPersonTint(name) }} aria-hidden="true">
+                                    {getInitials(name)}
+                                  </span>
+                                  <div className="roster-who">
+                                    <span className="roster-name">{name}</span>
+                                    <span className="roster-when num">
+                                      {submission.status === 'UNSUBMITTED'
+                                        ? (isPast ? 'Not turned in by the due date' : 'Not turned in yet')
+                                        : `Turned in ${formatDue(submission.submitted_at)}`}
+                                    </span>
+                                  </div>
+                                  {/* One status mark per row: before the due date, "not turned in yet" is enough. */}
+                                  {submission.status === 'GRADED' && <span className="pill pill-positive">Graded</span>}
+                                  {submission.status === 'SUBMITTED' && <span className="pill pill-data">To grade</span>}
+                                  {submission.status === 'UNSUBMITTED' && isPast && <span className="pill pill-negative">Missing</span>}
+                                  <span className="roster-score num">
+                                    {submission.status === 'GRADED'
+                                      ? <>{submission.marks_obtained ?? '—'}<span> / {item.total_marks}</span></>
+                                      : <span>—</span>}
+                                  </span>
+                                </div>
+
+                                {submission.status !== 'UNSUBMITTED' && (
+                                  <div className="roster-detail">
+                                    {files.length === 0 ? (
+                                      <p className="block-empty">Turned in with no files.</p>
+                                    ) : (
+                                      <div className="file-grid">
+                                        {files.map((file) => (
+                                          <FileLink
+                                            key={file.file_id}
+                                            file={file}
+                                            disabled={typeof sid !== 'number'}
+                                            onOpen={() => {
+                                              if (typeof sid === 'number') {
+                                                void download(() => api.downloadSubmissionFile(sid, file.file_id), file.file_name, id);
+                                              }
+                                            }}
+                                          />
+                                        ))}
+                                      </div>
+                                    )}
+                                    {files.length > 1 && typeof sid === 'number' && (
+                                      <button
+                                        type="button"
+                                        className="link-button roster-zip"
+                                        onClick={() => void download(() => api.downloadSubmission(sid), `submission-${sid}.zip`, id)}
+                                      >
+                                        Download all {files.length} as ZIP
+                                      </button>
+                                    )}
+
+                                    {submission.status === 'GRADED' && submission.feedback && (
+                                      <blockquote className="grade-feedback">{submission.feedback}</blockquote>
+                                    )}
+
+                                    {submission.status === 'SUBMITTED' && (
+                                      <div className="grade-form">
+                                        {needsOverride && (
+                                          <p className="inline-note is-negative">
+                                            {submission.legacy_override_available
+                                              ? 'Integrity evidence is missing for this older submission. Review the files before grading.'
+                                              : "This submission's integrity seal could not be verified."}
+                                          </p>
+                                        )}
+                                        {needsOverride && submission.legacy_override_available && (
+                                          <>
+                                            <label className="check grade-override">
+                                              <input
+                                                type="checkbox"
+                                                checked={overrideChecks[key] ?? false}
+                                                onChange={(event) => setOverrideChecks((current) => ({ ...current, [key]: event.target.checked }))}
+                                              />
+                                              I reviewed the files and approve grading without the original evidence.
+                                            </label>
+                                            {overrideChecks[key] && (
+                                              <label className="field">
+                                                <span className="field-label">Reason for accepting</span>
+                                                <textarea
+                                                  className="textarea"
+                                                  name="override-reason"
+                                                  value={overrideReasons[key] ?? ''}
+                                                  onChange={(event) => setOverrideReasons((current) => ({ ...current, [key]: event.target.value }))}
+                                                  placeholder="At least 10 characters…"
+                                                  rows={2}
+                                                />
+                                              </label>
+                                            )}
+                                          </>
+                                        )}
+                                        <div className="grade-fields">
+                                          <label className="field">
+                                            <span className="field-label">Score</span>
+                                            <span className="input-suffixed">
+                                              <input
+                                                className="input num"
+                                                type="number"
+                                                name="score"
+                                                inputMode="decimal"
+                                                min="0"
+                                                max={item.total_marks}
+                                                step="0.01"
+                                                value={gradeMarks[key] ?? ''}
+                                                onChange={(event) => setGradeMarks((current) => ({ ...current, [key]: event.target.value }))}
+                                              />
+                                              <span className="input-suffix num" aria-hidden="true">/ {item.total_marks}</span>
+                                            </span>
+                                          </label>
+                                          <label className="field">
+                                            <span className="field-label">Feedback <span className="field-optional">(optional)</span></span>
+                                            <input
+                                              className="input"
+                                              name="feedback"
+                                              autoComplete="off"
+                                              value={gradeFeedback[key] ?? ''}
+                                              onChange={(event) => setGradeFeedback((current) => ({ ...current, [key]: event.target.value }))}
+                                              placeholder={`A note for ${name.split(' ')[0]}…`}
+                                            />
+                                          </label>
+                                          <button
+                                            className="btn btn-primary"
+                                            type="button"
+                                            disabled={
+                                              busyId === sid
+                                              || (needsOverride && (
+                                                !submission.legacy_override_available
+                                                || !overrideChecks[key]
+                                                || (overrideReasons[key] ?? '').trim().length < 10
+                                              ))
+                                            }
+                                            onClick={() => void handleGrade(submission, item.total_marks)}
+                                          >
+                                            {busyId === sid ? 'Saving…' : 'Save grade'}
+                                          </button>
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </section>
+                  )}
+                </article>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </div>
+  );
+};
