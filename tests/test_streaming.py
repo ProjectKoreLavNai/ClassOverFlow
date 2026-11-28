@@ -2,6 +2,7 @@ import asyncio
 import os
 from datetime import datetime, timezone
 
+import httpx
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -9,12 +10,21 @@ from fastapi.testclient import TestClient
 os.environ.setdefault("STORAGE_BACKEND", "memory")
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-for-streaming-unit-tests-32bytes")
 
+from app.config import settings  # noqa: E402
 from app.main import app  # noqa: E402
 from app.core.security import create_access_token  # noqa: E402
 from app.repositories.in_memory_store import InMemoryStore  # noqa: E402
-from app.services.streaming.adapters import DeliveryResult, NotificationAdapter  # noqa: E402
+from app.services.streaming.adapters import (  # noqa: E402
+    DeliveryResult,
+    NotificationAdapter,
+    TelegramBotAdapter,
+)
 from app.services.streaming.circuit_breaker import CircuitBreaker  # noqa: E402
-from app.services.streaming.payload_factory import DiscordPayloadFactory, StreamingEvent  # noqa: E402
+from app.services.streaming.payload_factory import (  # noqa: E402
+    DiscordPayloadFactory,
+    StreamingEvent,
+    TelegramPayloadFactory,
+)
 from app.services.streaming.security import (  # noqa: E402
     decrypt_destination,
     encrypt_destination,
@@ -156,7 +166,8 @@ def test_streaming_api_flow_with_mock_adapter():
         assert resp.status_code == 200
         platforms = {p["platform_name"]: p for p in resp.json()["data"]}
         assert platforms["DISCORD"]["supported"] is True
-        assert platforms["TELEGRAM"]["coming_soon"] is True
+        assert platforms["WHATSAPP"]["coming_soon"] is True
+        assert platforms["MESSENGER"]["coming_soon"] is True
 
         # 2. Save Discord webhook
         resp = client.put(
@@ -189,5 +200,173 @@ def test_streaming_api_flow_with_mock_adapter():
         course_prefs = {p["platform_name"]: p for p in resp.json()["data"]}
         assert course_prefs["DISCORD"]["is_enabled"] is True
         assert course_prefs["DISCORD"]["is_connected"] is True
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_telegram_validation_encryption_masking_and_payload_factory():
+    cleaned = validate_platform_destination("TELEGRAM", " 987654321 ")
+    assert cleaned == "987654321"
+
+    encrypted = encrypt_destination(cleaned)
+    assert encrypted != cleaned
+    assert "987654321" not in encrypted
+    assert decrypt_destination(encrypted) == cleaned
+    assert mask_destination("TELEGRAM", encrypted) == "98••••321"
+
+    with pytest.raises(HTTPException) as exc:
+        validate_platform_destination("TELEGRAM", "@username_not_numeric")
+    assert exc.value.status_code == 422
+
+    factory = TelegramPayloadFactory()
+    ann_payload = factory.build_payload(
+        StreamingEvent(
+            course_id=1,
+            course_code="CSE-3102",
+            course_name="Software Engineering & Design <Lab>",
+            event_type="ANNOUNCEMENT",
+            reference_id=12,
+            title="Class <Moved> & Updated",
+            content="Room 402 > Room 401.",
+            author_name="gojo.teacher@university.edu",
+        )
+    )
+    assert ann_payload["parse_mode"] == "HTML"
+    assert "&lt;Moved&gt; &amp; Updated" in ann_payload["text"]
+    assert "Room 402 &gt; Room 401." in ann_payload["text"]
+
+    assign_payload = factory.build_payload(
+        StreamingEvent(
+            course_id=1,
+            course_code="CSE-3102",
+            course_name="Software Engineering Lab",
+            event_type="ASSIGNMENT_PUBLISHED",
+            reference_id=24,
+            title="UML Lab",
+            content="Submit diagram.",
+            author_name="gojo.teacher@university.edu",
+            deadline=datetime(2026, 12, 5, 15, 30, tzinfo=timezone.utc),
+            total_marks="25",
+        )
+    )
+    assert "New Assignment Published" in assign_payload["text"]
+    assert "Total Marks:</b> 25" in assign_payload["text"]
+
+
+def test_telegram_bot_adapter_http_calls(monkeypatch):
+    monkeypatch.setattr(settings, "telegram_bot_token", "123456:TEST_TOKEN")
+    monkeypatch.setattr(settings, "telegram_bot_username", None)
+
+    def handle_request(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.endswith("/getMe"):
+            return httpx.Response(200, json={"ok": True, "result": {"username": "ClassOverFlowBot"}})
+        if "/getUpdates" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "ok": True,
+                    "result": [
+                        {
+                            "update_id": 100,
+                            "message": {"chat": {"id": 555666777}, "text": "/start cf_abc123"},
+                        }
+                    ],
+                },
+            )
+        if url.endswith("/sendMessage"):
+            return httpx.Response(200, json={"ok": True, "result": {"message_id": 1}})
+        return httpx.Response(404)
+
+    original_async_client = httpx.AsyncClient
+
+    class PatchedClient(original_async_client):
+        def __init__(self, *args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(handle_request)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", PatchedClient)
+
+    adapter = TelegramBotAdapter()
+    assert asyncio.run(adapter.get_bot_username()) == "ClassOverFlowBot"
+    assert asyncio.run(adapter.find_chat_id_for_start_code("cf_abc123")) == "555666777"
+    assert asyncio.run(adapter.find_chat_id_for_start_code("cf_other")) is None
+
+    res = asyncio.run(adapter.send("555666777", {"text": "Hello", "parse_mode": "HTML"}))
+    assert res.success is True
+
+
+def test_telegram_link_verify_and_course_streaming_api_flow():
+    class TelegramMockAdapter(MockNotificationAdapter):
+        platform_name = "TELEGRAM"
+
+        def __init__(self):
+            super().__init__()
+            self.start_codes: dict[str, str] = {}
+
+        async def get_bot_username(self) -> str:
+            return "ClassOverFlowBot"
+
+        async def find_chat_id_for_start_code(self, link_code: str) -> str | None:
+            return self.start_codes.get(link_code)
+
+    tg_adapter = TelegramMockAdapter()
+    mock_dispatcher = NotificationDispatcher(
+        adapters={"DISCORD": MockNotificationAdapter(), "TELEGRAM": tg_adapter},
+        retry_delay_seconds=0.01,
+    )
+    app.dependency_overrides[get_notification_dispatcher] = lambda: mock_dispatcher
+
+    try:
+        client = TestClient(app)
+        student_token = create_access_token("ayanokoji.student@university.edu", "student", user_id=3)
+        headers = {"Authorization": f"Bearer {student_token}"}
+
+        # 1. Telegram is active in catalog
+        resp = client.get("/api/v1/streaming/platforms", headers=headers)
+        assert resp.status_code == 200
+        platforms = {p["platform_name"]: p for p in resp.json()["data"]}
+        assert platforms["TELEGRAM"]["supported"] is True
+        assert platforms["TELEGRAM"]["coming_soon"] is False
+
+        # 2. Create 1-click Telegram link
+        resp = client.post("/api/v1/streaming/platforms/TELEGRAM/link", headers=headers)
+        assert resp.status_code == 200
+        link_data = resp.json()["data"]
+        assert link_data["deep_link_url"] == f"https://t.me/ClassOverFlowBot?start={link_data['link_code']}"
+
+        # 3. Verify before student presses Start returns 404
+        resp = client.post(
+            "/api/v1/streaming/platforms/TELEGRAM/verify",
+            json={"verification_token": link_data["verification_token"]},
+            headers=headers,
+        )
+        assert resp.status_code == 404
+
+        # 4. Simulate student pressing Start in Telegram
+        tg_adapter.start_codes[link_data["link_code"]] = "987654321"
+        resp = client.post(
+            "/api/v1/streaming/platforms/TELEGRAM/verify",
+            json={"verification_token": link_data["verification_token"]},
+            headers=headers,
+        )
+        assert resp.status_code == 200
+        assert resp.json()["data"]["is_configured"] is True
+        assert resp.json()["data"]["masked_destination"] == "98••••321"
+        assert len(tg_adapter.calls) == 1  # Welcome message sent
+
+        # 5. Enable Telegram for course 1 and send test
+        resp = client.put(
+            "/api/v1/courses/1/streaming-preferences",
+            json={"platform_name": "TELEGRAM", "is_enabled": True},
+            headers=headers,
+        )
+        assert resp.status_code == 200
+        assert resp.json()["data"]["is_enabled"] is True
+
+        resp = client.post("/api/v1/streaming/platforms/TELEGRAM/test", headers=headers)
+        assert resp.status_code == 200
+        assert resp.json()["data"]["delivered"] is True
+        assert len(tg_adapter.calls) == 2
     finally:
         app.dependency_overrides.clear()

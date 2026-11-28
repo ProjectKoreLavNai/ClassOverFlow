@@ -9,6 +9,8 @@ from app.schemas.streaming import (
     PlatformStatusResponse,
     PlatformTestResponse,
     PlatformUpsertRequest,
+    TelegramLinkResponse,
+    TelegramVerifyRequest,
 )
 from app.services.streaming.service import (
     NotificationDispatcher,
@@ -26,6 +28,24 @@ async def list_platforms(
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
     return {"data": await StreamingService.list_platforms(user, session)}
+
+
+@streaming_router.post("/platforms/TELEGRAM/link", response_model=dict[str, TelegramLinkResponse])
+async def create_telegram_link(
+    user: dict = Depends(get_current_user),
+    dispatcher: NotificationDispatcher = Depends(get_notification_dispatcher),
+):
+    return {"data": await StreamingService.create_telegram_link(user, dispatcher)}
+
+
+@streaming_router.post("/platforms/TELEGRAM/verify", response_model=dict[str, PlatformStatusResponse])
+async def verify_telegram_link(
+    payload: TelegramVerifyRequest,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession | None = Depends(get_db_with_user_context),
+    dispatcher: NotificationDispatcher = Depends(get_notification_dispatcher),
+):
+    return {"data": await StreamingService.verify_telegram_link(payload, user, dispatcher, session)}
 
 
 @streaming_router.put("/platforms/{platform_name}", response_model=dict[str, PlatformStatusResponse])

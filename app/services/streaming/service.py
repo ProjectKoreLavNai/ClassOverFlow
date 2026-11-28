@@ -20,23 +20,27 @@ from app.schemas.streaming import (
     PlatformStatusResponse,
     PlatformTestResponse,
     PlatformUpsertRequest,
+    TelegramLinkResponse,
+    TelegramVerifyRequest,
 )
 from app.services.course_service import CourseService
 from app.services.streaming.adapters import NotificationAdapter, build_default_adapters
 from app.services.streaming.circuit_breaker import CircuitBreaker
 from app.services.streaming.payload_factory import StreamingEvent, get_payload_factory
 from app.services.streaming.security import (
+    create_telegram_link_challenge,
     decrypt_destination,
     encrypt_destination,
     mask_destination,
     validate_platform_destination,
+    verify_telegram_link_token,
 )
 
 logger = logging.getLogger(__name__)
 
 PLATFORM_CATALOG: list[dict] = [
     {"platform_name": "DISCORD", "label": "Discord", "supported": True, "coming_soon": False},
-    {"platform_name": "TELEGRAM", "label": "Telegram", "supported": False, "coming_soon": True},
+    {"platform_name": "TELEGRAM", "label": "Telegram", "supported": True, "coming_soon": False},
     {"platform_name": "WHATSAPP", "label": "WhatsApp", "supported": False, "coming_soon": True},
     {"platform_name": "MESSENGER", "label": "Messenger", "supported": False, "coming_soon": True},
 ]
@@ -333,6 +337,84 @@ class StreamingService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Platform connection not found")
 
     @staticmethod
+    async def create_telegram_link(
+        user: dict,
+        dispatcher: NotificationDispatcher,
+    ) -> TelegramLinkResponse:
+        student_id = StreamingService._require_student_or_cr(user)
+        adapter = dispatcher.adapters.get("TELEGRAM")
+        if adapter is None or not hasattr(adapter, "get_bot_username"):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Telegram bot adapter is unavailable.",
+            )
+        try:
+            bot_username = await adapter.get_bot_username()
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+
+        link_code, verification_token = create_telegram_link_challenge(student_id)
+        deep_link_url = f"https://t.me/{bot_username}?start={link_code}"
+        return TelegramLinkResponse(
+            bot_username=bot_username,
+            deep_link_url=deep_link_url,
+            link_code=link_code,
+            verification_token=verification_token,
+            expires_in_seconds=max(60, settings.telegram_link_ttl_seconds),
+            detail=f"Open @{bot_username} in Telegram, press Start, then click Verify connection.",
+        )
+
+    @staticmethod
+    async def verify_telegram_link(
+        payload: TelegramVerifyRequest,
+        user: dict,
+        dispatcher: NotificationDispatcher,
+        session: AsyncSession | None = None,
+    ) -> PlatformStatusResponse:
+        student_id = StreamingService._require_student_or_cr(user)
+        link_code = verify_telegram_link_token(student_id, payload.verification_token)
+        adapter = dispatcher.adapters.get("TELEGRAM")
+        if adapter is None or not hasattr(adapter, "find_chat_id_for_start_code"):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Telegram bot adapter is unavailable.",
+            )
+        try:
+            chat_id = await adapter.find_chat_id_for_start_code(link_code)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+        if not chat_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=(
+                    "We didn't see your /start message yet. Open the Telegram bot link, "
+                    "tap Start, and click Verify connection again."
+                ),
+            )
+
+        status_resp = await StreamingService.upsert_platform(
+            "TELEGRAM",
+            PlatformUpsertRequest(destination_id=chat_id, is_enabled=True),
+            user,
+            session,
+        )
+
+        welcome_event = StreamingEvent(
+            course_id=0,
+            course_code="LINKED",
+            course_name="Telegram Streaming",
+            event_type="TEST_PING",
+            reference_id=None,
+            title="ClassOverFlow Telegram Streaming Connected!",
+            content="You will now receive course announcements and published assignment alerts here.",
+            author_name=user.get("email", "Student"),
+        )
+        welcome_payload = get_payload_factory("TELEGRAM").build_payload(welcome_event)
+        await adapter.send(chat_id, welcome_payload)
+        return status_resp
+
+    @staticmethod
     async def test_platform(
         platform_name: str,
         user: dict,
@@ -350,9 +432,10 @@ class StreamingService:
         if row is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"{upper} is not connected yet. Save your webhook URL first.",
+                detail=f"{upper} is not connected yet. Connect it first.",
             )
 
+        meta = _PLATFORM_META[upper]
         plaintext_url = decrypt_destination(row["destination_id"])
         event = StreamingEvent(
             course_id=0,
@@ -360,7 +443,7 @@ class StreamingService:
             course_name="Connection Verification",
             event_type="TEST_PING",
             reference_id=None,
-            title="ClassOverFlow Discord Streaming Connected!",
+            title=f"ClassOverFlow {meta['label']} Streaming Connected!",
             content="You will now receive course announcements and published assignment alerts here.",
             author_name=user.get("email", "Student"),
         )
@@ -377,7 +460,7 @@ class StreamingService:
         return PlatformTestResponse(
             platform_name=upper,
             delivered=True,
-            detail="Test notification delivered to your Discord channel.",
+            detail=f"Test notification delivered to your {meta['label']}.",
         )
 
     @staticmethod
@@ -431,9 +514,10 @@ class StreamingService:
             repo = StreamingRepository(session)
             platform_row = await repo.get_user_platform(student_id, upper)
             if payload.is_enabled and (platform_row is None or not platform_row["is_enabled"]):
+                label = _PLATFORM_META[upper]["label"]
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Connect and enable Discord in your Profile before enabling it for a course.",
+                    detail=f"Connect and enable {label} in your Profile before enabling it for a course.",
                 )
             await repo.upsert_course_preference(
                 course_id=course_id,
@@ -446,9 +530,10 @@ class StreamingService:
         else:
             platform_row = _MEMORY_USER_PLATFORMS.get((student_id, upper))
             if payload.is_enabled and (platform_row is None or not platform_row["is_enabled"]):
+                label = _PLATFORM_META[upper]["label"]
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Connect and enable Discord in your Profile before enabling it for a course.",
+                    detail=f"Connect and enable {label} in your Profile before enabling it for a course.",
                 )
             _MEMORY_COURSE_PREFS[(course_id, student_id, upper)] = payload.is_enabled
             is_connected = platform_row is not None and bool(platform_row["is_enabled"])

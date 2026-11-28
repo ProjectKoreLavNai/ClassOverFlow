@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 PlatformName = Literal["DISCORD", "TELEGRAM", "WHATSAPP", "MESSENGER", "EMAIL"]
-SupportedActivePlatform = Literal["DISCORD"]
+SupportedActivePlatform = Literal["DISCORD", "TELEGRAM"]
 
 
 class PlatformUpsertRequest(BaseModel):
@@ -14,11 +14,27 @@ class PlatformUpsertRequest(BaseModel):
 
     destination_id: str | None = Field(
         default=None,
-        min_length=10,
+        min_length=5,
         max_length=500,
-        description="Platform destination (e.g. Discord Webhook URL). Omit to keep existing destination.",
+        description="Platform destination (Discord Webhook URL or Telegram Chat ID). Omit to keep existing.",
     )
     is_enabled: bool = True
+
+
+class TelegramLinkResponse(BaseModel):
+    platform_name: Literal["TELEGRAM"] = "TELEGRAM"
+    bot_username: str
+    deep_link_url: str
+    link_code: str
+    verification_token: str
+    expires_in_seconds: int
+    detail: str
+
+
+class TelegramVerifyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    verification_token: str = Field(..., min_length=10)
 
 
 class PlatformStatusResponse(BaseModel):

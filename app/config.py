@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     streaming_max_retries: int = 3
     streaming_circuit_failure_threshold: int = 3
     streaming_circuit_cooldown_seconds: int = 30
+    telegram_bot_token: str | None = None
+    telegram_bot_username: str | None = None
+    telegram_link_ttl_seconds: int = 600
 
     @field_validator("jwt_secret_key")
     @classmethod

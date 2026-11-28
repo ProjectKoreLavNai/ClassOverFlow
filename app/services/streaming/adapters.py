@@ -5,6 +5,8 @@ from dataclasses import dataclass
 
 import httpx
 
+from app.config import settings
+
 
 @dataclass(frozen=True)
 class DeliveryResult:
@@ -50,8 +52,111 @@ class DiscordWebhookAdapter(NotificationAdapter):
             return DeliveryResult(success=False, error=f"Discord HTTP error: {exc}", retryable=True)
 
 
+class TelegramBotAdapter(NotificationAdapter):
+    """Telegram Bot API adapter using sendMessage and getUpdates for 1-click linking."""
+
+    platform_name = "TELEGRAM"
+
+    def __init__(self, timeout_seconds: float = 6.0):
+        self.timeout_seconds = timeout_seconds
+
+    @staticmethod
+    def _bot_url(method: str) -> str:
+        token = (settings.telegram_bot_token or "").strip()
+        if not token:
+            raise ValueError(
+                "Telegram bot is not configured on the server (set TELEGRAM_BOT_TOKEN in .env)."
+            )
+        return f"https://api.telegram.org/bot{token}/{method}"
+
+    async def send(self, destination: str, payload: dict) -> DeliveryResult:
+        try:
+            url = self._bot_url("sendMessage")
+        except ValueError as exc:
+            return DeliveryResult(success=False, error=str(exc), retryable=False)
+
+        request_body = {**payload, "chat_id": destination.strip()}
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+                response = await client.post(url, json=request_body)
+            if 200 <= response.status_code < 300:
+                data = response.json()
+                if data.get("ok", True):
+                    return DeliveryResult(success=True, status_code=response.status_code, retryable=False)
+                return DeliveryResult(
+                    success=False,
+                    status_code=response.status_code,
+                    error=data.get("description") or "Telegram API rejected message",
+                    retryable=False,
+                )
+
+            retryable = response.status_code == 429 or response.status_code >= 500
+            description = None
+            try:
+                description = response.json().get("description")
+            except Exception:
+                description = None
+            if response.status_code == 403:
+                description = (
+                    "Telegram bot cannot message this user yet. "
+                    "Open the bot in Telegram and press Start first."
+                )
+            return DeliveryResult(
+                success=False,
+                status_code=response.status_code,
+                error=description or f"Telegram returned HTTP {response.status_code}",
+                retryable=retryable,
+            )
+        except httpx.TimeoutException:
+            return DeliveryResult(success=False, error="Telegram API request timed out", retryable=True)
+        except httpx.HTTPError as exc:
+            return DeliveryResult(success=False, error=f"Telegram HTTP error: {exc}", retryable=True)
+
+    async def get_bot_username(self) -> str:
+        configured = (settings.telegram_bot_username or "").strip().lstrip("@")
+        if configured:
+            return configured
+        url = self._bot_url("getMe")
+        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+            response = await client.get(url)
+        data = response.json() if response.content else {}
+        username = ((data.get("result") or {}).get("username") or "").strip().lstrip("@")
+        if response.status_code >= 400 or not username:
+            raise ValueError(
+                data.get("description") or "Could not determine Telegram bot username; set TELEGRAM_BOT_USERNAME in .env."
+            )
+        return username
+
+    async def find_chat_id_for_start_code(self, link_code: str) -> str | None:
+        url = self._bot_url("getUpdates")
+        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+            response = await client.get(
+                url,
+                params={"limit": 100, "allowed_updates": '["message"]'},
+            )
+        if response.status_code >= 400:
+            detail = None
+            try:
+                detail = response.json().get("description")
+            except Exception:
+                detail = None
+            raise ValueError(detail or f"Telegram getUpdates returned HTTP {response.status_code}")
+
+        data = response.json()
+        updates = data.get("result") or []
+        for update in reversed(updates):
+            msg = update.get("message") or {}
+            text = (msg.get("text") or "").strip()
+            parts = text.split()
+            if len(parts) >= 2 and parts[0].startswith("/start") and parts[1] == link_code:
+                chat_id = (msg.get("chat") or {}).get("id")
+                if chat_id is not None:
+                    return str(chat_id)
+        return None
+
+
 class UnsupportedPlatformAdapter(NotificationAdapter):
-    """Placeholder adapter for upcoming platforms (Telegram, WhatsApp, Messenger)."""
+    """Placeholder adapter for upcoming platforms (WhatsApp, Messenger)."""
 
     def __init__(self, platform_name: str):
         self.platform_name = platform_name.upper()
@@ -67,7 +172,7 @@ class UnsupportedPlatformAdapter(NotificationAdapter):
 def build_default_adapters() -> dict[str, NotificationAdapter]:
     return {
         "DISCORD": DiscordWebhookAdapter(),
-        "TELEGRAM": UnsupportedPlatformAdapter("TELEGRAM"),
+        "TELEGRAM": TelegramBotAdapter(),
         "WHATSAPP": UnsupportedPlatformAdapter("WHATSAPP"),
         "MESSENGER": UnsupportedPlatformAdapter("MESSENGER"),
     }

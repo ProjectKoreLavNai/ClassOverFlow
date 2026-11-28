@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -86,8 +87,59 @@ class DiscordPayloadFactory(NotificationPayloadFactory):
         }
 
 
+class TelegramPayloadFactory(NotificationPayloadFactory):
+    """Builds HTML-formatted Telegram Bot API sendMessage payloads."""
+
+    def build_payload(self, event: StreamingEvent) -> dict:
+        course_code = html.escape(event.course_code)
+        course_name = html.escape(event.course_name)
+        title = html.escape(event.title)
+        author = html.escape(event.author_name)
+        raw_content = (event.content or "").strip()
+
+        if event.event_type == "TEST_PING":
+            text = (
+                f"✅ <b>{title}</b>\n\n"
+                f"{html.escape(raw_content or 'You will now receive course alerts here.')}"
+            )
+        elif event.event_type == "ASSIGNMENT_PUBLISHED":
+            lines = [
+                f"📘 <b>[{course_code}] New Assignment Published</b>",
+                f"<b>{title}</b>",
+                f"<i>{course_name} • Posted by {author}</i>",
+            ]
+            if event.deadline is not None:
+                deadline_utc = (
+                    event.deadline.replace(tzinfo=timezone.utc)
+                    if event.deadline.tzinfo is None
+                    else event.deadline.astimezone(timezone.utc)
+                )
+                lines.append(f"⏰ <b>Deadline:</b> {deadline_utc.strftime('%b %d, %Y at %H:%M UTC')}")
+            if event.total_marks:
+                lines.append(f"📝 <b>Total Marks:</b> {html.escape(str(event.total_marks))}")
+            if raw_content:
+                clipped = raw_content[:1400] + ("..." if len(raw_content) > 1400 else "")
+                lines.extend(["", html.escape(clipped)])
+            text = "\n".join(lines)
+        else:
+            clipped = raw_content[:1800] + ("..." if len(raw_content) > 1800 else "")
+            text = (
+                f"📢 <b>[{course_code}] {title}</b>\n"
+                f"<i>{course_name} • Posted by {author}</i>\n\n"
+                f"{html.escape(clipped or 'No additional details.')}"
+            )
+
+        return {
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True,
+            "text": text[:4096],
+        }
+
+
 def get_payload_factory(platform_name: str) -> NotificationPayloadFactory:
     upper = platform_name.upper()
     if upper == "DISCORD":
         return DiscordPayloadFactory()
+    if upper == "TELEGRAM":
+        return TelegramPayloadFactory()
     raise ValueError(f"No payload factory registered for platform {upper}")
