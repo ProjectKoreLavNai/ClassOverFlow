@@ -164,9 +164,11 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
       ) : (
         <ul className="course-grid" style={{ listStyle: 'none' }}>
           {displayedCourses.map((course) => {
-            const topics = course.units.flatMap((u) => u.topics);
-            const coveredTopics = topics.filter((t) => t.isCompleted).length;
-            const pct = topics.length > 0 ? Math.round((coveredTopics / topics.length) * 100) : null;
+            const totalTopics = course.topicsCount ?? course.units.flatMap((u) => u.topics).length;
+            const coveredTopics = course.completedTopicsCount ?? course.units.flatMap((u) => u.topics).filter((t) => t.isCompleted).length;
+            const pct = totalTopics > 0
+              ? Math.round(course.syllabusCoveragePct ?? ((coveredTopics / totalTopics) * 100))
+              : null;
 
             const theme = getCourseTheme(course);
             const isEnrolled = isStudent
@@ -204,7 +206,7 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
                     <div style={{ minWidth: 0 }}>
                       <h3 className="coverage-title">Syllabus coverage</h3>
                       <p className="coverage-sub num">
-                        {topics.length === 0 ? 'No topics in the syllabus yet' : `${coveredTopics} of ${topics.length} topics covered`}
+                        {totalTopics === 0 ? 'No topics in the syllabus yet' : `${coveredTopics} of ${totalTopics} topics covered`}
                       </p>
                     </div>
                     <CoverageRing pct={pct} color={theme.accent} />

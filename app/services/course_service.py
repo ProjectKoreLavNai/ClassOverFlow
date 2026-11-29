@@ -506,4 +506,23 @@ class CourseService:
         serialized = dict(course)
         if course["teacher_email"] != user["email"] and user["role"] != "admin":
             serialized.pop("class_code", None)
+        topics = [
+            t for t in InMemoryStore.topics.values()
+            if t["course_id"] == course["course_id"]
+        ]
+        total_count = len(topics)
+        completed_count = sum(1 for t in topics if t.get("is_completed"))
+        total_weight = sum(float(t.get("weightage_pct") or 0.0) for t in topics)
+        completed_weight = sum(
+            float(t.get("weightage_pct") or 0.0) for t in topics if t.get("is_completed")
+        )
+        if total_count == 0:
+            coverage_pct = None
+        elif total_weight <= 0:
+            coverage_pct = round((completed_count / total_count) * 100.0, 1)
+        else:
+            coverage_pct = round((completed_weight / total_weight) * 100.0, 1)
+        serialized["topics_count"] = total_count
+        serialized["completed_topics_count"] = completed_count
+        serialized["syllabus_coverage_pct"] = coverage_pct
         return serialized
