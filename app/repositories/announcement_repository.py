@@ -52,13 +52,25 @@ class AnnouncementRepository:
         row = result.mappings().one_or_none()
         return self._serialize(row) if row is not None else None
 
-    async def list_for_course(self, course_id: int) -> list[dict]:
+    async def list_for_course(
+        self,
+        course_id: int,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> list[dict]:
+        pagination_sql = ""
+        params: dict = {"course_id": course_id}
+        if limit is not None:
+            pagination_sql = " LIMIT :limit OFFSET :offset"
+            params["limit"] = limit
+            params["offset"] = offset
         result = await self.session.execute(
             text(
                 f"SELECT {_ANNOUNCEMENT_FIELDS} {_ANNOUNCEMENT_FROM} "
-                "WHERE a.course_id = :course_id ORDER BY a.created_at DESC"
+                f"WHERE a.course_id = :course_id ORDER BY a.created_at DESC, a.announcement_id DESC{pagination_sql}"
             ),
-            {"course_id": course_id},
+            params,
         )
         return [self._serialize(row) for row in result.mappings().all()]
 

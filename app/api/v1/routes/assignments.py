@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user
@@ -27,10 +27,41 @@ async def create_assignment(
 @course_assignments_router.get("/{course_id}/assignments")
 async def list_assignments(
     course_id: int,
+    limit: int | None = Query(default=None, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
     user: dict = Depends(get_current_user),
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
-    return {"data": await AssignmentService.list_assignments(course_id, user, session)}
+    items, has_more = await AssignmentService.list_assignments_page(
+        course_id,
+        user,
+        session,
+        limit=limit,
+        offset=offset,
+    )
+    return {
+        "data": items,
+        "meta": {"limit": limit, "offset": offset, "has_more": has_more},
+    }
+
+
+@assignment_router.get("/upcoming")
+async def list_my_upcoming_assignments(
+    limit: int = Query(default=30, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    user: dict = Depends(get_current_user),
+    session: AsyncSession | None = Depends(get_db_with_user_context),
+):
+    items, has_more = await AssignmentService.list_my_upcoming(
+        user,
+        session,
+        limit=limit,
+        offset=offset,
+    )
+    return {
+        "data": items,
+        "meta": {"limit": limit, "offset": offset, "has_more": has_more},
+    }
 
 
 @assignment_router.get("/{assignment_id}")

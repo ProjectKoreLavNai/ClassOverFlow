@@ -1,8 +1,9 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { AcademicRole, FilterResult, IUserSession } from '../types/auth';
 import { AuthSessionManager } from '../patterns/singleton';
 import type { SecurityCheckResult, SecurityViolation } from '../patterns/proxy';
 import { DEMO_ACCOUNTS, DEMO_ENABLED, DEMO_PASSWORD } from '../config/demoAccounts';
+import { ClassroomAcademicFacade } from '../patterns/facade/ClassroomAcademicFacade';
 
 import api from '../services/api';
 
@@ -40,21 +41,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isBackendConnected, setIsBackendConnected] = useState<boolean>(false);
 
   useEffect(() => {
+    let active = true;
     const checkConnection = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       try {
         await api.checkHealth();
-        setIsBackendConnected(true);
+        if (active) setIsBackendConnected((prev) => (prev ? prev : true));
       } catch {
-        setIsBackendConnected(false);
+        if (active) setIsBackendConnected((prev) => (prev ? false : prev));
       }
     };
-    checkConnection();
-    const interval = setInterval(checkConnection, 15000);
-    return () => clearInterval(interval);
+    void checkConnection();
+    const interval = setInterval(checkConnection, 60000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
   }, []);
 
   useEffect(() => {
-    const unsubscribe = authManager.subscribe((_event, updatedSession) => {
+    const unsubscribe = authManager.subscribe((event, updatedSession) => {
+      if (event === 'logout') {
+        ClassroomAcademicFacade.getInstance().clearCache();
+      }
       setSession(updatedSession);
     });
     // A session restored after a reload is confirmed with the backend once.
@@ -62,64 +71,86 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => unsubscribe();
   }, [authManager]);
 
-  const login = async (email: string, password: string) => {
+  const login = useCallback(async (email: string, password: string) => {
+    ClassroomAcademicFacade.getInstance().clearCache();
     const res = await authManager.login(email, password);
     if (res.session) setSession(res.session);
     return res;
-  };
+  }, [authManager]);
 
-  const register: AuthContextValue['register'] = async (data) => {
+  const register: AuthContextValue['register'] = useCallback(async (data) => {
+    ClassroomAcademicFacade.getInstance().clearCache();
     const res = await authManager.register(data);
     if (res.session) setSession(res.session);
     return res;
-  };
+  }, [authManager]);
 
-  const updateProfile = async (data: { fullName: string; username: string; phone?: string }) => {
+  const updateProfile = useCallback(async (data: { fullName: string; username: string; phone?: string }) => {
     return authManager.updateProfile(data);
-  };
+  }, [authManager]);
 
-  const logout = async () => {
+  const logout = useCallback(async () => {
+    ClassroomAcademicFacade.getInstance().clearCache();
     await authManager.logout();
     setSession(null);
-  };
+  }, [authManager]);
 
-  const switchPersona = async (role: AcademicRole): Promise<AuthResult> => {
+  const switchPersona = useCallback(async (role: AcademicRole): Promise<AuthResult> => {
     const account = DEMO_ACCOUNTS.find((item) => item.role === role);
     if (!DEMO_ENABLED || !account) {
       return { success: false, message: 'Demo accounts are only available in development builds.' };
     }
     return login(account.email, DEMO_PASSWORD);
-  };
+  }, [login]);
 
-  const setViolation = (check: SecurityCheckResult) => {
+  const setViolation = useCallback((check: SecurityCheckResult) => {
     if (!check.allowed && check.violation) {
       setSecurityViolation(check.violation);
     }
-  };
+  }, []);
 
-  const clearViolation = () => setSecurityViolation(null);
+  const clearViolation = useCallback(() => setSecurityViolation(null), []);
 
-  const verifyResetEmail = (email: string) => authManager.verifyResetEmail(email);
-  const resetPassword = (email: string, newPassword: string, confirmPassword: string) =>
-    authManager.resetPassword(email, newPassword, confirmPassword);
+  const verifyResetEmail = useCallback((email: string) => authManager.verifyResetEmail(email), [authManager]);
+  const resetPassword = useCallback(
+    (email: string, newPassword: string, confirmPassword: string) =>
+      authManager.resetPassword(email, newPassword, confirmPassword),
+    [authManager]
+  );
+
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      session,
+      securityViolation,
+      isBackendConnected,
+      login,
+      register,
+      updateProfile,
+      logout,
+      switchPersona,
+      verifyResetEmail,
+      resetPassword,
+      setViolation,
+      clearViolation,
+    }),
+    [
+      session,
+      securityViolation,
+      isBackendConnected,
+      login,
+      register,
+      updateProfile,
+      logout,
+      switchPersona,
+      verifyResetEmail,
+      resetPassword,
+      setViolation,
+      clearViolation,
+    ]
+  );
 
   return (
-    <AuthContext.Provider
-      value={{
-        session,
-        securityViolation,
-        isBackendConnected,
-        login,
-        register,
-        updateProfile,
-        logout,
-        switchPersona,
-        verifyResetEmail,
-        resetPassword,
-        setViolation,
-        clearViolation
-      }}
-    >
+    <AuthContext.Provider value={value}>
       {children}
     </AuthContext.Provider>
   );

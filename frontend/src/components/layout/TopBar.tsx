@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { LogOut, Menu, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { ProfileModal } from '../profile/ProfileModal';
 import { BrandMark } from './BrandMark';
 import { getPersonTint } from '../../utils/courseTheme';
+
+const ProfileModal = lazy(() => import('../profile/ProfileModal').then((m) => ({ default: m.ProfileModal })));
 
 interface Props {
   onNavigateHome: () => void;
@@ -11,7 +12,7 @@ interface Props {
   onToggleNav: () => void;
 }
 
-export const TopBar: React.FC<Props> = ({ onNavigateHome, isNavOpen, onToggleNav }) => {
+export const TopBar: React.FC<Props> = React.memo(({ onNavigateHome, isNavOpen, onToggleNav }) => {
   const { session, logout } = useAuth();
   const [isProfileOpen, setIsProfileOpen] = useState(false);
 
@@ -37,7 +38,7 @@ export const TopBar: React.FC<Props> = ({ onNavigateHome, isNavOpen, onToggleNav
             <BrandMark />
             <span translate="no">ClassOverflow</span>
           </button>
-          <span className="app-scope">Semester 3-1 · Computer Science & Engineering</span>
+          <span className="app-scope">Semester 3-1 · Computer Science &amp; Engineering</span>
         </div>
 
         {/* Right: the account (opens the profile) and sign out */}
@@ -64,8 +65,12 @@ export const TopBar: React.FC<Props> = ({ onNavigateHome, isNavOpen, onToggleNav
         </div>
       </header>
 
-      {/* User Profile Modal Interface */}
-      <ProfileModal isOpen={isProfileOpen} onClose={() => setIsProfileOpen(false)} />
+      {/* User Profile Modal Interface — mounted & downloaded only when opened */}
+      {isProfileOpen && (
+        <Suspense fallback={null}>
+          <ProfileModal isOpen={isProfileOpen} onClose={() => setIsProfileOpen(false)} />
+        </Suspense>
+      )}
     </>
   );
-};
+});

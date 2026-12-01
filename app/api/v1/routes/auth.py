@@ -93,15 +93,23 @@ async def list_users(
     user: dict = Depends(require_roles("admin")),
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
+    items, total, pending_count = await AuthService.list_users_page(
+        user,
+        role=role,
+        search=search,
+        limit=limit,
+        offset=offset,
+        session=session,
+    )
     return {
-        "data": await AuthService.list_users(
-            user,
-            role=role,
-            search=search,
-            limit=limit,
-            offset=offset,
-            session=session,
-        )
+        "data": items,
+        "meta": {
+            "total": total,
+            "pending_count": pending_count,
+            "limit": limit,
+            "offset": offset,
+            "has_more": offset + len(items) < total,
+        },
     }
 
 

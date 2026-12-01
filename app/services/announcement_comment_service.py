@@ -87,9 +87,14 @@ class AnnouncementCommentService:
             "created_at": None,
         }
         InMemoryStore.announcement_comments[comment_id] = comment
+        author_name = (
+            user.get("full_name")
+            or InMemoryStore.users.get(user["email"], {}).get("full_name")
+            or user["email"].split("@")[0]
+        )
         return {
             **comment,
-            "author_name": user["full_name"],
+            "author_name": author_name,
             "author_email": user["email"],
             "author_role": user["role"],
         }

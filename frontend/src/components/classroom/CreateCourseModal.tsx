@@ -34,7 +34,7 @@ export const CreateCourseModal: React.FC<Props> = ({ isOpen, onClose, onCreated 
         syllabus: '',
       });
       const facade = ClassroomAcademicFacade.getInstance();
-      await facade.syncWithBackend();
+      await facade.syncWithBackend(true);
       const course = facade.getCourseByCode(created.course_code);
       if (!course) throw new Error('Course was created but could not be loaded');
       course.cohortCode = created.class_code || '';

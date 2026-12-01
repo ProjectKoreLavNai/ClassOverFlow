@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { BookOpen, CheckSquare, Library, Megaphone, Users } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { SecurityBouncerProxy } from '../../patterns/proxy';
@@ -14,26 +14,38 @@ interface Props {
   onSelectCourse: (code: string) => void;
 }
 
-export const Sidebar: React.FC<Props> = ({ activeTab, onSelectTab, isOpen, activeCourseCode, onSelectCourse }) => {
+export const Sidebar: React.FC<Props> = React.memo(({ activeTab, onSelectTab, isOpen, activeCourseCode, onSelectCourse }) => {
   const { session, setViolation } = useAuth();
   const isLearner = session?.role === 'student' || session?.role === 'cr';
-  const [courses, setCourses] = useState<CourseBlueprint[]>([]);
+  const showCourses = !!session && session.role !== 'admin';
+  const facade = ClassroomAcademicFacade.getInstance();
+  const [courses, setCourses] = useState<CourseBlueprint[]>(() => facade.getCourses());
   const [courseLoadError, setCourseLoadError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!showCourses) {
+      setCourses([]);
+      return;
+    }
     let active = true;
-    ClassroomAcademicFacade.getInstance().syncWithBackend()
+    const unsubscribe = facade.subscribe((nextCourses) => {
+      if (active) setCourses(nextCourses);
+    });
+    facade.syncWithBackend()
       .then(() => {
         if (active) {
-          setCourses(ClassroomAcademicFacade.getInstance().getCourses());
+          setCourses(facade.getCourses());
           setCourseLoadError(null);
         }
       })
       .catch((error: unknown) => {
         if (active) setCourseLoadError(error instanceof Error ? error.message : 'Unable to load courses');
       });
-    return () => { active = false; };
-  }, [session?.id, session?.role]);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [facade, showCourses, session?.id, session?.role]);
 
   const handleTabClick = (tabId: string) => {
     // Pattern 3: Proxy Pattern (Security Bouncer RBAC Check)
@@ -45,44 +57,43 @@ export const Sidebar: React.FC<Props> = ({ activeTab, onSelectTab, isOpen, activ
     onSelectTab(tabId);
   };
 
-  const allNavItems = [
-    {
-      id: 'classrooms',
-      label: isLearner ? 'My classrooms' : 'All classrooms',
-      icon: BookOpen,
-      allowed: session ? session.role !== 'admin' : true
-    },
-    {
-      id: 'todo',
-      label: 'To-do',
-      icon: CheckSquare,
-      allowed: session ? session.canSubmitWork() : false
-    },
-    {
-      id: 'crdesk',
-      label: 'CR desk',
-      icon: Megaphone,
-      allowed: session ? session.canAccessCRDesk() : false
-    },
-    {
-      id: 'admin-accounts',
-      label: 'Accounts',
-      icon: Users,
-      allowed: session ? session.canAccessAdmin() : false
-    },
-    {
-      id: 'admin-courses',
-      label: 'Courses',
-      icon: Library,
-      allowed: session ? session.canAccessAdmin() : false
-    },
-  ];
-
-  // Remove features from the interface where the user does not have access
-  const visibleNavItems = allNavItems.filter((item) => item.allowed);
+  const visibleNavItems = useMemo(() => {
+    const allNavItems = [
+      {
+        id: 'classrooms',
+        label: isLearner ? 'My classrooms' : 'All classrooms',
+        icon: BookOpen,
+        allowed: session ? session.role !== 'admin' : true
+      },
+      {
+        id: 'todo',
+        label: 'To-do',
+        icon: CheckSquare,
+        allowed: session ? session.canSubmitWork() : false
+      },
+      {
+        id: 'crdesk',
+        label: 'CR desk',
+        icon: Megaphone,
+        allowed: session ? session.canAccessCRDesk() : false
+      },
+      {
+        id: 'admin-accounts',
+        label: 'Accounts',
+        icon: Users,
+        allowed: session ? session.canAccessAdmin() : false
+      },
+      {
+        id: 'admin-courses',
+        label: 'Courses',
+        icon: Library,
+        allowed: session ? session.canAccessAdmin() : false
+      },
+    ];
+    return allNavItems.filter((item) => item.allowed);
+  }, [isLearner, session]);
 
   // Like Google Classroom: the classes you teach or are enrolled in, one click away
-  const showCourses = !!session && session.role !== 'admin';
   const visibleCourses = !session || !showCourses ? [] : courses;
 
   return (
@@ -138,8 +149,8 @@ export const Sidebar: React.FC<Props> = ({ activeTab, onSelectTab, isOpen, activ
       <div className="nav-foot">
         Semester 3-1
         <br />
-        Computer Science & Engineering
+        Computer Science &amp; Engineering
       </div>
     </aside>
   );
-};
+});

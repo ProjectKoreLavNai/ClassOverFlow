@@ -72,6 +72,68 @@ class UserRepository:
         row = result.mappings().one_or_none()
         return dict(row) if row is not None else None
 
+    async def list_users_page(
+        self,
+        *,
+        role: str | None = None,
+        search: str | None = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[dict], int, int]:
+        result = await self.session.execute(
+            text(
+                "WITH filtered AS ("
+                "  SELECT * FROM ("
+                "    SELECT u.user_id, CASE WHEN s.cr_status THEN 'cr' ELSE 'student' END AS role, "
+                "           s.full_name, s.username, s.email, s.phone, s.is_verified "
+                "    FROM public.users u JOIN public.students s ON s.student_id = u.user_id "
+                "    WHERE u.role = 'STUDENT' "
+                "    UNION ALL "
+                "    SELECT u.user_id, 'teacher' AS role, t.full_name, t.username, t.email, t.phone, t.is_verified "
+                "    FROM public.users u JOIN public.teachers t ON t.teacher_id = u.user_id "
+                "    WHERE u.role = 'TEACHER' "
+                "    UNION ALL "
+                "    SELECT u.user_id, 'admin' AS role, a.full_name, a.username, a.email, "
+                "           NULL::varchar AS phone, a.is_verified "
+                "    FROM public.users u JOIN public.admins a ON a.admin_id = u.user_id "
+                "    WHERE u.role = 'ADMIN'"
+                "  ) profiles "
+                "  WHERE (CAST(:role AS text) IS NULL OR role = lower(CAST(:role AS text))) "
+                "    AND (CAST(:search AS text) IS NULL "
+                "         OR full_name ILIKE '%' || CAST(:search AS text) || '%' "
+                "         OR username ILIKE '%' || CAST(:search AS text) || '%' "
+                "         OR email ILIKE '%' || CAST(:search AS text) || '%')"
+                "), "
+                "stats AS ("
+                "  SELECT COUNT(*)::int AS total_count, "
+                "         COUNT(*) FILTER (WHERE NOT is_verified)::int AS pending_count "
+                "  FROM filtered"
+                "), "
+                "page AS ("
+                "  SELECT * FROM filtered ORDER BY user_id LIMIT :limit OFFSET :offset"
+                ") "
+                "SELECT p.*, s.total_count, s.pending_count "
+                "FROM stats s "
+                "LEFT JOIN page p ON TRUE "
+                "ORDER BY p.user_id"
+            ),
+            {"role": role, "search": search, "limit": limit, "offset": offset},
+        )
+        rows = result.mappings().all()
+        if not rows:
+            return [], 0, 0
+        total_count = int(rows[0]["total_count"] or 0)
+        pending_count = int(rows[0]["pending_count"] or 0)
+        users = []
+        for row in rows:
+            if row["user_id"] is None:
+                continue
+            item = dict(row)
+            item.pop("total_count", None)
+            item.pop("pending_count", None)
+            users.append(item)
+        return users, total_count, pending_count
+
     async def list_users(
         self,
         *,
@@ -80,33 +142,13 @@ class UserRepository:
         limit: int = 20,
         offset: int = 0,
     ) -> list[dict]:
-        result = await self.session.execute(
-            text(
-                "SELECT * FROM ("
-                "SELECT u.user_id, CASE WHEN s.cr_status THEN 'cr' ELSE 'student' END AS role, "
-                "s.full_name, s.username, s.email, s.phone, s.is_verified "
-                "FROM public.users u JOIN public.students s ON s.student_id = u.user_id "
-                "WHERE u.role = 'STUDENT' "
-                "UNION ALL "
-                "SELECT u.user_id, 'teacher' AS role, t.full_name, t.username, t.email, t.phone, t.is_verified "
-                "FROM public.users u JOIN public.teachers t ON t.teacher_id = u.user_id "
-                "WHERE u.role = 'TEACHER' "
-                "UNION ALL "
-                "SELECT u.user_id, 'admin' AS role, a.full_name, a.username, a.email, "
-                "NULL::varchar AS phone, a.is_verified "
-                "FROM public.users u JOIN public.admins a ON a.admin_id = u.user_id "
-                "WHERE u.role = 'ADMIN'"
-                ") profiles "
-                "WHERE (CAST(:role AS text) IS NULL OR role = lower(CAST(:role AS text))) "
-                "AND (CAST(:search AS text) IS NULL "
-                "OR full_name ILIKE '%' || CAST(:search AS text) || '%' "
-                "OR username ILIKE '%' || CAST(:search AS text) || '%' "
-                "OR email ILIKE '%' || CAST(:search AS text) || '%') "
-                "ORDER BY user_id LIMIT :limit OFFSET :offset"
-            ),
-            {"role": role, "search": search, "limit": limit, "offset": offset},
+        users, _, _ = await self.list_users_page(
+            role=role,
+            search=search,
+            limit=limit,
+            offset=offset,
         )
-        return [dict(row) for row in result.mappings().all()]
+        return users
 
     async def get_admin_user(self, user_id: int) -> dict | None:
         result = await self.session.execute(

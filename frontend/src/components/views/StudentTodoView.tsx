@@ -1,70 +1,97 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { Calendar, CheckCircle2, FileText, UserPlus } from 'lucide-react';
-import { JoinCourseModal } from '../classroom/JoinCourseModal';
 import { getCourseTheme } from '../../utils/courseTheme';
 import { useAuth } from '../../context/AuthContext';
-import api from '../../services/api';
+import api, { type UpcomingTodoAssignment } from '../../services/api';
+import { ListRowsSkeleton } from '../ui/Skeleton';
+
+const JoinCourseModal = lazy(() =>
+  import('../classroom/JoinCourseModal').then((m) => ({ default: m.JoinCourseModal }))
+);
 
 type TodoFilter = 'assigned' | 'missing' | 'done';
+
+interface TodoTask {
+  id: number;
+  courseCode: string;
+  course: string;
+  title: string;
+  deadline: string;
+  points: string;
+  status: TodoFilter;
+}
+
+const TODO_PAGE_SIZE = 30;
+
+const mapTodoTask = (task: UpcomingTodoAssignment, now: number): TodoTask => {
+  const isDone = task.submission_status === 'SUBMITTED' || task.submission_status === 'GRADED';
+  const isPast = Boolean(task.deadline && new Date(task.deadline).getTime() < now);
+  const status: TodoFilter = isDone ? 'done' : isPast ? 'missing' : 'assigned';
+
+  return {
+    id: task.assignment_id,
+    courseCode: task.course_code,
+    course: task.course_name,
+    title: task.title,
+    deadline: task.deadline ? new Date(task.deadline).toLocaleString() : 'No deadline',
+    points: `${task.total_marks} points`,
+    status,
+  };
+};
 
 export const StudentTodoView: React.FC = () => {
   const { session } = useAuth();
   const [isJoinOpen, setIsJoinOpen] = useState(false);
   const [filter, setFilter] = useState<TodoFilter>('assigned');
-  const [tasks, setTasks] = useState<Array<{
-    id: number;
-    courseCode: string;
-    course: string;
-    title: string;
-    deadline: string;
-    points: string;
-    status: TodoFilter;
-  }>>([]);
+  const [tasks, setTasks] = useState<TodoTask[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    const loadTasks = async () => {
-      try {
-        const courses = await api.listCourses();
-        const upcoming = await Promise.all(courses.map(async (course) => ({
-          course,
-          tasks: await api.listCourseUpcoming(course.course_id),
-        })));
-        const now = Date.now();
-        const loadedTasks = upcoming.flatMap(({ course, tasks: courseTasks }) =>
-          courseTasks.map((task) => ({
-            id: task.assignment_id,
-            courseCode: course.course_code,
-            course: course.course_name,
-            title: task.title,
-            deadline: task.deadline ? new Date(task.deadline).toLocaleString() : 'No deadline',
-            points: `${task.total_marks} points`,
-            status: task.deadline && new Date(task.deadline).getTime() < now ? 'missing' as const : 'assigned' as const,
-          }))
-        );
-        if (active) {
-          setTasks(loadedTasks);
-          setLoadError(null);
-        }
-      } catch (error) {
-        if (active) setLoadError(error instanceof Error ? error.message : 'Unable to load coursework');
-      }
-    };
-    if (session?.role === 'student' || session?.role === 'cr') void loadTasks();
-    return () => { active = false; };
-  }, [session?.id, session?.role]);
+  const loadTasks = useCallback(async (offset = 0, append = false, bypassCache = false) => {
+    if (append) setIsLoadingMore(true);
+    else setIsLoading(true);
 
-  const counts = {
+    try {
+      // Single unified backend query across all enrolled courses instead of N+1 calls.
+      const page = await api.listMyUpcomingAssignments({
+        limit: TODO_PAGE_SIZE,
+        offset,
+        bypassCache,
+      });
+      const now = Date.now();
+      const loaded = page.data.map((item) => mapTodoTask(item, now));
+      setTasks((current) => (append ? [...current, ...loaded] : loaded));
+      setHasMore(Boolean(page.meta.has_more));
+      setLoadError(null);
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : 'Unable to load coursework');
+    } finally {
+      setIsLoading(false);
+      setIsLoadingMore(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (session?.role === 'student' || session?.role === 'cr') {
+      void loadTasks(0, false, false);
+    } else {
+      setIsLoading(false);
+    }
+  }, [session?.id, session?.role, loadTasks]);
+
+  const counts = useMemo(() => ({
     assigned: tasks.filter((t) => t.status === 'assigned').length,
     missing: tasks.filter((t) => t.status === 'missing').length,
     done: tasks.filter((t) => t.status === 'done').length,
-  };
-  const visible = tasks.filter((t) => t.status === filter);
+  }), [tasks]);
+
+  const visible = useMemo(() => tasks.filter((t) => t.status === filter), [tasks, filter]);
   const emptyText: Record<TodoFilter, string> = {
     assigned: 'Nothing assigned right now.',
     missing: 'Nothing missing. Everything due so far has been handed in.',
-    done: 'Work you hand in shows up here once it has been graded.',
+    done: 'Work you hand in shows up here once it has been turned in or graded.',
   };
 
   return (
@@ -93,48 +120,72 @@ export const StudentTodoView: React.FC = () => {
         ))}
       </div>
 
-      {visible.length === 0 ? (
+      {isLoading && tasks.length === 0 ? (
+        <ListRowsSkeleton rows={5} />
+      ) : visible.length === 0 ? (
         <p className="panel muted">{loadError || emptyText[filter]}</p>
       ) : (
-        <ul className="todo-list">
-          {visible.map((task) => (
-            <li key={task.id} className="todo-card">
-              <span className="todo-icon" aria-hidden="true">
-                <FileText size={20} strokeWidth={1.75} />
-              </span>
-
-              <div className="todo-main">
-                <span className="todo-course" style={{ color: getCourseTheme({ code: task.courseCode }).textAccent }}>
-                  {task.courseCode}: {task.course}
+        <>
+          <ul className="todo-list">
+            {visible.map((task) => (
+              <li key={task.id} className="todo-card perf-card">
+                <span className="todo-icon" aria-hidden="true">
+                  <FileText size={20} strokeWidth={1.75} />
                 </span>
-                <h2 className="todo-title">{task.title}</h2>
-                <span className="todo-meta">
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                    <Calendar size={14} aria-hidden="true" />
-                    Due {task.deadline}
+
+                <div className="todo-main">
+                  <span className="todo-course" style={{ color: getCourseTheme({ code: task.courseCode }).textAccent }}>
+                    {task.courseCode}: {task.course}
                   </span>
-                  <span aria-hidden="true">·</span>
-                  <span>{task.points}</span>
-                </span>
-              </div>
+                  <h2 className="todo-title">{task.title}</h2>
+                  <span className="todo-meta">
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                      <Calendar size={14} aria-hidden="true" />
+                      Due {task.deadline}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>{task.points}</span>
+                  </span>
+                </div>
 
+                <button
+                  className="btn btn-secondary"
+                  onClick={() => alert(`Opening submission workspace for ${task.title}`)}
+                >
+                  <CheckCircle2 size={16} aria-hidden="true" />
+                  <span>{task.status === 'done' ? 'View work' : 'Submit work'}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+
+          {hasMore && (
+            <div className="pagination-bar" style={{ justifyContent: 'center', marginTop: '16px' }}>
               <button
+                type="button"
                 className="btn btn-secondary"
-                onClick={() => alert(`Opening submission workspace for ${task.title}`)}
+                disabled={isLoadingMore}
+                onClick={() => void loadTasks(tasks.length, true, false)}
               >
-                <CheckCircle2 size={16} aria-hidden="true" />
-                <span>Submit work</span>
+                {isLoadingMore ? 'Loading more coursework…' : 'Load more coursework'}
               </button>
-            </li>
-          ))}
-        </ul>
+            </div>
+          )}
+        </>
       )}
 
-      <JoinCourseModal
-        isOpen={isJoinOpen}
-        onClose={() => setIsJoinOpen(false)}
-        onJoined={(course) => alert(`Successfully enrolled in ${course.code}: ${course.title}!`)}
-      />
+      {isJoinOpen && (
+        <Suspense fallback={null}>
+          <JoinCourseModal
+            isOpen={isJoinOpen}
+            onClose={() => setIsJoinOpen(false)}
+            onJoined={(course) => {
+              void loadTasks(0, false, true);
+              alert(`Successfully enrolled in ${course.code}: ${course.title}!`);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

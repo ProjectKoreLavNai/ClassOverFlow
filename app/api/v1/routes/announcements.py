@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user, require_roles
@@ -72,10 +72,28 @@ async def delete_announcement_comment(
 @router.get("/{course_id}/announcements")
 async def list_announcements(
     course_id: int,
+    limit: int | None = Query(default=None, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    include_comments: bool = Query(default=False),
     user: dict = Depends(get_current_user),
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
-    return {"data": await AnnouncementService.list_announcements(course_id, user, session)}
+    items, has_more = await AnnouncementService.list_announcements_page(
+        course_id,
+        user,
+        session,
+        limit=limit,
+        offset=offset,
+        include_comments=include_comments,
+    )
+    return {
+        "data": items,
+        "meta": {
+            "limit": limit,
+            "offset": offset,
+            "has_more": has_more,
+        },
+    }
 
 
 @router.post("/{course_id}/announcements", status_code=201)

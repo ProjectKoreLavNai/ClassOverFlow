@@ -10,6 +10,40 @@ export interface ApiResponse<T> {
   error?: string | any[];
 }
 
+export interface PaginationMeta {
+  limit: number | null;
+  offset: number;
+  has_more: boolean;
+  total?: number;
+  pending_count?: number;
+}
+
+export interface PaginatedResult<T> {
+  data: T[];
+  meta: PaginationMeta;
+}
+
+export interface AssignmentSubmissionSummary {
+  total_students: number;
+  submitted: number;
+  graded: number;
+  unsubmitted: number;
+}
+
+export interface UpcomingTodoAssignment {
+  assignment_id: number;
+  course_id: number;
+  course_code: string;
+  course_name: string;
+  title: string;
+  deadline: string | null;
+  total_marks: number;
+  status: string;
+  submission_status?: 'UNSUBMITTED' | 'SUBMITTED' | 'GRADED' | null;
+  marks_obtained?: number | null;
+  submitted_at?: string | null;
+}
+
 export interface BackendUser {
   user_id?: number;
   email: string;
@@ -84,6 +118,7 @@ export interface BackendAssignment {
   total_marks: number;
   status?: string;
   attachments?: BackendAssignmentFile[];
+  submission_summary?: AssignmentSubmissionSummary;
   submission?: {
     submission_id: number | null;
     status: 'UNSUBMITTED' | 'SUBMITTED' | 'GRADED' | null;
@@ -140,6 +175,7 @@ export interface BackendAnnouncement {
   content: string;
   author_email?: string;
   created_at?: string;
+  comments?: BackendComment[];
 }
 
 export interface BackendComment {
@@ -233,9 +269,18 @@ const writeSession = (key: string, value: string | null) => {
   }
 };
 
+const DEFAULT_GET_CACHE_TTL_MS = 25_000;
+
+interface CacheEntry {
+  data: unknown;
+  expiresAt: number;
+}
+
 class ApiClient {
   private token: string | null = null;
   private refreshToken: string | null = null;
+  private getCache = new Map<string, CacheEntry>();
+  private inFlightGets = new Map<string, Promise<unknown>>();
 
   constructor() {
     // Wipe credentials that older builds left in localStorage.
@@ -248,9 +293,23 @@ class ApiClient {
     this.refreshToken = readSession(REFRESH_KEY);
   }
 
+  public invalidateCache(prefix?: string): void {
+    if (!prefix) {
+      this.getCache.clear();
+      return;
+    }
+    for (const key of this.getCache.keys()) {
+      if (key.includes(prefix)) {
+        this.getCache.delete(key);
+      }
+    }
+  }
+
   public setTokens(accessToken: string | null, refreshToken: string | null = null) {
     this.token = accessToken;
     writeSession(ACCESS_KEY, accessToken);
+    this.getCache.clear();
+    this.inFlightGets.clear();
 
     if (refreshToken) {
       this.refreshToken = refreshToken;
@@ -269,59 +328,140 @@ class ApiClient {
     return this.refreshToken;
   }
 
-  public async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-    const url = `${API_BASE_URL}${endpoint}`;
-    const headers = new Headers(options.headers || {});
+  public async request<T>(
+    endpoint: string,
+    options: RequestInit & { cacheTtlMs?: number; bypassCache?: boolean } = {}
+  ): Promise<T> {
+    const { cacheTtlMs, bypassCache, ...fetchOptions } = options;
+    const method = (fetchOptions.method || 'GET').toUpperCase();
+    const isCacheableGet =
+      method === 'GET'
+      && !bypassCache
+      && !endpoint.startsWith('/health')
+      && !endpoint.startsWith('/api/v1/auth/');
 
-    if (!headers.has('Content-Type') && !(options.body instanceof FormData)) {
-      headers.set('Content-Type', 'application/json');
+    const cacheKey = `${this.token || 'anon'}::${endpoint}`;
+
+    if (isCacheableGet) {
+      const cached = this.getCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        return cached.data as T;
+      }
+      const inFlight = this.inFlightGets.get(cacheKey);
+      if (inFlight) {
+        return inFlight as Promise<T>;
+      }
     }
 
-    const currentToken = this.getToken();
-    if (currentToken && !headers.has('Authorization')) {
-      headers.set('Authorization', `Bearer ${currentToken}`);
-    }
+    const execute = async (): Promise<T> => {
+      const url = `${API_BASE_URL}${endpoint}`;
+      const headers = new Headers(fetchOptions.headers || {});
 
-    try {
-      const response = await fetch(url, {
-        ...options,
-        headers,
-      });
-
-      if (response.status === 204) {
-        return {} as T;
+      if (!headers.has('Content-Type') && !(fetchOptions.body instanceof FormData)) {
+        headers.set('Content-Type', 'application/json');
       }
 
-      const data = await response.json().catch(() => ({}));
+      const currentToken = this.getToken();
+      if (currentToken && !headers.has('Authorization')) {
+        headers.set('Authorization', `Bearer ${currentToken}`);
+      }
 
-      if (!response.ok) {
-        if (response.status === 429) {
-          const retryAfter = parseRetryAfter(response.headers.get('Retry-After'));
-          throw new ApiError(
-            retryAfter
-              ? `Too many attempts. Try again in ${retryAfter}s.`
-              : 'Too many attempts. Wait a moment and try again.',
-            429,
-            data,
-            retryAfter
-          );
+      try {
+        const response = await fetch(url, {
+          ...fetchOptions,
+          headers,
+        });
+
+        if (response.status === 204) {
+          if (method !== 'GET') {
+            this.invalidateForMutation(endpoint);
+          }
+          return {} as T;
         }
-        const detail = Array.isArray(data.detail) ? formatValidationErrors(data.detail) : data.detail;
-        const errorMessage =
-          detail ||
-          (Array.isArray(data.error) ? formatValidationErrors(data.error) : data.error) ||
-          response.statusText ||
-          'API Request Failed';
-        throw new ApiError(errorMessage, response.status, data);
-      }
 
-      return data as T;
-    } catch (err: any) {
-      if (err instanceof ApiError) {
-        throw err;
+        const data = await response.json().catch(() => ({}));
+
+        if (!response.ok) {
+          if (response.status === 429) {
+            const retryAfter = parseRetryAfter(response.headers.get('Retry-After'));
+            throw new ApiError(
+              retryAfter
+                ? `Too many attempts. Try again in ${retryAfter}s.`
+                : 'Too many attempts. Wait a moment and try again.',
+              429,
+              data,
+              retryAfter
+            );
+          }
+          const detail = Array.isArray(data.detail) ? formatValidationErrors(data.detail) : data.detail;
+          const errorMessage =
+            detail ||
+            (Array.isArray(data.error) ? formatValidationErrors(data.error) : data.error) ||
+            response.statusText ||
+            'API Request Failed';
+          throw new ApiError(errorMessage, response.status, data);
+        }
+
+        if (isCacheableGet) {
+          const ttl = cacheTtlMs ?? DEFAULT_GET_CACHE_TTL_MS;
+          if (ttl > 0) {
+            this.getCache.set(cacheKey, { data, expiresAt: Date.now() + ttl });
+          }
+        } else if (method !== 'GET') {
+          this.invalidateForMutation(endpoint);
+        }
+
+        return data as T;
+      } catch (err: any) {
+        if (err instanceof ApiError) {
+          throw err;
+        }
+        throw new ApiError(err.message || 'Network connection to backend failed', 0, err);
       }
-      throw new ApiError(err.message || 'Network connection to backend failed', 0, err);
+    };
+
+    if (isCacheableGet) {
+      const promise = execute().finally(() => {
+        this.inFlightGets.delete(cacheKey);
+      });
+      this.inFlightGets.set(cacheKey, promise);
+      return promise;
     }
+
+    return execute();
+  }
+
+  private invalidateForMutation(endpoint: string): void {
+    if (endpoint.includes('/announcements') || endpoint.includes('/comments')) {
+      this.invalidateCache('/announcements');
+      this.invalidateCache('/comments');
+      return;
+    }
+    if (endpoint.includes('/attendance') || endpoint.includes('/gradebook') || endpoint.includes('/marks')) {
+      this.invalidateCache('/gradebook');
+      this.invalidateCache('/marks-distribution');
+      return;
+    }
+    if (endpoint.includes('/assignments') || endpoint.includes('/submissions')) {
+      this.invalidateCache('/assignments');
+      this.invalidateCache('/submissions');
+      this.invalidateCache('/upcoming');
+      return;
+    }
+    if (endpoint.includes('/streaming')) {
+      this.invalidateCache('/streaming');
+      return;
+    }
+    if (endpoint.includes('/users')) {
+      this.invalidateCache('/api/v1/users');
+      return;
+    }
+    if (endpoint.includes('/courses')) {
+      this.invalidateCache('/api/v1/courses');
+      this.invalidateCache('/api/v1/assignments/upcoming');
+      return;
+    }
+    this.getCache.clear();
   }
 
   private async requestBlob(endpoint: string): Promise<Blob> {
@@ -438,15 +578,40 @@ class ApiClient {
     return res.data;
   }
 
-  public async listUsers(role?: string, search?: string, offset = 0): Promise<BackendUser[]> {
-    const params = new URLSearchParams();
-    if (role) params.set('role', role);
-    if (search) params.set('search', search);
-    params.set('limit', '100');
-    params.set('offset', String(offset));
-    const query = params.toString() ? `?${params.toString()}` : '';
-    const res = await this.request<{ data: BackendUser[] }>(`/api/v1/users${query}`);
+  public async listUsers(role?: string, search?: string, offset = 0, limit = 100): Promise<BackendUser[]> {
+    const res = await this.listUsersPage({ role, search, offset, limit });
     return res.data;
+  }
+
+  public async listUsersPage(options: {
+    role?: string;
+    search?: string;
+    limit?: number;
+    offset?: number;
+    bypassCache?: boolean;
+  } = {}): Promise<PaginatedResult<BackendUser>> {
+    const params = new URLSearchParams();
+    if (options.role) params.set('role', options.role);
+    if (options.search?.trim()) params.set('search', options.search.trim());
+    params.set('limit', String(options.limit ?? 20));
+    params.set('offset', String(options.offset ?? 0));
+    const query = params.toString() ? `?${params.toString()}` : '';
+    const res = await this.request<{ data: BackendUser[]; meta?: PaginationMeta }>(
+      `/api/v1/users${query}`,
+      { bypassCache: options.bypassCache }
+    );
+    const limit = options.limit ?? 20;
+    const offset = options.offset ?? 0;
+    return {
+      data: res.data,
+      meta: res.meta ?? {
+        limit,
+        offset,
+        has_more: res.data.length >= limit,
+        total: offset + res.data.length,
+        pending_count: res.data.filter((u) => !u.is_verified).length,
+      },
+    };
   }
 
   public async listAllAdminUsers(): Promise<BackendUser[]> {
@@ -474,8 +639,8 @@ class ApiClient {
   }
 
   // --- Courses ---
-  public async listCourses(): Promise<BackendCourse[]> {
-    const res = await this.request<{ data: BackendCourse[] }>('/api/v1/courses');
+  public async listCourses(bypassCache = false): Promise<BackendCourse[]> {
+    const res = await this.request<{ data: BackendCourse[] }>('/api/v1/courses', { bypassCache });
     return res.data;
   }
 
@@ -527,11 +692,48 @@ class ApiClient {
     return res.data;
   }
 
-  public async listCourseAssignments(courseId: number): Promise<BackendAssignment[]> {
+  public async listCourseAssignments(courseId: number, bypassCache = false): Promise<BackendAssignment[]> {
     const res = await this.request<{ data: BackendAssignment[] }>(
-      `/api/v1/courses/${courseId}/assignments`
+      `/api/v1/courses/${courseId}/assignments`,
+      { bypassCache }
     );
     return res.data;
+  }
+
+  public async listCourseAssignmentsPage(
+    courseId: number,
+    options: { limit?: number; offset?: number; bypassCache?: boolean } = {}
+  ): Promise<PaginatedResult<BackendAssignment>> {
+    const params = new URLSearchParams();
+    if (options.limit !== undefined) params.set('limit', String(options.limit));
+    if (options.offset) params.set('offset', String(options.offset));
+    const query = params.toString() ? `?${params.toString()}` : '';
+    const res = await this.request<{ data: BackendAssignment[]; meta?: PaginationMeta }>(
+      `/api/v1/courses/${courseId}/assignments${query}`,
+      { bypassCache: options.bypassCache }
+    );
+    return {
+      data: res.data,
+      meta: res.meta ?? { limit: options.limit ?? null, offset: options.offset ?? 0, has_more: false },
+    };
+  }
+
+  public async listMyUpcomingAssignments(options: {
+    limit?: number;
+    offset?: number;
+    bypassCache?: boolean;
+  } = {}): Promise<PaginatedResult<UpcomingTodoAssignment>> {
+    const params = new URLSearchParams();
+    params.set('limit', String(options.limit ?? 30));
+    params.set('offset', String(options.offset ?? 0));
+    const res = await this.request<{ data: UpcomingTodoAssignment[]; meta?: PaginationMeta }>(
+      `/api/v1/assignments/upcoming?${params.toString()}`,
+      { bypassCache: options.bypassCache }
+    );
+    return {
+      data: res.data,
+      meta: res.meta ?? { limit: options.limit ?? 30, offset: options.offset ?? 0, has_more: false },
+    };
   }
 
   public async createAssignment(
@@ -638,13 +840,19 @@ class ApiClient {
     return res.data;
   }
 
-  public async listCourseMembers(courseId: number): Promise<BackendCourseMember[]> {
-    const res = await this.request<{ data: BackendCourseMember[] }>(`/api/v1/courses/${courseId}/members`);
+  public async listCourseMembers(courseId: number, bypassCache = false): Promise<BackendCourseMember[]> {
+    const res = await this.request<{ data: BackendCourseMember[] }>(
+      `/api/v1/courses/${courseId}/members`,
+      { bypassCache }
+    );
     return res.data;
   }
 
-  public async getGradebook(courseId: number): Promise<BackendGradebook> {
-    const res = await this.request<{ data: BackendGradebook }>(`/api/v1/courses/${courseId}/gradebook`);
+  public async getGradebook(courseId: number, bypassCache = false): Promise<BackendGradebook> {
+    const res = await this.request<{ data: BackendGradebook }>(
+      `/api/v1/courses/${courseId}/gradebook`,
+      { bypassCache }
+    );
     return res.data;
   }
 
@@ -745,6 +953,25 @@ class ApiClient {
   public async listAnnouncements(courseId: number): Promise<BackendAnnouncement[]> {
     const res = await this.request<{ data: BackendAnnouncement[] }>(`/api/v1/courses/${courseId}/announcements`);
     return res.data;
+  }
+
+  public async listAnnouncementsPage(
+    courseId: number,
+    options: { limit?: number; offset?: number; includeComments?: boolean; bypassCache?: boolean } = {}
+  ): Promise<PaginatedResult<BackendAnnouncement>> {
+    const params = new URLSearchParams();
+    if (options.limit !== undefined) params.set('limit', String(options.limit));
+    if (options.offset) params.set('offset', String(options.offset));
+    if (options.includeComments) params.set('include_comments', 'true');
+    const query = params.toString() ? `?${params.toString()}` : '';
+    const res = await this.request<{ data: BackendAnnouncement[]; meta?: PaginationMeta }>(
+      `/api/v1/courses/${courseId}/announcements${query}`,
+      { bypassCache: options.bypassCache }
+    );
+    return {
+      data: res.data,
+      meta: res.meta ?? { limit: options.limit ?? null, offset: options.offset ?? 0, has_more: false },
+    };
   }
 
   public async createAnnouncement(

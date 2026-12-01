@@ -1,0 +1,422 @@
+import React, { useState } from 'react';
+import { ExternalLink, Pencil, Send, Trash2 } from 'lucide-react';
+import type { CourseAnnouncement } from '../../patterns/facade/ClassroomAcademicFacade';
+import api, { type BackendComment } from '../../services/api';
+import type { IUserSession } from '../../types/auth';
+import { getInitials, getPersonTint } from '../../utils/courseTheme';
+
+const INITIAL_VISIBLE_COMMENTS = 3;
+
+interface Props {
+  item: CourseAnnouncement;
+  comments: BackendComment[];
+  session: IUserSession | null;
+  isCourseTeacher: boolean;
+  canComment: boolean;
+  onAnnouncementUpdated: (updated: { announcement_id: number; title: string; content: string }) => void;
+  onAnnouncementDeleted: (announcementId: number) => void;
+  onCommentAdded: (announcementId: number, comment: BackendComment) => void;
+  onCommentUpdated: (announcementId: number, comment: BackendComment) => void;
+  onCommentDeleted: (announcementId: number, commentId: number) => void;
+}
+
+export const AnnouncementCard: React.FC<Props> = React.memo(({
+  item,
+  comments,
+  session,
+  isCourseTeacher,
+  canComment,
+  onAnnouncementUpdated,
+  onAnnouncementDeleted,
+  onCommentAdded,
+  onCommentUpdated,
+  onCommentDeleted,
+}) => {
+  const announcementId = Number(item.id);
+  const [isEditingAnnouncement, setIsEditingAnnouncement] = useState(false);
+  const [editTitle, setEditTitle] = useState(item.title);
+  const [editContent, setEditContent] = useState(item.content);
+  const [announcementActionError, setAnnouncementActionError] = useState<string | null>(null);
+  const [announcementBusy, setAnnouncementBusy] = useState(false);
+
+  const [commentDraft, setCommentDraft] = useState('');
+  const [commentFeedback, setCommentFeedback] = useState<string | null>(null);
+  const [submittingComment, setSubmittingComment] = useState(false);
+
+  const [editingCommentId, setEditingCommentId] = useState<number | null>(null);
+  const [editingCommentText, setEditingCommentText] = useState('');
+  const [commentActionError, setCommentActionError] = useState<Record<number, string>>({});
+  const [deletingCommentId, setDeletingCommentId] = useState<number | null>(null);
+  const [showAllComments, setShowAllComments] = useState(false);
+
+  const canManageAnnouncement = Boolean(
+    isCourseTeacher && session?.email.trim().toLowerCase() === item.authorEmail?.trim().toLowerCase()
+  );
+
+  const isOwnComment = (comment: BackendComment) => Boolean(
+    session && (
+      session.email.trim().toLowerCase() === comment.author_email?.trim().toLowerCase()
+      || session.id.replace(/^usr_/, '') === String(comment.user_id)
+    )
+  );
+
+  const handleUpdateAnnouncement = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setAnnouncementBusy(true);
+    setAnnouncementActionError(null);
+    try {
+      const updated = await api.updateAnnouncement(announcementId, {
+        title: editTitle.trim(),
+        content: editContent.trim(),
+      });
+      onAnnouncementUpdated({
+        announcement_id: announcementId,
+        title: updated.title,
+        content: updated.content,
+      });
+      setIsEditingAnnouncement(false);
+    } catch (error) {
+      setAnnouncementActionError(error instanceof Error ? error.message : 'Unable to update announcement');
+    } finally {
+      setAnnouncementBusy(false);
+    }
+  };
+
+  const handleDeleteAnnouncement = async () => {
+    if (!window.confirm(`Delete the announcement "${item.title}" and all its comments?`)) return;
+    setAnnouncementBusy(true);
+    setAnnouncementActionError(null);
+    try {
+      await api.deleteAnnouncement(announcementId);
+      onAnnouncementDeleted(announcementId);
+    } catch (error) {
+      setAnnouncementActionError(error instanceof Error ? error.message : 'Unable to delete announcement');
+      setAnnouncementBusy(false);
+    }
+  };
+
+  const handleComment = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const text = commentDraft.trim();
+    if (!text || !canComment) return;
+    setSubmittingComment(true);
+    setCommentFeedback(null);
+    try {
+      const comment = await api.createComment(announcementId, text);
+      onCommentAdded(announcementId, comment);
+      setCommentDraft('');
+      setShowAllComments(true);
+    } catch (error) {
+      setCommentFeedback(error instanceof Error ? error.message : 'Unable to post comment');
+    } finally {
+      setSubmittingComment(false);
+    }
+  };
+
+  const handleUpdateComment = async (event: React.FormEvent<HTMLFormElement>, commentId: number) => {
+    event.preventDefault();
+    const text = editingCommentText.trim();
+    if (!text) return;
+    setCommentActionError((current) => ({ ...current, [commentId]: '' }));
+    try {
+      const updatedComment = await api.updateComment(announcementId, commentId, text);
+      onCommentUpdated(announcementId, updatedComment);
+      setEditingCommentId(null);
+      setEditingCommentText('');
+    } catch (error) {
+      setCommentActionError((current) => ({
+        ...current,
+        [commentId]: error instanceof Error ? error.message : 'Unable to edit comment',
+      }));
+    }
+  };
+
+  const handleDeleteComment = async (commentId: number) => {
+    setDeletingCommentId(commentId);
+    setCommentActionError((current) => ({ ...current, [commentId]: '' }));
+    try {
+      await api.deleteComment(announcementId, commentId);
+      onCommentDeleted(announcementId, commentId);
+      if (editingCommentId === commentId) {
+        setEditingCommentId(null);
+        setEditingCommentText('');
+      }
+    } catch (error) {
+      setCommentActionError((current) => ({
+        ...current,
+        [commentId]: error instanceof Error ? error.message : 'Unable to delete comment',
+      }));
+    } finally {
+      setDeletingCommentId(null);
+    }
+  };
+
+  const hiddenCommentCount = !showAllComments && comments.length > INITIAL_VISIBLE_COMMENTS
+    ? comments.length - INITIAL_VISIBLE_COMMENTS
+    : 0;
+  const visibleComments = hiddenCommentCount > 0
+    ? comments.slice(-INITIAL_VISIBLE_COMMENTS)
+    : comments;
+
+  return (
+    <article className="panel perf-card">
+      <div className="post-head">
+        <div className="post-author">
+          <span className="avatar" style={{ backgroundColor: getPersonTint(item.authorName) }} aria-hidden="true">
+            {getInitials(item.authorName)}
+          </span>
+          <div style={{ minWidth: 0 }}>
+            <span className="row-title">{item.authorName}</span>
+            <span className="row-meta" style={{ marginTop: 0 }}>{item.authorRole} · {item.createdAt}</span>
+          </div>
+        </div>
+        {canManageAnnouncement && (
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => {
+                setAnnouncementActionError(null);
+                setEditTitle(item.title);
+                setEditContent(item.content);
+                setIsEditingAnnouncement(true);
+              }}
+              aria-label={`Edit announcement: ${item.title}`}
+              disabled={announcementBusy}
+            >
+              <Pencil size={13} aria-hidden="true" />
+              <span>Edit</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => void handleDeleteAnnouncement()}
+              aria-label={`Delete announcement: ${item.title}`}
+              disabled={announcementBusy}
+            >
+              <Trash2 size={13} aria-hidden="true" />
+              <span>Delete</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {isEditingAnnouncement ? (
+        <form onSubmit={(event) => void handleUpdateAnnouncement(event)} style={{ marginTop: '14px' }}>
+          <label className="field">
+            <span className="field-label">Announcement title</span>
+            <input
+              className="input"
+              value={editTitle}
+              onChange={(event) => setEditTitle(event.target.value)}
+              required
+            />
+          </label>
+          <label className="field" style={{ marginTop: '10px' }}>
+            <span className="field-label">Announcement message</span>
+            <textarea
+              className="textarea"
+              value={editContent}
+              onChange={(event) => setEditContent(event.target.value)}
+              rows={4}
+              required
+            />
+          </label>
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setIsEditingAnnouncement(false)}
+              disabled={announcementBusy}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="btn btn-primary btn-sm"
+              disabled={announcementBusy || !editTitle.trim() || !editContent.trim()}
+            >
+              {announcementBusy ? 'Saving…' : 'Save announcement'}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <>
+          <h3 className="post-title">{item.title}</h3>
+          <p className="post-body">{item.content}</p>
+        </>
+      )}
+
+      {announcementActionError && (
+        <p className="notice notice-negative" role="alert" style={{ marginTop: '8px' }}>
+          {announcementActionError}
+        </p>
+      )}
+
+      {item.streamedToDiscord && (
+        <div className="post-foot">
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', whiteSpace: 'nowrap' }}>
+            <ExternalLink size={12} aria-hidden="true" />
+            Also posted to Discord
+          </span>
+        </div>
+      )}
+
+      <section aria-label={`Comments on ${item.title}`} style={{ marginTop: '16px', borderTop: '1px solid var(--border)', paddingTop: '14px' }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '12px', marginBottom: '10px' }}>
+          <h4 className="panel-title" style={{ fontSize: '1rem' }}>
+            Comments ({comments.length})
+          </h4>
+          {hiddenCommentCount > 0 && (
+            <button
+              type="button"
+              className="link-button"
+              style={{ fontSize: '0.8rem', fontFamily: 'var(--font-display)' }}
+              onClick={() => setShowAllComments(true)}
+            >
+              Show {hiddenCommentCount} earlier {hiddenCommentCount === 1 ? 'comment' : 'comments'}
+            </button>
+          )}
+          {showAllComments && comments.length > INITIAL_VISIBLE_COMMENTS && (
+            <button
+              type="button"
+              className="link-button"
+              style={{ fontSize: '0.8rem', fontFamily: 'var(--font-display)' }}
+              onClick={() => setShowAllComments(false)}
+            >
+              Show fewer
+            </button>
+          )}
+        </div>
+
+        {visibleComments.map((comment) => (
+          <div key={comment.comment_id} className="post-author" style={{ alignItems: 'flex-start', marginBottom: '12px' }}>
+            <span className="avatar" style={{ backgroundColor: getPersonTint(comment.author_name) }} aria-hidden="true">
+              {getInitials(comment.author_name)}
+            </span>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', flexWrap: 'wrap' }}>
+                <span className="row-title">{comment.author_name}</span>
+                <span className="row-meta" style={{ marginTop: 0 }}>
+                  {comment.author_role} · {comment.created_at ? new Date(comment.created_at).toLocaleString() : 'Just now'}
+                </span>
+              </div>
+              {editingCommentId === comment.comment_id ? (
+                <form
+                  onSubmit={(event) => void handleUpdateComment(event, comment.comment_id)}
+                  style={{ marginTop: '6px' }}
+                >
+                  <label className="field">
+                    <span className="field-label">Edit comment</span>
+                    <textarea
+                      className="textarea"
+                      value={editingCommentText}
+                      onChange={(event) => setEditingCommentText(event.target.value)}
+                      rows={2}
+                      maxLength={5000}
+                      aria-label={`Edit comment by ${comment.author_name}`}
+                      required
+                    />
+                  </label>
+                  <div className="modal-actions">
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => {
+                        setEditingCommentId(null);
+                        setEditingCommentText('');
+                      }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn btn-primary btn-sm"
+                      disabled={!editingCommentText.trim()}
+                    >
+                      Save edit
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <p className="post-body" style={{ marginTop: '4px', whiteSpace: 'pre-wrap' }}>{comment.comment_text}</p>
+              )}
+              {commentActionError[comment.comment_id] && (
+                <p className="notice notice-negative" role="alert" style={{ marginTop: '8px' }}>
+                  {commentActionError[comment.comment_id]}
+                </p>
+              )}
+              {editingCommentId !== comment.comment_id && (
+                <div style={{ display: 'flex', gap: '8px', marginTop: '6px' }}>
+                  {isOwnComment(comment) && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => {
+                        setEditingCommentId(comment.comment_id);
+                        setEditingCommentText(comment.comment_text);
+                        setCommentActionError((current) => ({ ...current, [comment.comment_id]: '' }));
+                      }}
+                      aria-label="Edit your comment"
+                    >
+                      <Pencil size={13} aria-hidden="true" />
+                      <span>Edit</span>
+                    </button>
+                  )}
+                  {(isOwnComment(comment) || isCourseTeacher) && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => void handleDeleteComment(comment.comment_id)}
+                      disabled={deletingCommentId === comment.comment_id}
+                      aria-label={isCourseTeacher && !isOwnComment(comment)
+                        ? `Delete ${comment.author_name}'s comment`
+                        : 'Delete your comment'}
+                    >
+                      <Trash2 size={13} aria-hidden="true" />
+                      <span>Delete</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        ))}
+        {comments.length === 0 && (
+          <p className="muted" style={{ margin: '0 0 12px' }}>No comments yet.</p>
+        )}
+        {canComment && (
+          <form onSubmit={(event) => void handleComment(event)} style={{ display: 'flex', alignItems: 'flex-end', gap: '8px' }}>
+            <label className="field" style={{ flex: 1, marginBottom: 0 }}>
+              <span className="field-label">Add a comment</span>
+              <textarea
+                className="textarea"
+                name={`comment-${item.id}`}
+                value={commentDraft}
+                onChange={(event) => setCommentDraft(event.target.value)}
+                rows={2}
+                maxLength={5000}
+                placeholder="Share a comment with your class…"
+                aria-label={`Add a comment to ${item.title}`}
+                required
+              />
+            </label>
+            <button
+              type="submit"
+              className="btn btn-primary btn-sm"
+              aria-label="Post comment"
+              disabled={!commentDraft.trim() || submittingComment}
+            >
+              <Send size={14} aria-hidden="true" />
+            </button>
+          </form>
+        )}
+        {commentFeedback && (
+          <p className="notice notice-negative" role="alert" style={{ marginTop: '8px' }}>
+            {commentFeedback}
+          </p>
+        )}
+      </section>
+    </article>
+  );
+});

@@ -138,6 +138,7 @@ export const ProfileModal: React.FC<Props> = ({ isOpen, onClose }) => {
           maxWidth: '560px',
           maxHeight: '90vh',
           overflowY: 'auto',
+          overscrollBehavior: 'contain',
           padding: '2rem',
           position: 'relative',
           backgroundColor: 'var(--color-background)',
@@ -160,9 +161,10 @@ export const ProfileModal: React.FC<Props> = ({ isOpen, onClose }) => {
             padding: '4px',
             borderRadius: '6px'
           }}
+          aria-label="Close profile dialog"
           title="Close profile interface"
         >
-          <X size={20} />
+          <X size={20} aria-hidden="true" />
         </button>
 
         {/* Profile Header */}

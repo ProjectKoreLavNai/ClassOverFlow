@@ -60,7 +60,7 @@ export const JoinCourseModal: React.FC<Props> = ({ isOpen, onClose, onJoined, in
     setIsJoining(true);
     try {
       const result = await api.joinCourse(invitationId.trim());
-      await facade.syncWithBackend();
+      await facade.syncWithBackend(true);
       const joinedCourse = facade.getCourses().find((course) => course.courseId === result.course_id);
       if (!joinedCourse) throw new Error('Enrollment succeeded but the course is not available in your course list');
       setFeedback({
@@ -140,9 +140,10 @@ export const JoinCourseModal: React.FC<Props> = ({ isOpen, onClose, onJoined, in
             padding: '0.4rem',
             borderRadius: '6px'
           }}
+          aria-label="Close dialog"
           title="Close dialog"
         >
-          <X size={20} />
+          <X size={20} aria-hidden="true" />
         </button>
 
         {/* Modal Header */}
@@ -400,7 +401,7 @@ export const JoinCourseModal: React.FC<Props> = ({ isOpen, onClose, onJoined, in
                     fontFamily: 'monospace',
                     fontWeight: 600,
                     cursor: 'pointer',
-                    transition: 'all 0.15s ease'
+                    transition: 'background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease'
                   }}
                 >
                   {sample.code}

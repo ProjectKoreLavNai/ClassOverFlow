@@ -1,22 +1,29 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useCallback, useTransition } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { AuthPage } from './components/auth/AuthPage';
 import { TopBar } from './components/layout/TopBar';
 import { Sidebar } from './components/layout/Sidebar';
-import { ForbiddenModal } from './components/security/ForbiddenModal';
-import { ClassroomsHome } from './components/views/ClassroomsHome';
-import { CRDeskView } from './components/views/CRDeskView';
-import { StudentTodoView } from './components/views/StudentTodoView';
-import { AdminAccountsView } from './components/views/AdminAccountsView';
-import { AdminCoursesView } from './components/views/AdminCoursesView';
-import { AIStudioView } from './components/views/AIStudioView';
+import { PageSkeleton } from './components/ui/Skeleton';
+
+// Lazy-load views and modals so each role downloads only the code it actually visits.
+const AuthPage = lazy(() => import('./components/auth/AuthPage').then((m) => ({ default: m.AuthPage })));
+const ForbiddenModal = lazy(() => import('./components/security/ForbiddenModal').then((m) => ({ default: m.ForbiddenModal })));
+const ClassroomsHome = lazy(() => import('./components/views/ClassroomsHome').then((m) => ({ default: m.ClassroomsHome })));
+const CRDeskView = lazy(() => import('./components/views/CRDeskView').then((m) => ({ default: m.CRDeskView })));
+const StudentTodoView = lazy(() => import('./components/views/StudentTodoView').then((m) => ({ default: m.StudentTodoView })));
+const AdminAccountsView = lazy(() => import('./components/views/AdminAccountsView').then((m) => ({ default: m.AdminAccountsView })));
+const AdminCoursesView = lazy(() => import('./components/views/AdminCoursesView').then((m) => ({ default: m.AdminCoursesView })));
+const AIStudioView = lazy(() => import('./components/views/AIStudioView').then((m) => ({ default: m.AIStudioView })));
 
 const MainApplication: React.FC = () => {
   const { session, securityViolation, clearViolation } = useAuth();
   const [activeTab, setActiveTab] = useState<string>('classrooms');
   const [isNavOpen, setIsNavOpen] = useState(false);
   const [openCourseCode, setOpenCourseCode] = useState<string | null>(null);
-  const selectCourseCode = useCallback((code: string | null) => setOpenCourseCode(code), []);
+  const [, startTransition] = useTransition();
+
+  const selectCourseCode = useCallback((code: string | null) => {
+    startTransition(() => setOpenCourseCode(code));
+  }, []);
 
   // Whenever a session logs in or switches, jump to their authorized landing route
   useEffect(() => {
@@ -26,30 +33,46 @@ const MainApplication: React.FC = () => {
     }
   }, [session?.id, session?.role]);
 
+  const selectTab = useCallback((tab: string) => {
+    setIsNavOpen(false);
+    startTransition(() => {
+      setActiveTab(tab);
+      setOpenCourseCode(null);
+    });
+  }, []);
+
+  const openCourse = useCallback((code: string) => {
+    setIsNavOpen(false);
+    startTransition(() => {
+      setActiveTab('classrooms');
+      setOpenCourseCode(code);
+    });
+  }, []);
+
+  const handleNavigateHome = useCallback(() => {
+    if (session) selectTab(session.getLandingRoute());
+  }, [session, selectTab]);
+
+  const handleToggleNav = useCallback(() => {
+    setIsNavOpen((open) => !open);
+  }, []);
+
   // If user is unauthenticated, show the Split-Card Auth Page
   if (!session) {
-    return <AuthPage />;
+    return (
+      <Suspense fallback={<PageSkeleton title="sign in" />}>
+        <AuthPage />
+      </Suspense>
+    );
   }
-
-  const selectTab = (tab: string) => {
-    setActiveTab(tab);
-    setOpenCourseCode(null);
-    setIsNavOpen(false);
-  };
-
-  const openCourse = (code: string) => {
-    setActiveTab('classrooms');
-    setOpenCourseCode(code);
-    setIsNavOpen(false);
-  };
 
   return (
     <div className="app">
       {/* Top bar: product mark and scope, the account, sign out; the menu button on a phone */}
       <TopBar
-        onNavigateHome={() => selectTab(session.getLandingRoute())}
+        onNavigateHome={handleNavigateHome}
         isNavOpen={isNavOpen}
-        onToggleNav={() => setIsNavOpen((open) => !open)}
+        onToggleNav={handleToggleNav}
       />
 
       <div className="app-body">
@@ -64,20 +87,26 @@ const MainApplication: React.FC = () => {
 
         {/* Dynamic Workspace View */}
         <main className="app-main" id="main">
-          {activeTab === 'classrooms' && <ClassroomsHome selectedCode={openCourseCode} onSelectCode={selectCourseCode} />}
-          {activeTab === 'todo' && <StudentTodoView />}
-          {activeTab === 'crdesk' && <CRDeskView />}
-          {activeTab === 'admin-accounts' && <AdminAccountsView />}
-          {activeTab === 'admin-courses' && <AdminCoursesView />}
-          {activeTab === 'aistudio' && <AIStudioView />}
+          <Suspense fallback={<PageSkeleton />}>
+            {activeTab === 'classrooms' && <ClassroomsHome selectedCode={openCourseCode} onSelectCode={selectCourseCode} />}
+            {activeTab === 'todo' && <StudentTodoView />}
+            {activeTab === 'crdesk' && <CRDeskView />}
+            {activeTab === 'admin-accounts' && <AdminAccountsView />}
+            {activeTab === 'admin-courses' && <AdminCoursesView />}
+            {activeTab === 'aistudio' && <AIStudioView />}
+          </Suspense>
         </main>
       </div>
 
       {/* 403 Forbidden Security Bouncer Modal (Proxy Pattern) */}
-      <ForbiddenModal
-        violation={securityViolation}
-        onClose={clearViolation}
-      />
+      {securityViolation && (
+        <Suspense fallback={null}>
+          <ForbiddenModal
+            violation={securityViolation}
+            onClose={clearViolation}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

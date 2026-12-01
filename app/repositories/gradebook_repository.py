@@ -62,38 +62,78 @@ class GradebookRepository:
         is_learner = user["role"] in ("student", "cr")
         student_filter = " AND e.student_id = :student_id" if is_learner else ""
         mark_filter = " AND m.student_id = :student_id" if is_learner else ""
+        record_filter = " AND ar.student_id = :student_id" if is_learner else ""
         learner_params = {"student_id": user["user_id"]} if is_learner else {}
 
-        sessions_result = await self.session.execute(
+        # Fetch sessions, enrolled students, marks, and attendance records in a single
+        # database round trip instead of four sequential queries.
+        bundle_result = await self.session.execute(
             text(
-                "SELECT session_id, session_date FROM public.attendance_sessions "
-                "WHERE course_id = :course_id ORDER BY session_date DESC, session_id DESC"
-            ),
-            {"course_id": course_id},
-        )
-        session_rows = sessions_result.mappings().all()
-        classes_held = len(session_rows)
-
-        students_result = await self.session.execute(
-            text(
-                "SELECT e.student_id, s.full_name, s.username, "
-                "COUNT(DISTINCT ar.session_id) AS attended "
-                "FROM public.enrollments e "
-                "JOIN public.students s ON s.student_id = e.student_id "
-                "LEFT JOIN public.attendance_sessions ats ON ats.course_id = e.course_id "
-                "LEFT JOIN public.attendance_records ar "
-                "ON ar.session_id = ats.session_id AND ar.student_id = e.student_id "
-                "AND ar.status = 'PRESENT' "
-                "WHERE e.course_id = :course_id "
-                f"{student_filter} "
-                "GROUP BY e.student_id, s.full_name, s.username "
-                "ORDER BY s.full_name, e.student_id"
+                "WITH sess AS ("
+                "  SELECT session_id, session_date "
+                "  FROM public.attendance_sessions "
+                "  WHERE course_id = :course_id "
+                "  ORDER BY session_date DESC, session_id DESC"
+                "), "
+                "studs AS ("
+                "  SELECT e.student_id, s.full_name, s.username "
+                "  FROM public.enrollments e "
+                "  JOIN public.students s ON s.student_id = e.student_id "
+                f"  WHERE e.course_id = :course_id {student_filter} "
+                "  ORDER BY s.full_name, e.student_id"
+                "), "
+                "mks AS ("
+                "  SELECT m.mark_id, m.student_id, m.assessment_name, "
+                "         m.marks_obtained, m.total_marks, m.recorded_at "
+                "  FROM public.marks m "
+                f"  WHERE m.course_id = :course_id {mark_filter} "
+                "  ORDER BY m.assessment_name, m.student_id, m.mark_id"
+                "), "
+                "recs AS ("
+                "  SELECT ar.session_id, ar.student_id, ar.status "
+                "  FROM public.attendance_records ar "
+                "  JOIN sess ON sess.session_id = ar.session_id "
+                f"  WHERE 1 = 1 {record_filter} "
+                "  ORDER BY ar.session_id, ar.student_id"
+                ") "
+                "SELECT "
+                "  COALESCE((SELECT json_agg(row_to_json(sess)) FROM sess), '[]'::json) AS sessions, "
+                "  COALESCE((SELECT json_agg(row_to_json(studs)) FROM studs), '[]'::json) AS students, "
+                "  COALESCE((SELECT json_agg(row_to_json(mks)) FROM mks), '[]'::json) AS marks, "
+                "  COALESCE((SELECT json_agg(row_to_json(recs)) FROM recs), '[]'::json) AS records"
             ),
             {"course_id": course_id, **learner_params},
         )
+        bundle = bundle_result.mappings().one()
+
+        def _parse_json_list(value) -> list[dict]:
+            if value is None:
+                return []
+            return json.loads(value) if isinstance(value, str) else list(value)
+
+        session_rows = _parse_json_list(bundle["sessions"])
+        student_rows = _parse_json_list(bundle["students"])
+        mark_rows = _parse_json_list(bundle["marks"])
+        record_rows = _parse_json_list(bundle["records"])
+
+        classes_held = len(session_rows)
+        records_by_session: dict[int, list[dict]] = {
+            item["session_id"]: [] for item in session_rows
+        }
+        attended_by_student: dict[int, set[int]] = {}
+        for row in record_rows:
+            sid = row["session_id"]
+            student_id = row["student_id"]
+            status_val = row["status"]
+            bucket = records_by_session.get(sid)
+            if bucket is not None:
+                bucket.append({"student_id": student_id, "status": status_val})
+            if status_val == "PRESENT":
+                attended_by_student.setdefault(student_id, set()).add(sid)
+
         students = []
-        for row in students_result.mappings().all():
-            attended = int(row["attended"])
+        for row in student_rows:
+            attended = len(attended_by_student.get(row["student_id"], ()))
             students.append(
                 {
                     "student_id": row["student_id"],
@@ -109,46 +149,11 @@ class GradebookRepository:
                 }
             )
 
-        marks_result = await self.session.execute(
-            text(
-                "SELECT m.mark_id, m.student_id, m.assessment_name, "
-                "m.marks_obtained, m.total_marks, m.recorded_at "
-                "FROM public.marks m WHERE m.course_id = :course_id "
-                f"{mark_filter} "
-                "ORDER BY m.assessment_name, m.student_id, m.mark_id"
-            ),
-            {"course_id": course_id, **learner_params},
-        )
         students_by_id = {student["student_id"]: student for student in students}
-        for mark in marks_result.mappings().all():
+        for mark in mark_rows:
             student = students_by_id.get(mark["student_id"])
             if student is not None:
-                student["marks"].append(dict(mark))
-
-        records_by_session: dict[int, list[dict]] = {
-            item["session_id"]: [] for item in session_rows
-        }
-        if session_rows:
-            records_result = await self.session.execute(
-                text(
-                    "SELECT ar.session_id, ar.student_id, ar.status "
-                    "FROM public.attendance_records ar "
-                    "JOIN public.attendance_sessions ats ON ats.session_id = ar.session_id "
-                    "WHERE ats.course_id = :course_id"
-                    + (" AND ar.student_id = :student_id" if is_learner else "")
-                    + " ORDER BY ar.session_id, ar.student_id"
-                ),
-                {"course_id": course_id, **learner_params},
-            )
-            for row in records_result.mappings().all():
-                bucket = records_by_session.get(row["session_id"])
-                if bucket is not None:
-                    bucket.append(
-                        {
-                            "student_id": row["student_id"],
-                            "status": row["status"],
-                        }
-                    )
+                student["marks"].append(mark)
 
         sessions = [
             {
@@ -226,18 +231,22 @@ class GradebookRepository:
             )
             session_id = result.scalar_one()
 
-        for record in records:
+        if records:
+            values_sql = ", ".join(
+                f"(:session_id, :student_id_{idx}, :status_{idx})"
+                for idx in range(len(records))
+            )
+            params: dict = {"session_id": session_id}
+            for idx, record in enumerate(records):
+                params[f"student_id_{idx}"] = record["student_id"]
+                params[f"status_{idx}"] = record["status"]
             await self.session.execute(
                 text(
                     "INSERT INTO public.attendance_records (session_id, student_id, status) "
-                    "VALUES (:session_id, :student_id, :status) "
+                    f"VALUES {values_sql} "
                     "ON CONFLICT (session_id, student_id) DO UPDATE SET status = EXCLUDED.status"
                 ),
-                {
-                    "session_id": session_id,
-                    "student_id": record["student_id"],
-                    "status": record["status"],
-                },
+                params,
             )
 
         return {"session_id": session_id}

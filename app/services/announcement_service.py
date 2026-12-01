@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from fastapi import HTTPException, status
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.connection import AsyncSessionLocal
+from app.repositories.announcement_comment_repository import AnnouncementCommentRepository
 from app.repositories.announcement_repository import AnnouncementRepository
 from app.repositories.in_memory_store import InMemoryStore
 from app.repositories.streaming_repository import StreamingRepository
@@ -33,7 +37,12 @@ class AnnouncementService:
                 content=payload.content,
             )
             await session.commit()
-            await AnnouncementService._stream_announcement(announcement, author, session)
+            asyncio.create_task(
+                AnnouncementService._stream_announcement_background(
+                    dict(announcement),
+                    dict(author),
+                )
+            )
             return announcement
 
         announcement_id = max(InMemoryStore.announcements.keys(), default=0) + 1
@@ -47,6 +56,28 @@ class AnnouncementService:
         InMemoryStore.announcements[announcement_id] = announcement
         await AnnouncementService._stream_announcement(announcement, author, None)
         return announcement
+
+    @staticmethod
+    async def _stream_announcement_background(announcement: dict, author: dict) -> None:
+        try:
+            async with AsyncSessionLocal() as bg_session:
+                user_id = author.get("user_id")
+                role = author.get("role")
+                if isinstance(user_id, int) and role:
+                    await bg_session.execute(
+                        text(
+                            "SELECT set_config('app.current_user_id', :uid, true), "
+                            "set_config('app.current_user_role', :role, true)"
+                        ),
+                        {"uid": str(user_id), "role": str(role).upper()},
+                    )
+                await AnnouncementService._stream_announcement(announcement, author, bg_session)
+        except Exception as exc:
+            logger.warning(
+                "Background streaming failed for announcement %s: %s",
+                announcement.get("announcement_id"),
+                exc,
+            )
 
     @staticmethod
     async def _stream_announcement(
@@ -82,16 +113,87 @@ class AnnouncementService:
         course_id: int,
         user: dict,
         session: AsyncSession | None = None,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+        include_comments: bool = False,
     ) -> list[dict]:
+        items, _ = await AnnouncementService.list_announcements_page(
+            course_id,
+            user,
+            session,
+            limit=limit,
+            offset=offset,
+            include_comments=include_comments,
+        )
+        return items
+
+    @staticmethod
+    async def list_announcements_page(
+        course_id: int,
+        user: dict,
+        session: AsyncSession | None = None,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+        include_comments: bool = False,
+    ) -> tuple[list[dict], bool]:
         AnnouncementService._require_non_admin_access(user)
         await CourseService.require_course_access(course_id, user, session)
         if session is not None:
-            return await AnnouncementRepository(session).list_for_course(course_id)
-        return [
-            entry
+            fetch_limit = (limit + 1) if limit is not None else None
+            rows = await AnnouncementRepository(session).list_for_course(
+                course_id,
+                limit=fetch_limit,
+                offset=offset,
+            )
+            has_more = False
+            if limit is not None and len(rows) > limit:
+                has_more = True
+                rows = rows[:limit]
+            if include_comments and rows:
+                ids = [int(item["announcement_id"]) for item in rows]
+                comments_map = await AnnouncementCommentRepository(session).list_for_announcements(ids)
+                for item in rows:
+                    item["comments"] = comments_map.get(int(item["announcement_id"]), [])
+            elif include_comments:
+                for item in rows:
+                    item["comments"] = []
+            return rows, has_more
+
+        entries = [
+            dict(entry)
             for entry in InMemoryStore.announcements.values()
             if entry["course_id"] == course_id
         ]
+        entries.sort(key=lambda item: item["announcement_id"], reverse=True)
+        has_more = False
+        if limit is not None:
+            sliced = entries[offset : offset + limit + 1]
+            has_more = len(sliced) > limit
+            entries = sliced[:limit]
+        elif offset:
+            entries = entries[offset:]
+        if include_comments:
+            for item in entries:
+                aid = item["announcement_id"]
+                item["comments"] = [
+                    {
+                        **comment,
+                        "author_name": InMemoryStore.users.get(comment["user_email"], {}).get(
+                            "full_name",
+                            comment["user_email"].split("@")[0],
+                        ),
+                        "author_email": comment["user_email"],
+                        "author_role": InMemoryStore.users.get(comment["user_email"], {}).get(
+                            "role",
+                            "student",
+                        ),
+                    }
+                    for comment in InMemoryStore.announcement_comments.values()
+                    if comment["announcement_id"] == aid
+                ]
+        return entries, has_more
 
     @staticmethod
     async def get_announcement(

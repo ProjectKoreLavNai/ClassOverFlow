@@ -1,24 +1,19 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState, useTransition } from 'react';
 import {
-  ArrowLeft, Copy, Check, ExternalLink,
+  ArrowLeft, Copy, Check,
   CheckCircle2, Circle,
-  Send, UserPlus, Lock, Pencil, Trash2,
-  Sliders
+  UserPlus, Lock, Sliders, Search,
 } from 'lucide-react';
-import { CourseBlueprint } from '../../patterns/prototype/CoursePrototype';
-import { CourseStreamingToggle } from './CourseStreamingToggle';
+import { CourseBlueprint, type EnrolledStudent } from '../../patterns/prototype/CoursePrototype';
 import { ClassroomAcademicFacade } from '../../patterns/facade/ClassroomAcademicFacade';
 import type { CourseAnnouncement } from '../../patterns/facade/ClassroomAcademicFacade';
-import { JoinCourseModal } from './JoinCourseModal';
 import {
-  MarksDistributionModal,
   type MarksDistributionItem,
   getStoredMarksDistribution,
   storeMarksDistribution,
   DEFAULT_MARKS_DISTRIBUTION,
-} from './MarksDistributionModal';
+} from '../../utils/marksDistribution';
 import { useAuth } from '../../context/AuthContext';
-import { SecurityBouncerProxy } from '../../patterns/proxy';
 import { getCourseTheme, getInitials, getPersonTint } from '../../utils/courseTheme';
 import api, {
   ApiError,
@@ -28,8 +23,24 @@ import api, {
   type BackendGradebook,
   type BackendMark,
 } from '../../services/api';
-import { ClassworkTab } from './ClassworkTab';
 import { formatDue } from '../../utils/assignmentFormat';
+import { AnnouncementCard } from './AnnouncementCard';
+import { ListRowsSkeleton } from '../ui/Skeleton';
+
+// Lazy-load heavy tabs and modals so opening a course only evaluates the active Stream tab.
+const ClassworkTab = lazy(() => import('./ClassworkTab').then((m) => ({ default: m.ClassworkTab })));
+const CourseStreamingToggle = lazy(() =>
+  import('./CourseStreamingToggle').then((m) => ({ default: m.CourseStreamingToggle }))
+);
+const CourseAIStudioTab = lazy(() =>
+  import('./CourseAIStudioTab').then((m) => ({ default: m.CourseAIStudioTab }))
+);
+const JoinCourseModal = lazy(() =>
+  import('./JoinCourseModal').then((m) => ({ default: m.JoinCourseModal }))
+);
+const MarksDistributionModal = lazy(() =>
+  import('./MarksDistributionModal').then((m) => ({ default: m.MarksDistributionModal }))
+);
 
 interface Props {
   course: CourseBlueprint;
@@ -50,7 +61,24 @@ const COURSE_TABS: Array<{ id: CourseTab; label: string }> = [
 ];
 
 const ATTENDANCE_MINIMUM = 75;
+const ANNOUNCEMENTS_PAGE_SIZE = 10;
+const STUDENTS_PAGE_SIZE = 25;
 const pct1 = (value: number) => `${value.toFixed(1)}%`;
+
+const mapBackendAnnouncement = (item: BackendAnnouncement, courseCode: string): CourseAnnouncement => ({
+  id: String(item.announcement_id),
+  courseCode,
+  authorName: item.author_email?.split('@')[0] || 'Teacher',
+  authorEmail: item.author_email,
+  authorRole: 'Teacher',
+  authorAvatar: getInitials(item.author_email?.split('@')[0] || 'Teacher'),
+  title: item.title,
+  content: item.content,
+  attachmentTag: '',
+  streamedToDiscord: false,
+  createdAt: item.created_at ? new Date(item.created_at).toLocaleString() : '',
+  likes: 0,
+});
 
 export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpdated }) => {
   const { session, setViolation } = useAuth();
@@ -58,46 +86,57 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
   const isTeacher = session?.role === 'teacher';
   const theme = getCourseTheme(course);
 
-  // Course workspace tabs: STREAM, CLASSWORK, SYLLABUS COVERAGE, GRADEBOOK, PEOPLE, AI STUDIO
   const [activeTab, setActiveTab] = useState<CourseTab>('stream');
+  const [, startTabTransition] = useTransition();
 
-  // Announcements
+  // Stream / announcements state (paginated + batched comments)
   const [announcements, setAnnouncements] = useState<CourseAnnouncement[]>([]);
   const [commentsByAnnouncement, setCommentsByAnnouncement] = useState<Record<number, BackendComment[]>>({});
-  const [commentsError, setCommentsError] = useState<string | null>(null);
-  const [commentDrafts, setCommentDrafts] = useState<Record<number, string>>({});
-  const [commentFeedback, setCommentFeedback] = useState<Record<number, string>>({});
-  const [editingCommentId, setEditingCommentId] = useState<number | null>(null);
-  const [editingCommentText, setEditingCommentText] = useState('');
-  const [commentActionError, setCommentActionError] = useState<Record<number, string>>({});
-  const [deletingCommentId, setDeletingCommentId] = useState<number | null>(null);
-  const [submittingCommentFor, setSubmittingCommentFor] = useState<number | null>(null);
+  const [isLoadingAnnouncements, setIsLoadingAnnouncements] = useState(true);
+  const [isLoadingMoreAnnouncements, setIsLoadingMoreAnnouncements] = useState(false);
+  const [hasMoreAnnouncements, setHasMoreAnnouncements] = useState(false);
+  const [announcementsError, setAnnouncementsError] = useState<string | null>(null);
+
+  // Assignments & gradebook state
   const [upcoming, setUpcoming] = useState<BackendAssignment[]>([]);
   const [gradebook, setGradebook] = useState<BackendGradebook | null>(null);
   const [dataError, setDataError] = useState<string | null>(null);
+
+  // Attendance & gradebook editing state
   const [attendanceDate, setAttendanceDate] = useState(new Date().toISOString().slice(0, 10));
   const [attendanceStatuses, setAttendanceStatuses] = useState<Record<number, 'PRESENT' | 'ABSENT'>>({});
   const [isSavingAttendance, setIsSavingAttendance] = useState(false);
   const [attendanceFeedback, setAttendanceFeedback] = useState<string | null>(null);
+  const [attendanceSearch, setAttendanceSearch] = useState('');
+  const [attendancePage, setAttendancePage] = useState(0);
+
   const [markDrafts, setMarkDrafts] = useState<Record<string, string>>({});
   const [isSavingGradebook, setIsSavingGradebook] = useState(false);
   const [gradebookFeedback, setGradebookFeedback] = useState<string | null>(null);
+  const [gradebookSearch, setGradebookSearch] = useState('');
+  const [gradebookPage, setGradebookPage] = useState(0);
+  const [showAIInsights, setShowAIInsights] = useState(false);
+
   const [isDistributionModalOpen, setIsDistributionModalOpen] = useState(false);
+  const [distributionLoadedFor, setDistributionLoadedFor] = useState<number | null>(null);
   const [activeDistribution, setActiveDistribution] = useState<MarksDistributionItem[]>(() =>
     course.courseId ? getStoredMarksDistribution(course.courseId) : DEFAULT_MARKS_DISTRIBUTION
   );
 
-  // Composer state
+  // People tab lazy-loaded roster state
+  const [enrolledMembers, setEnrolledMembers] = useState<EnrolledStudent[]>(() => course.enrolledStudents ?? []);
+  const [isLoadingMembers, setIsLoadingMembers] = useState(false);
+  const [membersError, setMembersError] = useState<string | null>(null);
+  const [peopleSearch, setPeopleSearch] = useState('');
+  const [peopleVisibleCount, setPeopleVisibleCount] = useState(STUDENTS_PAGE_SIZE);
+
+  // Announcement composer state
   const [isComposerExpanded, setIsComposerExpanded] = useState(false);
   const [postTitle, setPostTitle] = useState('');
   const [postContent, setPostContent] = useState('');
   const [streamDiscord, setStreamDiscord] = useState(true);
+  const [isPublishing, setIsPublishing] = useState(false);
   const [publishFeedback, setPublishFeedback] = useState<string | null>(null);
-  const [editingAnnouncementId, setEditingAnnouncementId] = useState<number | null>(null);
-  const [editingAnnouncementTitle, setEditingAnnouncementTitle] = useState('');
-  const [editingAnnouncementContent, setEditingAnnouncementContent] = useState('');
-  const [announcementActionError, setAnnouncementActionError] = useState<string | null>(null);
-  const [announcementActionInProgress, setAnnouncementActionInProgress] = useState(false);
 
   // Class code state
   const [copiedCode, setCopiedCode] = useState(false);
@@ -111,103 +150,142 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
   const isCourseTeacher = Boolean(
     session?.role === 'teacher' && facade.isTeacherCreator(course, session)
   );
-  // Access-control matrix: only the course's assigned teacher creates, edits or deletes
-  // official announcements. Enrolled students and CRs read and comment; admins read only.
   const canPostAnnouncement = isCourseTeacher;
-  const canComment = Boolean(
-    session
-    && (isLearner ? isEnrolled : isCourseTeacher)
-  );
-  const [announcementsError, setAnnouncementsError] = useState<string | null>(null);
-  const isOwnComment = (comment: BackendComment) => Boolean(
-    session && (
-      session.email.trim().toLowerCase() === comment.author_email?.trim().toLowerCase()
-      || session.id.replace(/^usr_/, '') === String(comment.user_id)
-    )
-  );
+  const canComment = Boolean(session && (isLearner ? isEnrolled : isCourseTeacher));
 
-  const refreshCourseData = async () => {
+  // Targeted data loaders — each section refreshes independently without refetching everything else.
+  const loadAnnouncementsPage = useCallback(async (offset = 0, append = false, bypassCache = false) => {
+    if (!course.courseId) return;
+    if (append) {
+      setIsLoadingMoreAnnouncements(true);
+    } else {
+      setIsLoadingAnnouncements(true);
+    }
+    try {
+      const page = await api.listAnnouncementsPage(course.courseId, {
+        limit: ANNOUNCEMENTS_PAGE_SIZE,
+        offset,
+        includeComments: true,
+        bypassCache,
+      });
+      setAnnouncementsError(null);
+      const mapped = page.data.map((item) => mapBackendAnnouncement(item, course.code));
+      const newComments: Record<number, BackendComment[]> = {};
+      for (const item of page.data) {
+        newComments[item.announcement_id] = item.comments ?? [];
+      }
+      setAnnouncements((current) => (append ? [...current, ...mapped] : mapped));
+      setCommentsByAnnouncement((current) => (append ? { ...current, ...newComments } : newComments));
+      setHasMoreAnnouncements(Boolean(page.meta.has_more));
+    } catch (error) {
+      setAnnouncementsError(
+        error instanceof ApiError && error.status === 403
+          ? 'Announcements for this course are not available to your role.'
+          : error instanceof Error ? error.message : 'Unable to load announcements'
+      );
+    } finally {
+      setIsLoadingAnnouncements(false);
+      setIsLoadingMoreAnnouncements(false);
+    }
+  }, [course.courseId, course.code]);
+
+  const refreshAssignments = useCallback(async () => {
+    if (!course.courseId) return;
+    try {
+      const rows = await api.listCourseAssignments(course.courseId, true);
+      setUpcoming(rows);
+      setDataError(null);
+    } catch (error) {
+      setDataError(error instanceof Error ? error.message : 'Unable to load coursework');
+    }
+  }, [course.courseId]);
+
+  const refreshGradebook = useCallback(async (bypassCache = false) => {
+    if (!course.courseId) return;
+    try {
+      const gradebookData = await api.getGradebook(course.courseId, bypassCache);
+      setGradebook(gradebookData);
+      setDataError(null);
+    } catch (error) {
+      setDataError(error instanceof Error ? error.message : 'Unable to load gradebook');
+    }
+  }, [course.courseId]);
+
+  // Initial load for a course: 3 parallel requests instead of 25+ sequential/N+1 calls.
+  useEffect(() => {
     if (!course.courseId) return;
     const courseId = course.courseId;
+    setActiveDistribution(getStoredMarksDistribution(courseId));
+    setDistributionLoadedFor(null);
+    setEnrolledMembers(course.enrolledStudents ?? []);
+    setMembersError(null);
+    setAttendancePage(0);
+    setGradebookPage(0);
+    setPeopleVisibleCount(STUDENTS_PAGE_SIZE);
 
-    // Start announcements, upcoming coursework, and gradebook in parallel instead of sequentially
-    const announcementsTask = (async () => {
-      try {
-        const announcementRows: BackendAnnouncement[] = await api.listAnnouncements(courseId);
-        setAnnouncementsError(null);
-        setAnnouncements(announcementRows.map((item) => ({
-          id: String(item.announcement_id),
-          courseCode: course.code,
-          authorName: item.author_email?.split('@')[0] || 'Teacher',
-          authorEmail: item.author_email,
-          authorRole: 'Teacher',
-          authorAvatar: getInitials(item.author_email?.split('@')[0] || 'Teacher'),
-          title: item.title,
-          content: item.content,
-          attachmentTag: '',
-          streamedToDiscord: false,
-          createdAt: item.created_at ? new Date(item.created_at).toLocaleString() : '',
-          likes: 0,
-        })));
-
-        const commentResults = await Promise.allSettled(
-          announcementRows.map(async (announcement) => [
-            Number(announcement.announcement_id),
-            await api.listComments(announcement.announcement_id),
-          ] as const)
-        );
-        const loadedComments: Record<number, BackendComment[]> = {};
-        let failedCommentRequests = false;
-        for (const result of commentResults) {
-          if (result.status === 'fulfilled') {
-            loadedComments[result.value[0]] = result.value[1];
-          } else {
-            failedCommentRequests = true;
-          }
-        }
-        setCommentsByAnnouncement(loadedComments);
-        setCommentsError(failedCommentRequests ? 'Some announcement comments could not be loaded.' : null);
-      } catch (error) {
-        setAnnouncementsError(
-          error instanceof ApiError && error.status === 403
-            ? 'Announcements for this course are not available to your role.'
-            : error instanceof Error ? error.message : 'Unable to load announcements'
-        );
-      }
-    })();
-
-    const recordsTask = (async () => {
-      try {
-        const [upcomingRows, gradebookData] = await Promise.all([
-          api.listCourseAssignments(courseId),
-          api.getGradebook(courseId),
-        ]);
+    let active = true;
+    void loadAnnouncementsPage(0, false, false);
+    Promise.all([
+      api.listCourseAssignments(courseId),
+      api.getGradebook(courseId),
+    ])
+      .then(([upcomingRows, gradebookData]) => {
+        if (!active) return;
         setUpcoming(upcomingRows);
         setGradebook(gradebookData);
         setDataError(null);
-      } catch (error) {
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
         setDataError(error instanceof Error ? error.message : 'Unable to load course records');
-      }
-    })();
+      });
 
-    await Promise.all([announcementsTask, recordsTask]);
-  };
+    return () => { active = false; };
+  }, [course.courseId, loadAnnouncementsPage]);
 
+  // Lazy-load marks distribution only when Attendance or Gradebook tab is opened.
   useEffect(() => {
-    void refreshCourseData();
-    if (course.courseId) {
-      const stored = getStoredMarksDistribution(course.courseId);
-      setActiveDistribution(stored);
-      api.getMarksDistribution(course.courseId)
-        .then((items) => {
-          setActiveDistribution(items);
-          storeMarksDistribution(course.courseId!, items);
-        })
-        .catch((error: unknown) => {
-          setGradebookFeedback(error instanceof Error ? error.message : 'Unable to load marks distribution');
-        });
+    if (!course.courseId) return;
+    if (activeTab !== 'attendance' && activeTab !== 'grades') return;
+    if (distributionLoadedFor === course.courseId) return;
+
+    let active = true;
+    api.getMarksDistribution(course.courseId)
+      .then((items) => {
+        if (!active) return;
+        setActiveDistribution(items);
+        storeMarksDistribution(course.courseId!, items);
+        setDistributionLoadedFor(course.courseId!);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setGradebookFeedback(error instanceof Error ? error.message : 'Unable to load marks distribution');
+      });
+    return () => { active = false; };
+  }, [activeTab, course.courseId, distributionLoadedFor]);
+
+  // Lazy-load People roster only when People tab is opened.
+  useEffect(() => {
+    if (activeTab !== 'people' || !course.courseId) return;
+    if (facade.hasLoadedMembers(course.courseId)) {
+      setEnrolledMembers(course.enrolledStudents ?? []);
+      return;
     }
-  }, [course.courseId]);
+    let active = true;
+    setIsLoadingMembers(true);
+    setMembersError(null);
+    facade.loadCourseMembers(course.courseId)
+      .then((members) => {
+        if (active) setEnrolledMembers(members);
+      })
+      .catch((error: unknown) => {
+        if (active) setMembersError(error instanceof Error ? error.message : 'Unable to load enrolled students');
+      })
+      .finally(() => {
+        if (active) setIsLoadingMembers(false);
+      });
+    return () => { active = false; };
+  }, [activeTab, course.courseId, course.enrolledStudents, facade]);
 
   useEffect(() => {
     if (!gradebook || gradebook.sessions.length === 0) return;
@@ -222,7 +300,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
         }
       }
     }
-  }, [gradebook, session]);
+  }, [gradebook, session, attendanceDate]);
 
   useEffect(() => {
     const selectedSession = gradebook?.sessions.find((item) => item.session_date === attendanceDate);
@@ -239,144 +317,76 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
 
   const belowMinimum = gradebook?.below_minimum ?? [];
   const averageAttendance = gradebook?.average_attendance;
-  const averageTotal = gradebook?.students.length
-    ? gradebook.students.reduce((sum, student) => {
+  const averageTotal = useMemo(() => {
+    if (!gradebook?.students.length) return null;
+    const sum = gradebook.students.reduce((acc, student) => {
       const marks = student.marks.reduce((total, mark) => total + Number(mark.marks_obtained), 0);
-      return sum + marks;
-    }, 0) / gradebook.students.length
-    : null;
-  const getStudentMark = (marks: BackendMark[], name: string) =>
-    marks.find((mark) => mark.assessment_name.toLowerCase() === name.toLowerCase());
-  const getMarkValue = (studentId: number, name: string, mark?: BackendMark) =>
-    markDrafts[`${studentId}:${name}`] ?? (mark ? String(mark.marks_obtained) : '');
+      return acc + marks;
+    }, 0);
+    return sum / gradebook.students.length;
+  }, [gradebook]);
 
-  // AI insights card state in gradebook
-  const [showAIInsights, setShowAIInsights] = useState(false);
+  const getStudentMark = useCallback(
+    (marks: BackendMark[], name: string) =>
+      marks.find((mark) => mark.assessment_name.toLowerCase() === name.toLowerCase()),
+    []
+  );
+  const getMarkValue = useCallback(
+    (studentId: number, name: string, mark?: BackendMark) =>
+      markDrafts[`${studentId}:${name}`] ?? (mark ? String(mark.marks_obtained) : ''),
+    [markDrafts]
+  );
 
-  // ==========================================
-  // AI STUDIO INTEGRATION (3 TOOLS & RBAC)
-  // ==========================================
-  // Tool 1: Draft AI Lecture Plan (Teacher only)
-  const [planTopic, setPlanTopic] = useState(`${course.code}: Architectural Design Patterns & UML Modeling`);
-  const [isGeneratingPlan, setIsGeneratingPlan] = useState(false);
-  const [generatedPlan, setGeneratedPlan] = useState<string | null>(null);
-  const [planPublished, setPlanPublished] = useState(false);
+  // Announcement callbacks — mutate local state directly without refetching the entire course.
+  const handleAnnouncementCreated = useCallback((created: BackendAnnouncement) => {
+    const mapped = mapBackendAnnouncement(created, course.code);
+    setAnnouncements((current) => [mapped, ...current]);
+    setCommentsByAnnouncement((current) => ({ ...current, [created.announcement_id]: [] }));
+  }, [course.code]);
 
-  // Tool 2: Formative 10-Question Quiz Engine (Teacher only)
-  const [quizTopic, setQuizTopic] = useState(`${course.code} Formative Quiz: GoF Patterns & Architecture`);
-  const [isGeneratingQuiz, setIsGeneratingQuiz] = useState(false);
-  const [generatedQuiz, setGeneratedQuiz] = useState<Array<{ q: string; options: string[]; answer: number; explanation: string }> | null>(null);
-  const [quizAssigned, setQuizAssigned] = useState(false);
+  const handleAnnouncementUpdated = useCallback((updated: { announcement_id: number; title: string; content: string }) => {
+    setAnnouncements((current) =>
+      current.map((entry) =>
+        Number(entry.id) === updated.announcement_id
+          ? { ...entry, title: updated.title, content: updated.content }
+          : entry
+      )
+    );
+  }, []);
 
-  // Tool 3: Slide & Lecture Summarizer (Available for Students & Teachers)
-  const [slideDeck, setSlideDeck] = useState(`${course.code} Lecture 01-04: Core Architectural Principles`);
-  const [isGeneratingSummary, setIsGeneratingSummary] = useState(false);
-  const [generatedSummary, setGeneratedSummary] = useState<{
-    overview: string;
-    keyTakeaways: string[];
-    definitions: Array<{ term: string; definition: string }>;
-    examFocus: string[];
-  } | null>(null);
-  const [copiedSummary, setCopiedSummary] = useState(false);
+  const handleAnnouncementDeleted = useCallback((announcementId: number) => {
+    setAnnouncements((current) => current.filter((item) => Number(item.id) !== announcementId));
+    setCommentsByAnnouncement((current) => {
+      const remaining = { ...current };
+      delete remaining[announcementId];
+      return remaining;
+    });
+  }, []);
 
-  // Tool 1 Handler
-  const handleGeneratePlan = () => {
-    const check = SecurityBouncerProxy.inspectAction('draft_lecture_plan', session);
-    if (!check.allowed) {
-      setViolation(check);
-      return;
-    }
-    setIsGeneratingPlan(true);
-    setTimeout(() => {
-      setIsGeneratingPlan(false);
-      setGeneratedPlan(`Lecture plan for ${course.code} (${course.title})
-• Core objective: analyse GoF structural & creational patterns in enterprise software design.
-• Flow:
-  1. Introduction (15m): software decoupling and anti-patterns.
-  2. Live walkthrough (30m): step-by-step UML modelling of Proxy and Facade boundaries.
-  3. Student drill (25m): identifying RBAC security bouncers in transaction pipelines.
-• Formative assessment: 10 MCQ quiz on architectural trade-offs.`);
-    }, 900);
-  };
+  const handleCommentAdded = useCallback((announcementId: number, comment: BackendComment) => {
+    setCommentsByAnnouncement((current) => ({
+      ...current,
+      [announcementId]: [...(current[announcementId] || []), comment],
+    }));
+  }, []);
 
-  const handlePublishPlanToStream = async () => {
-    if (!generatedPlan || !session || !course.courseId || !canPostAnnouncement) return;
-    try {
-      await api.createAnnouncement(course.courseId, {
-        title: `AI Lecture Plan: ${planTopic}`,
-        content: generatedPlan,
-      });
-      await refreshCourseData();
-      setPlanPublished(true);
-      setTimeout(() => setPlanPublished(false), 4000);
-    } catch (error) {
-      setPublishFeedback(error instanceof Error ? error.message : 'Unable to publish lecture plan');
-    }
-  };
+  const handleCommentUpdated = useCallback((announcementId: number, updatedComment: BackendComment) => {
+    setCommentsByAnnouncement((current) => ({
+      ...current,
+      [announcementId]: (current[announcementId] || []).map((comment) =>
+        comment.comment_id === updatedComment.comment_id ? updatedComment : comment
+      ),
+    }));
+  }, []);
 
-  // Tool 2 Handler
-  const handleGenerateQuiz = () => {
-    const check = SecurityBouncerProxy.inspectAction('generate_quiz', session);
-    if (!check.allowed) {
-      setViolation(check);
-      return;
-    }
-    setIsGeneratingQuiz(true);
-    setTimeout(() => {
-      setIsGeneratingQuiz(false);
-      setGeneratedQuiz([
-        { q: 'Which GoF pattern provides a surrogate or bouncer to control access to a target object?', options: ['Adapter', 'Proxy', 'Facade', 'Composite'], answer: 1, explanation: 'Proxy controls access to another object (e.g. RBAC security bouncer).' },
-        { q: 'What is the primary role of a Facade pattern in enterprise architectural design?', options: ['Manage object creation lifecycles', 'Provide a simplified, unified interface to a complex subsystem', 'Serialize network buffers', 'Enforce immutable database schema'], answer: 1, explanation: 'Facade encapsulates subsystem complexity behind a simple coarse-grained interface.' },
-        { q: 'In Role-Based Access Control (RBAC), at which layer should the security proxy intercept unauthorized requests?', options: ['Database write trigger', 'Client rendering cycle', 'Application Gateway / Service Boundary', 'Physical disk controller'], answer: 2, explanation: 'Service boundaries intercept unauthorized calls before business logic executes.' },
-        { q: 'Which pattern is ideal when cloning an existing syllabus blueprint without subclass coupling?', options: ['Singleton', 'Prototype', 'Observer', 'State'], answer: 1, explanation: 'Prototype permits cloning existing objects via clone interfaces.' },
-        { q: 'How does an Academic Facade prevent tight coupling in classroom management workflows?', options: ['By exposing raw SQL queries', 'By encapsulating grade calculation, attendance, and roster synchronization behind single calls', 'By running background daemons', 'By bypassing role validation'], answer: 1, explanation: 'It orchestrates complex operations through a clean, unified API.' },
-        { q: 'In multi-channel academic notifications, which pattern notifies Discord and Messenger listeners concurrently?', options: ['Observer', 'Command', 'Memento', 'Interpreter'], answer: 0, explanation: 'Observer defines a one-to-many subscription model between subjects and notification sinks.' },
-        { q: 'When is Chain of Responsibility preferable over nested if-else validation statements?', options: ['When only one single check is ever needed', 'When sequential authentication and institutional verification filters must be decoupled', 'When sorting array elements', 'When compiling WebAssembly code'], answer: 1, explanation: 'Chain of Responsibility links independent handlers without rigid coupling.' },
-        { q: 'Which statement best describes the Singleton pattern in session authentication state?', options: ['Creates a new session object per HTTP request', 'Ensures a single shared instance manages global authentication state', 'Requires multiple inheritance', 'Disables garbage collection'], answer: 1, explanation: 'Singleton guarantees only one instance exists and provides a global access point.' },
-        { q: 'What is the key benefit of formative assessment quizzes over summative examinations?', options: ['Formative quizzes award final graduation degrees', 'They provide immediate feedback for continuous learning rather than final grading judgment', 'They take 3 hours to grade manually', 'They require external invigilators'], answer: 1, explanation: 'Formative quizzes assess real-time student understanding and pinpoint syllabus gaps.' },
-        { q: 'In UML Class Diagrams, how is a dependency relationship between an interface and implementer represented?', options: ['Solid line with solid arrowhead', 'Dashed line with hollow triangle arrowhead', 'Dotted red circle', 'Double parallel lines'], answer: 1, explanation: 'Interface realization is denoted with a dashed line ending with a hollow triangular arrowhead.' }
-      ]);
-    }, 1000);
-  };
-
-  const handleAssignQuiz = () => {
-    setQuizAssigned(true);
-    setTimeout(() => setQuizAssigned(false), 4000);
-  };
-
-  // Tool 3 Handler (Available for Students & Teachers)
-  const handleGenerateSummary = () => {
-    setIsGeneratingSummary(true);
-    setTimeout(() => {
-      setIsGeneratingSummary(false);
-      setGeneratedSummary({
-        overview: `Revision brief for ${course.code} from the slide deck "${slideDeck}", focused on the exam's learning objectives and structural design principles.`,
-        keyTakeaways: [
-          'Creational vs Structural Patterns: Factory and Prototype manage object creation; Proxy and Facade manage architectural composition and security.',
-          'RBAC Security Proxy: Protects critical course assets (grades, quizzes, lecture plans) from unauthorized execution (HTTP 403 Forbidden).',
-          'Academic Facade: Consolidates syllabus coverage, student roster, and automated attendance registers into a unified interface.',
-          'Exam Weightage: 70% of midterm questions test UML diagrams, GoF structural patterns, and architectural trade-offs.'
-        ],
-        definitions: [
-          { term: 'Proxy Pattern', definition: 'A structural pattern that provides a surrogate or placeholder to control and authenticate access to another resource.' },
-          { term: 'Facade Pattern', definition: 'A pattern that provides a simplified, higher-level interface to a complex library or subsystem.' },
-          { term: 'Prototype Pattern', definition: 'A pattern that allows cloning existing course objects without coupling code to their specific classes.' }
-        ],
-        examFocus: [
-          'Be prepared to diagram Proxy vs Facade interactions using standard UML notation.',
-          'Explain why separating Teacher, Student, CR, and Admin personas using the Factory Method pattern prevents privilege escalation.'
-        ]
-      });
-    }, 850);
-  };
-
-  const handleCopySummary = () => {
-    if (!generatedSummary) return;
-    const text = `CLASS REVISION BRIEF: ${course.code} - ${slideDeck}\n\nOVERVIEW:\n${generatedSummary.overview}\n\nKEY TAKEAWAYS:\n${generatedSummary.keyTakeaways.map((k) => `• ${k}`).join('\n')}\n\nEXAM FOCUS:\n${generatedSummary.examFocus.map((f) => `• ${f}`).join('\n')}`;
-    navigator.clipboard.writeText(text);
-    setCopiedSummary(true);
-    setTimeout(() => setCopiedSummary(false), 3000);
-  };
+  const handleCommentDeleted = useCallback((announcementId: number, commentId: number) => {
+    setCommentsByAnnouncement((current) => ({
+      ...current,
+      [announcementId]: (current[announcementId] || []).filter(
+        (comment) => comment.comment_id !== commentId
+      ),
+    }));
+  }, []);
 
   const handleCopyCode = async () => {
     try {
@@ -410,7 +420,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
 
       setCopiedCode(true);
       setClassCodeFeedback('Class code copied.');
-      setTimeout(() => {
+      window.setTimeout(() => {
         setCopiedCode(false);
         setClassCodeFeedback(null);
       }, 3000);
@@ -422,131 +432,23 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
 
   const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!session || !course.courseId) return;
+    if (!session || !course.courseId || isPublishing) return;
+    setIsPublishing(true);
     try {
-      await api.createAnnouncement(course.courseId, {
+      const created = await api.createAnnouncement(course.courseId, {
         title: postTitle.trim() || 'Course Stream Memo',
         content: postContent.trim(),
       });
-      await refreshCourseData();
+      handleAnnouncementCreated(created);
       setPostTitle('');
       setPostContent('');
       setIsComposerExpanded(false);
       setPublishFeedback('Announcement published to course stream.');
-      setTimeout(() => setPublishFeedback(null), 4000);
+      window.setTimeout(() => setPublishFeedback(null), 4000);
     } catch (error) {
       setPublishFeedback(error instanceof Error ? error.message : 'Unable to publish announcement');
-    }
-  };
-
-  const handleUpdateAnnouncement = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (editingAnnouncementId === null) return;
-    setAnnouncementActionInProgress(true);
-    setAnnouncementActionError(null);
-    try {
-      await api.updateAnnouncement(editingAnnouncementId, {
-        title: editingAnnouncementTitle.trim(),
-        content: editingAnnouncementContent.trim(),
-      });
-      await refreshCourseData();
-      setEditingAnnouncementId(null);
-    } catch (error) {
-      setAnnouncementActionError(error instanceof Error ? error.message : 'Unable to update announcement');
     } finally {
-      setAnnouncementActionInProgress(false);
-    }
-  };
-
-  const handleDeleteAnnouncement = async (announcementId: number, title: string) => {
-    if (!window.confirm(`Delete the announcement "${title}" and all its comments?`)) return;
-    setAnnouncementActionInProgress(true);
-    setAnnouncementActionError(null);
-    try {
-      await api.deleteAnnouncement(announcementId);
-      setAnnouncements((current) => current.filter((item) => Number(item.id) !== announcementId));
-      setCommentsByAnnouncement((current) => {
-        const remaining = { ...current };
-        delete remaining[announcementId];
-        return remaining;
-      });
-    } catch (error) {
-      setAnnouncementActionError(error instanceof Error ? error.message : 'Unable to delete announcement');
-    } finally {
-      setAnnouncementActionInProgress(false);
-    }
-  };
-
-  const handleComment = async (e: React.FormEvent<HTMLFormElement>, announcementId: number) => {
-    e.preventDefault();
-    const commentText = (commentDrafts[announcementId] || '').trim();
-    if (!commentText || !canComment) return;
-
-    setSubmittingCommentFor(announcementId);
-    setCommentFeedback((current) => ({ ...current, [announcementId]: '' }));
-    try {
-      const comment = await api.createComment(announcementId, commentText);
-      setCommentsByAnnouncement((current) => ({
-        ...current,
-        [announcementId]: [...(current[announcementId] || []), comment],
-      }));
-      setCommentDrafts((current) => ({ ...current, [announcementId]: '' }));
-    } catch (error) {
-      setCommentFeedback((current) => ({
-        ...current,
-        [announcementId]: error instanceof Error ? error.message : 'Unable to post comment',
-      }));
-    } finally {
-      setSubmittingCommentFor(null);
-    }
-  };
-
-  const handleUpdateComment = async (e: React.FormEvent<HTMLFormElement>, announcementId: number, commentId: number) => {
-    e.preventDefault();
-    const commentText = editingCommentText.trim();
-    if (!commentText) return;
-
-    setCommentActionError((current) => ({ ...current, [commentId]: '' }));
-    try {
-      const updatedComment = await api.updateComment(announcementId, commentId, commentText);
-      setCommentsByAnnouncement((current) => ({
-        ...current,
-        [announcementId]: (current[announcementId] || []).map((comment) =>
-          comment.comment_id === commentId ? updatedComment : comment
-        ),
-      }));
-      setEditingCommentId(null);
-      setEditingCommentText('');
-    } catch (error) {
-      setCommentActionError((current) => ({
-        ...current,
-        [commentId]: error instanceof Error ? error.message : 'Unable to edit comment',
-      }));
-    }
-  };
-
-  const handleDeleteComment = async (announcementId: number, commentId: number) => {
-    setDeletingCommentId(commentId);
-    setCommentActionError((current) => ({ ...current, [commentId]: '' }));
-    try {
-      await api.deleteComment(announcementId, commentId);
-      setCommentsByAnnouncement((current) => ({
-        ...current,
-        [announcementId]: (current[announcementId] || []).filter(
-          (comment) => comment.comment_id !== commentId
-        ),
-      }));
-      if (editingCommentId === commentId) {
-        setEditingCommentId(null);
-        setEditingCommentText('');
-      }
-    } catch (error) {
-      setCommentActionError((current) => ({
-        ...current,
-        [commentId]: error instanceof Error ? error.message : 'Unable to delete comment',
-      }));
-    } finally {
-      setDeletingCommentId(null);
+      setIsPublishing(false);
     }
   };
 
@@ -562,11 +464,11 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
           status: attendanceStatuses[student.student_id] || 'ABSENT',
         })),
       });
-      await refreshCourseData();
+      await refreshGradebook(true);
       setAttendanceFeedback(`Daily attendance saved for ${attendanceDate}.`);
     } catch (error) {
       setAttendanceFeedback(error instanceof Error ? error.message : 'Unable to save attendance');
-      await refreshCourseData();
+      await refreshGradebook(true);
     } finally {
       setIsSavingAttendance(false);
     }
@@ -594,7 +496,6 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
             if (mark) deleteMarkIds.push(mark.mark_id);
             continue;
           }
-          // Negative marks and marks above the category total are rejected by the backend.
           const obtained = Number(draft);
           if (!mark || Number(mark.marks_obtained) !== obtained || Number(mark.total_marks) !== assessment.total_marks) {
             marksToSave.push({
@@ -612,11 +513,11 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
         delete_mark_ids: deleteMarkIds,
       });
       setMarkDrafts({});
-      await refreshCourseData();
+      await refreshGradebook(true);
       setGradebookFeedback('Marks saved.');
     } catch (error) {
       setGradebookFeedback(error instanceof Error ? error.message : 'Unable to save marks');
-      await refreshCourseData();
+      await refreshGradebook(true);
     } finally {
       setIsSavingGradebook(false);
     }
@@ -628,15 +529,49 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
     if (updated) onCourseUpdated(updated);
   };
 
-  const allTopics = course.units.flatMap((u) => u.topics);
-  const completedTopics = allTopics.filter((t) => t.isCompleted);
-  const progressPercent = allTopics.length > 0 ? Math.round((completedTopics.length / allTopics.length) * 100) : null;
-  const totalHours = allTopics.reduce((sum, t) => sum + t.durationHours, 0);
-  const coveredHours = completedTopics.reduce((sum, t) => sum + t.durationHours, 0);
+  const { allTopics, completedTopics, progressPercent, totalHours, coveredHours } = useMemo(() => {
+    const topics = course.units.flatMap((u) => u.topics);
+    const done = topics.filter((t) => t.isCompleted);
+    return {
+      allTopics: topics,
+      completedTopics: done,
+      progressPercent: topics.length > 0 ? Math.round((done.length / topics.length) * 100) : null,
+      totalHours: topics.reduce((sum, t) => sum + t.durationHours, 0),
+      coveredHours: done.reduce((sum, t) => sum + t.durationHours, 0),
+    };
+  }, [course.units]);
 
   const cleanTitle = course.title.replace(/^[A-Z]{2,4}-\d{3,4}:\s*/, '');
   const sectionLine = course.sectionInfo.split('•').map((s) => s.trim()).filter((s) => !/credit/i.test(s)).join(' · ');
   const discordChannel = `#${course.code.toLowerCase().replace(/[^a-z0-9]/g, '')}-announcements`;
+
+  const upcomingPreview = useMemo(() => upcoming.slice(0, 6), [upcoming]);
+
+  const filteredAttendanceStudents = useMemo(() => {
+    const students = gradebook?.students || [];
+    const term = attendanceSearch.trim().toLowerCase();
+    if (!term) return students;
+    return students.filter(
+      (s) => s.full_name.toLowerCase().includes(term) || s.username.toLowerCase().includes(term) || String(s.student_id).includes(term)
+    );
+  }, [gradebook?.students, attendanceSearch]);
+
+  const filteredGradebookStudents = useMemo(() => {
+    const students = gradebook?.students || [];
+    const term = gradebookSearch.trim().toLowerCase();
+    if (!term) return students;
+    return students.filter(
+      (s) => s.full_name.toLowerCase().includes(term) || s.username.toLowerCase().includes(term) || String(s.student_id).includes(term)
+    );
+  }, [gradebook?.students, gradebookSearch]);
+
+  const filteredPeople = useMemo(() => {
+    const term = peopleSearch.trim().toLowerCase();
+    if (!term) return enrolledMembers;
+    return enrolledMembers.filter(
+      (s) => s.name.toLowerCase().includes(term) || s.email.toLowerCase().includes(term) || (s.roll || '').toLowerCase().includes(term)
+    );
+  }, [enrolledMembers, peopleSearch]);
 
   if (isLearner && !isEnrolled) {
     return (
@@ -657,15 +592,19 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
               <span>Back to my classrooms</span>
             </button>
           </div>
-          <JoinCourseModal
-            isOpen={isJoinOpen}
-            onClose={() => setIsJoinOpen(false)}
-            onJoined={() => {
-              setIsJoinOpen(false);
-              const updated = facade.getCourseByCode(course.code);
-              if (updated) onCourseUpdated(updated);
-            }}
-          />
+          {isJoinOpen && (
+            <Suspense fallback={null}>
+              <JoinCourseModal
+                isOpen={isJoinOpen}
+                onClose={() => setIsJoinOpen(false)}
+                onJoined={() => {
+                  setIsJoinOpen(false);
+                  const updated = facade.getCourseByCode(course.code);
+                  if (updated) onCourseUpdated(updated);
+                }}
+              />
+            </Suspense>
+          )}
         </div>
       </div>
     );
@@ -673,7 +612,6 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
 
   return (
     <div className="page">
-
       {/* Back */}
       <button onClick={onBack} className="btn btn-ghost btn-sm" style={{ marginLeft: '-10px', marginBottom: '12px' }}>
         <ArrowLeft size={15} aria-hidden="true" />
@@ -692,7 +630,6 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
           </div>
 
           <div className="page-actions">
-            {/* Requirement: REMOVE showing classroom code in students account */}
             {session?.role === 'teacher' ? (
               <>
                 <button
@@ -754,7 +691,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
             </div>
             <div className="stat-note">
               {!gradebook
-                ? 'Loading attendance data'
+                ? 'Loading attendance data…'
                 : gradebook.classes_held === 0
                   ? 'No attendance recorded yet'
                   : belowMinimum.length > 0
@@ -780,7 +717,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
             aria-selected={activeTab === tab.id}
             aria-controls="course-panel"
             className="tab"
-            onClick={() => setActiveTab(tab.id)}
+            onClick={() => startTabTransition(() => setActiveTab(tab.id))}
           >
             {tab.label}
           </button>
@@ -789,1180 +726,918 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
 
       <div id="course-panel" role="tabpanel" aria-labelledby={`tab-${activeTab}`}>
 
-      {/* ====================================================================
-          TAB 1: STREAM
-          ==================================================================== */}
-      {activeTab === 'stream' && (
-        <div className="stream">
-
-          {/* Left Column: Upcoming Deadlines & External Streaming */}
-          <div className="stack">
-            <aside className="panel" aria-labelledby="upcoming-title">
-              <h2 id="upcoming-title" className="panel-title" style={{ marginBottom: '4px' }}>Upcoming</h2>
-              {dataError && <p className="notice notice-negative" role="alert">{dataError}</p>}
-              <ul className="rows">
-                {upcoming.map((item) => (
-                  <li key={item.assignment_id} className="row" style={{ minHeight: '56px' }}>
-                    <div className="row-main">
-                      <span className="row-title">{item.title}</span>
-                      <span className="row-meta">
-                        Due {formatDue(item.deadline)} · {item.total_marks} points
-                      </span>
-                    </div>
-                  </li>
-                ))}
-                {upcoming.length === 0 && <li className="row muted">No upcoming coursework.</li>}
-              </ul>
-            </aside>
-
-            {isLearner && course.courseId && (
-              <CourseStreamingToggle courseId={course.courseId} />
-            )}
-          </div>
-
-          {/* Right Column: Announcements Feed */}
-          <div className="stack">
-            {announcementsError && (
-              <p className="notice notice-negative" role="alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
-                <span>{announcementsError}</span>
-                <button type="button" className="link-button" onClick={() => void refreshCourseData()}>Retry</button>
-              </p>
-            )}
-            {commentsError && <p className="notice notice-negative" role="alert">{commentsError}</p>}
-
-            {/* Announcement Composer: the course's assigned teacher only */}
-            {canPostAnnouncement && (
-              <div className="panel" style={{ padding: isComposerExpanded ? undefined : '12px 16px' }}>
-                {!isComposerExpanded ? (
-                  <button type="button" className="composer-open" onClick={() => setIsComposerExpanded(true)}>
-                    {session && (
-                      <span className="avatar" style={{ backgroundColor: getPersonTint(session.name) }} aria-hidden="true">
-                        {session.avatar}
-                      </span>
-                    )}
-                    <span>Announce something to your class…</span>
-                  </button>
-                ) : (
-                  <form onSubmit={handlePublish} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                    <h2 className="panel-title" style={{ fontSize: '1.25rem' }}>New announcement</h2>
-
-                    <label className="field">
-                      <span className="field-label">Title</span>
-                      <input
-                        className="input"
-                        type="text"
-                        name="announcement-title"
-                        autoComplete="off"
-                        value={postTitle}
-                        onChange={(e) => setPostTitle(e.target.value)}
-                        placeholder="e.g. Lab moved to Room 402…"
-                        required
-                      />
-                    </label>
-
-                    <label className="field">
-                      <span className="field-label">Message</span>
-                      <textarea
-                        className="textarea"
-                        name="announcement-body"
-                        value={postContent}
-                        onChange={(e) => setPostContent(e.target.value)}
-                        rows={4}
-                        required
-                      />
-                    </label>
-
-                    {/* External Platform Streaming Toggle */}
-                    <label className="check">
-                      <input
-                        type="checkbox"
-                        checked={streamDiscord}
-                        onChange={(e) => setStreamDiscord(e.target.checked)}
-                      />
-                      <span>Also post to <span translate="no">{discordChannel}</span> on Discord and the Messenger group</span>
-                    </label>
-
-                    <div className="modal-actions">
-                      <button type="button" className="btn btn-ghost" onClick={() => setIsComposerExpanded(false)}>
-                        Cancel
-                      </button>
-                      <button type="submit" className="btn btn-primary">
-                        Post announcement
-                      </button>
-                    </div>
-                  </form>
-                )}
-
-                <div aria-live="polite">
-                  {publishFeedback && (
-                    <p className="notice notice-positive" style={{ marginTop: '12px' }}>{publishFeedback}</p>
+        {/* TAB 1: STREAM */}
+        {activeTab === 'stream' && (
+          <div className="stream">
+            <div className="stack">
+              <aside className="panel" aria-labelledby="upcoming-title">
+                <div className="panel-head" style={{ marginBottom: '4px' }}>
+                  <h2 id="upcoming-title" className="panel-title">Upcoming</h2>
+                  {upcoming.length > upcomingPreview.length && (
+                    <button
+                      type="button"
+                      className="link-button"
+                      style={{ fontSize: '0.78rem', fontFamily: 'var(--font-display)' }}
+                      onClick={() => startTabTransition(() => setActiveTab('classwork'))}
+                    >
+                      View all ({upcoming.length})
+                    </button>
                   )}
                 </div>
-              </div>
-            )}
-
-            {/* Stream Feed */}
-            {announcements.length === 0 && !announcementsError && (
-              <p className="panel muted">
-                {canPostAnnouncement
-                  ? 'No announcements yet. Posts you make here show up for every student in the class.'
-                  : 'No announcements yet. Your teacher’s posts will appear here.'}
-              </p>
-            )}
-            {announcements.map((item) => (
-              <article key={item.id} className="panel">
-                <div className="post-head">
-                  <div className="post-author">
-                    <span className="avatar" style={{ backgroundColor: getPersonTint(item.authorName) }} aria-hidden="true">
-                      {getInitials(item.authorName)}
-                    </span>
-                    <div style={{ minWidth: 0 }}>
-                      <span className="row-title">{item.authorName}</span>
-                      <span className="row-meta" style={{ marginTop: 0 }}>{item.authorRole} · {item.createdAt}</span>
-                    </div>
-                  </div>
-                  {isCourseTeacher
-                    && session?.email.trim().toLowerCase() === item.authorEmail?.trim().toLowerCase()
-                    && (
-                      <div style={{ display: 'flex', gap: '8px' }}>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={() => {
-                            setAnnouncementActionError(null);
-                            setEditingAnnouncementId(Number(item.id));
-                            setEditingAnnouncementTitle(item.title);
-                            setEditingAnnouncementContent(item.content);
-                          }}
-                          aria-label={`Edit announcement: ${item.title}`}
-                          disabled={announcementActionInProgress}
-                        >
-                          <Pencil size={13} aria-hidden="true" />
-                          <span>Edit</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={() => void handleDeleteAnnouncement(Number(item.id), item.title)}
-                          aria-label={`Delete announcement: ${item.title}`}
-                          disabled={announcementActionInProgress}
-                        >
-                          <Trash2 size={13} aria-hidden="true" />
-                          <span>Delete</span>
-                        </button>
+                {dataError && <p className="notice notice-negative" role="alert">{dataError}</p>}
+                <ul className="rows">
+                  {upcomingPreview.map((item) => (
+                    <li key={item.assignment_id} className="row" style={{ minHeight: '56px' }}>
+                      <div className="row-main">
+                        <span className="row-title">{item.title}</span>
+                        <span className="row-meta">
+                          Due {formatDue(item.deadline)} · {item.total_marks} points
+                        </span>
                       </div>
-                    )}
-                </div>
-
-                {editingAnnouncementId === Number(item.id) ? (
-                  <form onSubmit={(event) => void handleUpdateAnnouncement(event)} style={{ marginTop: '14px' }}>
-                    <label className="field">
-                      <span className="field-label">Announcement title</span>
-                      <input
-                        className="input"
-                        value={editingAnnouncementTitle}
-                        onChange={(event) => setEditingAnnouncementTitle(event.target.value)}
-                        required
-                      />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">Announcement message</span>
-                      <textarea
-                        className="textarea"
-                        value={editingAnnouncementContent}
-                        onChange={(event) => setEditingAnnouncementContent(event.target.value)}
-                        rows={4}
-                        required
-                      />
-                    </label>
-                    <div className="modal-actions">
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => setEditingAnnouncementId(null)}
-                        disabled={announcementActionInProgress}
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="submit"
-                        className="btn btn-primary btn-sm"
-                        disabled={
-                          announcementActionInProgress
-                          || !editingAnnouncementTitle.trim()
-                          || !editingAnnouncementContent.trim()
-                        }
-                      >
-                        Save announcement
-                      </button>
-                    </div>
-                  </form>
-                ) : (
-                  <>
-                    <h3 className="post-title">{item.title}</h3>
-                    <p className="post-body">{item.content}</p>
-                  </>
-                )}
-                {announcementActionError && (
-                  <p className="notice notice-negative" role="alert" style={{ marginTop: '8px' }}>
-                    {announcementActionError}
-                  </p>
-                )}
-
-                {item.streamedToDiscord && (
-                  <div className="post-foot">
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', whiteSpace: 'nowrap' }}>
-                      <ExternalLink size={12} aria-hidden="true" />
-                      Also posted to Discord
-                    </span>
-                  </div>
-                )}
-
-                <section aria-label={`Comments on ${item.title}`} style={{ marginTop: '16px', borderTop: '1px solid var(--border)', paddingTop: '14px' }}>
-                  <h4 className="panel-title" style={{ fontSize: '1rem', marginBottom: '10px' }}>
-                    Comments ({commentsByAnnouncement[Number(item.id)]?.length ?? 0})
-                  </h4>
-                  {(commentsByAnnouncement[Number(item.id)] || []).map((comment) => (
-                    <div key={comment.comment_id} className="post-author" style={{ alignItems: 'flex-start', marginBottom: '12px' }}>
-                      <span className="avatar" style={{ backgroundColor: getPersonTint(comment.author_name) }} aria-hidden="true">
-                        {getInitials(comment.author_name)}
-                      </span>
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', flexWrap: 'wrap' }}>
-                          <span className="row-title">{comment.author_name}</span>
-                          <span className="row-meta" style={{ marginTop: 0 }}>
-                            {comment.author_role} · {comment.created_at ? new Date(comment.created_at).toLocaleString() : 'Just now'}
-                          </span>
-                        </div>
-                        {editingCommentId === comment.comment_id ? (
-                          <form
-                            onSubmit={(event) => void handleUpdateComment(event, Number(item.id), comment.comment_id)}
-                            style={{ marginTop: '6px' }}
-                          >
-                            <label className="field">
-                              <span className="field-label">Edit comment</span>
-                              <textarea
-                                className="textarea"
-                                value={editingCommentText}
-                                onChange={(event) => setEditingCommentText(event.target.value)}
-                                rows={2}
-                                maxLength={5000}
-                                aria-label={`Edit comment by ${comment.author_name}`}
-                                required
-                              />
-                            </label>
-                            <div className="modal-actions">
-                              <button
-                                type="button"
-                                className="btn btn-ghost btn-sm"
-                                onClick={() => {
-                                  setEditingCommentId(null);
-                                  setEditingCommentText('');
-                                }}
-                              >
-                                Cancel
-                              </button>
-                              <button
-                                type="submit"
-                                className="btn btn-primary btn-sm"
-                                disabled={!editingCommentText.trim()}
-                              >
-                                Save edit
-                              </button>
-                            </div>
-                          </form>
-                        ) : (
-                          <p className="post-body" style={{ marginTop: '4px', whiteSpace: 'pre-wrap' }}>{comment.comment_text}</p>
-                        )}
-                        {commentActionError[comment.comment_id] && (
-                          <p className="notice notice-negative" role="alert" style={{ marginTop: '8px' }}>
-                            {commentActionError[comment.comment_id]}
-                          </p>
-                        )}
-                        {editingCommentId !== comment.comment_id && (
-                          <div style={{ display: 'flex', gap: '8px', marginTop: '6px' }}>
-                            {isOwnComment(comment) && (
-                              <button
-                                type="button"
-                                className="btn btn-ghost btn-sm"
-                                onClick={() => {
-                                  setEditingCommentId(comment.comment_id);
-                                  setEditingCommentText(comment.comment_text);
-                                  setCommentActionError((current) => ({ ...current, [comment.comment_id]: '' }));
-                                }}
-                                aria-label="Edit your comment"
-                              >
-                                <Pencil size={13} aria-hidden="true" />
-                                <span>Edit</span>
-                              </button>
-                            )}
-                            {(isOwnComment(comment) || isCourseTeacher) && (
-                              <button
-                                type="button"
-                                className="btn btn-ghost btn-sm"
-                                onClick={() => void handleDeleteComment(Number(item.id), comment.comment_id)}
-                                disabled={deletingCommentId === comment.comment_id}
-                                aria-label={isCourseTeacher && !isOwnComment(comment)
-                                  ? `Delete ${comment.author_name}'s comment`
-                                  : 'Delete your comment'}
-                              >
-                                <Trash2 size={13} aria-hidden="true" />
-                                <span>Delete</span>
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </div>
+                    </li>
                   ))}
-                  {(commentsByAnnouncement[Number(item.id)] || []).length === 0 && (
-                    <p className="muted" style={{ margin: '0 0 12px' }}>No comments yet.</p>
-                  )}
-                  {canComment && (
-                    <form onSubmit={(event) => void handleComment(event, Number(item.id))} style={{ display: 'flex', alignItems: 'flex-end', gap: '8px' }}>
-                      <label className="field" style={{ flex: 1, marginBottom: 0 }}>
-                        <span className="field-label">Add a comment</span>
-                        <textarea
-                          className="textarea"
-                          name={`comment-${item.id}`}
-                          value={commentDrafts[Number(item.id)] || ''}
-                          onChange={(event) => setCommentDrafts((current) => ({
-                            ...current,
-                            [Number(item.id)]: event.target.value,
-                          }))}
-                          rows={2}
-                          maxLength={5000}
-                          placeholder="Share a comment with your class…"
-                          aria-label={`Add a comment to ${item.title}`}
+                  {upcomingPreview.length === 0 && <li className="row muted">No upcoming coursework.</li>}
+                </ul>
+              </aside>
+
+              {isLearner && course.courseId && (
+                <Suspense fallback={<div className="panel muted" style={{ fontSize: '0.82rem' }}>Loading stream alerts…</div>}>
+                  <CourseStreamingToggle courseId={course.courseId} />
+                </Suspense>
+              )}
+            </div>
+
+            <div className="stack">
+              {announcementsError && (
+                <p className="notice notice-negative" role="alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                  <span>{announcementsError}</span>
+                  <button type="button" className="link-button" onClick={() => void loadAnnouncementsPage(0, false, true)}>Retry</button>
+                </p>
+              )}
+
+              {canPostAnnouncement && (
+                <div className="panel" style={{ padding: isComposerExpanded ? undefined : '12px 16px' }}>
+                  {!isComposerExpanded ? (
+                    <button type="button" className="composer-open" onClick={() => setIsComposerExpanded(true)}>
+                      {session && (
+                        <span className="avatar" style={{ backgroundColor: getPersonTint(session.name) }} aria-hidden="true">
+                          {session.avatar}
+                        </span>
+                      )}
+                      <span>Announce something to your class…</span>
+                    </button>
+                  ) : (
+                    <form onSubmit={(e) => void handlePublish(e)} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                      <h2 className="panel-title" style={{ fontSize: '1.25rem' }}>New announcement</h2>
+
+                      <label className="field">
+                        <span className="field-label">Title</span>
+                        <input
+                          className="input"
+                          type="text"
+                          name="announcement-title"
+                          autoComplete="off"
+                          value={postTitle}
+                          onChange={(e) => setPostTitle(e.target.value)}
+                          placeholder="e.g. Lab moved to Room 402…"
                           required
                         />
                       </label>
-                      <button
-                        type="submit"
-                        className="btn btn-primary btn-sm"
-                        aria-label="Post comment"
-                        disabled={!commentDrafts[Number(item.id)]?.trim() || submittingCommentFor === Number(item.id)}
-                      >
-                        <Send size={14} aria-hidden="true" />
-                      </button>
+
+                      <label className="field">
+                        <span className="field-label">Message</span>
+                        <textarea
+                          className="textarea"
+                          name="announcement-body"
+                          value={postContent}
+                          onChange={(e) => setPostContent(e.target.value)}
+                          rows={4}
+                          required
+                        />
+                      </label>
+
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          checked={streamDiscord}
+                          onChange={(e) => setStreamDiscord(e.target.checked)}
+                        />
+                        <span>Also post to <span translate="no">{discordChannel}</span> on Discord and the Messenger group</span>
+                      </label>
+
+                      <div className="modal-actions">
+                        <button type="button" className="btn btn-ghost" onClick={() => setIsComposerExpanded(false)} disabled={isPublishing}>
+                          Cancel
+                        </button>
+                        <button type="submit" className="btn btn-primary" disabled={isPublishing}>
+                          {isPublishing ? 'Posting…' : 'Post announcement'}
+                        </button>
+                      </div>
                     </form>
                   )}
-                  {commentFeedback[Number(item.id)] && (
-                    <p className="notice notice-negative" role="alert" style={{ marginTop: '8px' }}>
-                      {commentFeedback[Number(item.id)]}
+
+                  <div aria-live="polite">
+                    {publishFeedback && (
+                      <p className="notice notice-positive" style={{ marginTop: '12px' }}>{publishFeedback}</p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {isLoadingAnnouncements && announcements.length === 0 ? (
+                <ListRowsSkeleton rows={3} />
+              ) : (
+                <>
+                  {announcements.length === 0 && !announcementsError && (
+                    <p className="panel muted">
+                      {canPostAnnouncement
+                        ? 'No announcements yet. Posts you make here show up for every student in the class.'
+                        : 'No announcements yet. Your teacher’s posts will appear here.'}
                     </p>
                   )}
-                </section>
-              </article>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* ====================================================================
-          TAB 2: CLASSWORK
-          ==================================================================== */}
-      {activeTab === 'classwork' && (
-        <ClassworkTab
-          courseId={course.courseId}
-          assignments={upcoming}
-          dataError={dataError}
-          isLearner={isLearner}
-          canManage={isCourseTeacher}
-          onRefresh={refreshCourseData}
-        />
-      )}
-
-      {/* ====================================================================
-          TAB 3: SYLLABUS COVERAGE
-          ==================================================================== */}
-      {activeTab === 'syllabus' && (
-        <div className="stack">
-          <section className="panel" aria-labelledby="coverage-title">
-            <div className="panel-head" style={{ alignItems: 'flex-end' }}>
-              <div>
-                <h2 id="coverage-title" className="panel-title" style={{ fontSize: '2.2rem' }}>Syllabus coverage</h2>
-                <p className="panel-note num">
-                  {completedTopics.length} of {allTopics.length} topics · {coveredHours} of {totalHours} lecture hours
-                </p>
-              </div>
-              <span className="stat-value" style={{ marginTop: 0 }}>
-                {progressPercent === null ? '–' : <>{progressPercent}<span className="stat-unit">%</span></>}
-              </span>
-            </div>
-
-            {/* One track per unit, as long as the unit's hours */}
-            <ul className="rows">
-              {course.units.map((unit) => {
-                const unitHours = unit.topics.reduce((s, t) => s + t.durationHours, 0);
-                const unitDone = unit.topics.filter((t) => t.isCompleted).reduce((s, t) => s + t.durationHours, 0);
-                return (
-                  <li key={unit.title} className="row" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(120px, 2fr) 72px', alignItems: 'center' }}>
-                    <span className="row-title" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{unit.title}</span>
-                    <div className="bar" aria-hidden="true">
-                      <div className="bar-fill" style={{ width: unitHours > 0 ? `${(unitDone / unitHours) * 100}%` : '0%' }} />
-                    </div>
-                    <span className="num muted" style={{ textAlign: 'right', fontSize: '0.82rem' }}>{unitDone} / {unitHours} h</span>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-
-          {/* Topic-by-Topic Checklist */}
-          <section className="panel" aria-labelledby="topics-title">
-            <div className="panel-head">
-              <h2 id="topics-title" className="panel-title" style={{ fontSize: '1.4rem' }}>Topics</h2>
-              {session?.canEditGrades() && <span className="panel-note">Tick a topic once it's been taught</span>}
-            </div>
-            {allTopics.length === 0 ? (
-              <p className="muted">This course has no syllabus topics yet.</p>
-            ) : (
-              <ul className="rows">
-                {allTopics.map((topic) => (
-                  <li key={topic.id} className="row">
-                    <div className="row-main">
-                      <span className="row-title">{topic.title}</span>
-                      <span className="row-meta">
-                        {topic.learningObjectives.join(', ')} · {topic.durationHours} h
-                      </span>
-                    </div>
-                    <div className="row-end">
-                      <span className="row-meta" style={{ marginTop: 0, color: topic.isCompleted ? 'var(--text)' : undefined }}>
-                        {topic.isCompleted ? 'Covered' : 'Not yet covered'}
-                      </span>
-                      {session?.canEditGrades() ? (
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm btn-icon"
-                          onClick={() => handleToggleTopic(topic.id)}
-                          aria-pressed={topic.isCompleted}
-                          aria-label={`Mark "${topic.title}" as ${topic.isCompleted ? 'not covered' : 'covered'}`}
-                          style={{ color: topic.isCompleted ? 'var(--data)' : 'var(--muted)' }}
-                        >
-                          {topic.isCompleted ? <CheckCircle2 size={18} aria-hidden="true" /> : <Circle size={18} aria-hidden="true" />}
-                        </button>
-                      ) : (
-                        <span style={{ display: 'inline-flex', color: topic.isCompleted ? 'var(--data)' : 'var(--control)' }} aria-hidden="true">
-                          {topic.isCompleted ? <CheckCircle2 size={18} /> : <Circle size={18} />}
-                        </span>
-                      )}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        </div>
-      )}
-
-      {/* ====================================================================
-          TAB 4: ATTENDANCE (SAVED ON A DAILY BASIS)
-          ==================================================================== */}
-      {activeTab === 'attendance' && (
-        <div className="stack">
-          {(() => {
-            const attDist = activeDistribution.find((d) => d.name.toLowerCase() === 'attendance');
-            const chronologicalSessions = [...(gradebook?.sessions || [])].sort((a, b) =>
-              a.session_date.localeCompare(b.session_date)
-            );
-            const selectedClassIndex = chronologicalSessions.findIndex(
-              (item) => item.session_date === attendanceDate
-            );
-            const selectedSession = selectedClassIndex >= 0 ? chronologicalSessions[selectedClassIndex] : undefined;
-            const todayDate = new Date().toISOString().slice(0, 10);
-            const isTodayRecorded = chronologicalSessions.some((item) => item.session_date === todayDate);
-            const selectedClassNumber = selectedClassIndex >= 0
-              ? selectedClassIndex + 1
-              : chronologicalSessions.length + 1;
-            const classesHeld = gradebook?.classes_held ?? 0;
-
-            return (
-              <>
-                <div className="page-head" style={{ marginBottom: 0 }}>
-                  <div>
-                    <h2 className="section-title" style={{ marginBottom: 0 }}>Daily attendance</h2>
-                    <p className="page-sub">
-                      {!gradebook || classesHeld === 0
-                        ? 'No attendance has been recorded yet.'
-                        : isLearner
-                          ? belowMinimum.length > 0
-                            ? `Your attendance is below the ${ATTENDANCE_MINIMUM}% minimum.`
-                            : `Your attendance is at or above the ${ATTENDANCE_MINIMUM}% minimum.`
-                          : belowMinimum.length === 0
-                            ? `Everyone is above the ${ATTENDANCE_MINIMUM}% attendance minimum.`
-                            : `${belowMinimum.map((student) => `${student.full_name} (${pct1(student.attendance_percent)})`).join(', ')} ${belowMinimum.length === 1 ? 'is' : 'are'} below the ${ATTENDANCE_MINIMUM}% attendance minimum.`}
-                    </p>
-                  </div>
-                  <div className="page-actions">
-                    {(chronologicalSessions.length > 0 || session?.canEditGrades()) && (
-                      <select
-                        className="select num"
-                        value={attendanceDate}
-                        onChange={(event) => {
-                          setAttendanceDate(event.target.value);
-                          setAttendanceFeedback(null);
-                        }}
-                        aria-label="Select class number"
-                        style={{ width: 'auto', minHeight: '32px', height: '32px', padding: '0 10px' }}
+                  {announcements.map((item) => (
+                    <AnnouncementCard
+                      key={item.id}
+                      item={item}
+                      comments={commentsByAnnouncement[Number(item.id)] || []}
+                      session={session}
+                      isCourseTeacher={isCourseTeacher}
+                      canComment={canComment}
+                      onAnnouncementUpdated={handleAnnouncementUpdated}
+                      onAnnouncementDeleted={handleAnnouncementDeleted}
+                      onCommentAdded={handleCommentAdded}
+                      onCommentUpdated={handleCommentUpdated}
+                      onCommentDeleted={handleCommentDeleted}
+                    />
+                  ))}
+                  {hasMoreAnnouncements && (
+                    <div className="pagination-bar" style={{ justifyContent: 'center' }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={isLoadingMoreAnnouncements}
+                        onClick={() => void loadAnnouncementsPage(announcements.length, true, false)}
                       >
-                        {chronologicalSessions.map((sess, idx) => (
-                          <option key={sess.session_id} value={sess.session_date}>
-                            Class {idx + 1}
-                          </option>
-                        ))}
-                        {session?.canEditGrades() && selectedClassIndex === -1 && (
-                          <option value={attendanceDate}>
-                            Class {chronologicalSessions.length + 1} (new)
-                          </option>
+                        {isLoadingMoreAnnouncements ? 'Loading older announcements…' : 'Load older announcements'}
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 2: CLASSWORK */}
+        {activeTab === 'classwork' && (
+          <Suspense fallback={<ListRowsSkeleton rows={4} />}>
+            <ClassworkTab
+              courseId={course.courseId}
+              assignments={upcoming}
+              dataError={dataError}
+              isLearner={isLearner}
+              canManage={isCourseTeacher}
+              onRefresh={refreshAssignments}
+            />
+          </Suspense>
+        )}
+
+        {/* TAB 3: SYLLABUS COVERAGE */}
+        {activeTab === 'syllabus' && (
+          <div className="stack">
+            <section className="panel" aria-labelledby="coverage-title">
+              <div className="panel-head" style={{ alignItems: 'flex-end' }}>
+                <div>
+                  <h2 id="coverage-title" className="panel-title" style={{ fontSize: '2.2rem' }}>Syllabus coverage</h2>
+                  <p className="panel-note num">
+                    {completedTopics.length} of {allTopics.length} topics · {coveredHours} of {totalHours} lecture hours
+                  </p>
+                </div>
+                <span className="stat-value" style={{ marginTop: 0 }}>
+                  {progressPercent === null ? '–' : <>{progressPercent}<span className="stat-unit">%</span></>}
+                </span>
+              </div>
+
+              <ul className="rows">
+                {course.units.map((unit) => {
+                  const unitHours = unit.topics.reduce((s, t) => s + t.durationHours, 0);
+                  const unitDone = unit.topics.filter((t) => t.isCompleted).reduce((s, t) => s + t.durationHours, 0);
+                  return (
+                    <li key={unit.title} className="row" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(120px, 2fr) 72px', alignItems: 'center' }}>
+                      <span className="row-title" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{unit.title}</span>
+                      <div className="bar" aria-hidden="true">
+                        <div className="bar-fill" style={{ width: unitHours > 0 ? `${(unitDone / unitHours) * 100}%` : '0%' }} />
+                      </div>
+                      <span className="num muted" style={{ textAlign: 'right', fontSize: '0.82rem' }}>{unitDone} / {unitHours} h</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+
+            <section className="panel" aria-labelledby="topics-title">
+              <div className="panel-head">
+                <h2 id="topics-title" className="panel-title" style={{ fontSize: '1.4rem' }}>Topics</h2>
+                {session?.canEditGrades() && <span className="panel-note">Tick a topic once it's been taught</span>}
+              </div>
+              {allTopics.length === 0 ? (
+                <p className="muted">This course has no syllabus topics yet.</p>
+              ) : (
+                <ul className="rows">
+                  {allTopics.map((topic) => (
+                    <li key={topic.id} className="row">
+                      <div className="row-main">
+                        <span className="row-title">{topic.title}</span>
+                        <span className="row-meta">
+                          {topic.learningObjectives.join(', ')} · {topic.durationHours} h
+                        </span>
+                      </div>
+                      <div className="row-end">
+                        <span className="row-meta" style={{ marginTop: 0, color: topic.isCompleted ? 'var(--text)' : undefined }}>
+                          {topic.isCompleted ? 'Covered' : 'Not yet covered'}
+                        </span>
+                        {session?.canEditGrades() ? (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm btn-icon"
+                            onClick={() => handleToggleTopic(topic.id)}
+                            aria-pressed={topic.isCompleted}
+                            aria-label={`Mark "${topic.title}" as ${topic.isCompleted ? 'not covered' : 'covered'}`}
+                            style={{ color: topic.isCompleted ? 'var(--data)' : 'var(--muted)' }}
+                          >
+                            {topic.isCompleted ? <CheckCircle2 size={18} aria-hidden="true" /> : <Circle size={18} aria-hidden="true" />}
+                          </button>
+                        ) : (
+                          <span style={{ display: 'inline-flex', color: topic.isCompleted ? 'var(--data)' : 'var(--control)' }} aria-hidden="true">
+                            {topic.isCompleted ? <CheckCircle2 size={18} /> : <Circle size={18} />}
+                          </span>
                         )}
-                        {session?.canEditGrades() && selectedClassIndex >= 0 && !isTodayRecorded && (
-                          <option value={todayDate}>
-                            Class {chronologicalSessions.length + 1} (new)
-                          </option>
-                        )}
-                      </select>
-                    )}
-                    {session?.canEditGrades() ? (
-                      <>
-                        <input
-                          className="input num"
-                          type="date"
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* TAB 4: ATTENDANCE */}
+        {activeTab === 'attendance' && (
+          <div className="stack">
+            {(() => {
+              const attDist = activeDistribution.find((d) => d.name.toLowerCase() === 'attendance');
+              const chronologicalSessions = [...(gradebook?.sessions || [])].sort((a, b) =>
+                a.session_date.localeCompare(b.session_date)
+              );
+              const selectedClassIndex = chronologicalSessions.findIndex(
+                (item) => item.session_date === attendanceDate
+              );
+              const selectedSession = selectedClassIndex >= 0 ? chronologicalSessions[selectedClassIndex] : undefined;
+              const todayDate = new Date().toISOString().slice(0, 10);
+              const isTodayRecorded = chronologicalSessions.some((item) => item.session_date === todayDate);
+              const selectedClassNumber = selectedClassIndex >= 0
+                ? selectedClassIndex + 1
+                : chronologicalSessions.length + 1;
+              const classesHeld = gradebook?.classes_held ?? 0;
+
+              const totalPages = Math.max(1, Math.ceil(filteredAttendanceStudents.length / STUDENTS_PAGE_SIZE));
+              const safePage = Math.min(attendancePage, totalPages - 1);
+              const pagedStudents = filteredAttendanceStudents.slice(
+                safePage * STUDENTS_PAGE_SIZE,
+                (safePage + 1) * STUDENTS_PAGE_SIZE
+              );
+
+              return (
+                <>
+                  <div className="page-head" style={{ marginBottom: 0 }}>
+                    <div>
+                      <h2 className="section-title" style={{ marginBottom: 0 }}>Daily attendance</h2>
+                      <p className="page-sub">
+                        {!gradebook || classesHeld === 0
+                          ? 'No attendance has been recorded yet.'
+                          : isLearner
+                            ? belowMinimum.length > 0
+                              ? `Your attendance is below the ${ATTENDANCE_MINIMUM}% minimum.`
+                              : `Your attendance is at or above the ${ATTENDANCE_MINIMUM}% minimum.`
+                            : belowMinimum.length === 0
+                              ? `Everyone is above the ${ATTENDANCE_MINIMUM}% attendance minimum.`
+                              : `${belowMinimum.map((student) => `${student.full_name} (${pct1(student.attendance_percent)})`).join(', ')} ${belowMinimum.length === 1 ? 'is' : 'are'} below the ${ATTENDANCE_MINIMUM}% attendance minimum.`}
+                      </p>
+                    </div>
+                    <div className="page-actions">
+                      {(chronologicalSessions.length > 0 || session?.canEditGrades()) && (
+                        <select
+                          className="select num"
                           value={attendanceDate}
                           onChange={(event) => {
                             setAttendanceDate(event.target.value);
                             setAttendanceFeedback(null);
                           }}
-                          aria-label="Attendance session date"
+                          aria-label="Select class number"
+                          style={{ width: 'auto', minHeight: '32px', height: '32px', padding: '0 10px' }}
+                        >
+                          {chronologicalSessions.map((sess, idx) => (
+                            <option key={sess.session_id} value={sess.session_date}>
+                              Class {idx + 1}
+                            </option>
+                          ))}
+                          {session?.canEditGrades() && selectedClassIndex === -1 && (
+                            <option value={attendanceDate}>
+                              Class {chronologicalSessions.length + 1} (new)
+                            </option>
+                          )}
+                          {session?.canEditGrades() && selectedClassIndex >= 0 && !isTodayRecorded && (
+                            <option value={todayDate}>
+                              Class {chronologicalSessions.length + 1} (new)
+                            </option>
+                          )}
+                        </select>
+                      )}
+                      {session?.canEditGrades() ? (
+                        <>
+                          <input
+                            className="input num"
+                            type="date"
+                            value={attendanceDate}
+                            onChange={(event) => {
+                              setAttendanceDate(event.target.value);
+                              setAttendanceFeedback(null);
+                            }}
+                            aria-label="Attendance session date"
+                            style={{ width: 'auto', minHeight: '32px', height: '32px', padding: '0 10px' }}
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={!gradebook || gradebook.students.length === 0}
+                            onClick={() => {
+                              if (!gradebook) return;
+                              setAttendanceStatuses(
+                                Object.fromEntries(gradebook.students.map((s) => [s.student_id, 'PRESENT']))
+                              );
+                            }}
+                          >
+                            Mark all present
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={() => void handleSaveAttendance()}
+                            disabled={isSavingAttendance || !gradebook || gradebook.students.length === 0}
+                          >
+                            {isSavingAttendance ? 'Saving…' : 'Save attendance'}
+                          </button>
+                        </>
+                      ) : chronologicalSessions.length > 0 ? (
+                        <input
+                          className="input num"
+                          type="date"
+                          value={attendanceDate}
+                          readOnly
+                          disabled
+                          aria-label="Selected class date"
                           style={{ width: 'auto', minHeight: '32px', height: '32px', padding: '0 10px' }}
                         />
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {dataError && <p className="notice notice-negative" role="alert">{dataError}</p>}
+                  {attendanceFeedback && <p className="notice" role="status" aria-live="polite">{attendanceFeedback}</p>}
+
+                  {(gradebook?.students.length ?? 0) > STUDENTS_PAGE_SIZE && (
+                    <div className="toolbar">
+                      <label className="search-field" style={{ maxWidth: '300px' }}>
+                        <Search size={15} aria-hidden="true" className="search-icon" />
+                        <input
+                          className="input"
+                          type="search"
+                          name="attendance-search"
+                          autoComplete="off"
+                          value={attendanceSearch}
+                          onChange={(e) => {
+                            setAttendanceSearch(e.target.value);
+                            setAttendancePage(0);
+                          }}
+                          placeholder="Filter students…"
+                          aria-label="Filter students in attendance"
+                        />
+                      </label>
+                      <span className="panel-note num">
+                        Showing {pagedStudents.length} of {filteredAttendanceStudents.length}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="panel" style={{ paddingTop: '8px', paddingBottom: '8px' }}>
+                    <div className="table-wrap">
+                      <table className="table" style={{ minWidth: '680px' }}>
+                        <thead>
+                          <tr>
+                            <th style={{ width: '48px' }}>Roll</th>
+                            <th>Student</th>
+                            <th className="num">Attended</th>
+                            <th className="num">
+                              Overall{' '}
+                              <span className="muted" style={{ fontWeight: 400 }}>
+                                (min {ATTENDANCE_MINIMUM}%{attDist ? ` · /${attDist.total_marks}m` : ''})
+                              </span>
+                            </th>
+                            <th className="num">
+                              Class {selectedClassNumber}{' '}
+                              <span className="muted num" style={{ fontWeight: 400 }}>
+                                ({attendanceDate})
+                              </span>
+                            </th>
+                            <th>Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {pagedStudents.map((student) => {
+                            const attendancePercent = student.attendance_percent;
+                            const isShort = attendancePercent !== null && attendancePercent < ATTENDANCE_MINIMUM;
+                            const compAtt = attDist && classesHeld > 0 && attendancePercent !== null
+                              ? Math.round(((attendancePercent / 100) * attDist.total_marks) * 10) / 10
+                              : 0;
+                            const recordedForDate = selectedSession?.records.find(
+                              (r) => r.student_id === student.student_id
+                            )?.status;
+
+                            return (
+                              <tr key={student.student_id}>
+                                <td className="muted num">{student.student_id}</td>
+                                <td>
+                                  <span style={{ fontWeight: 500 }}>{student.full_name}</span>
+                                  <span className="cell-sub">{student.username}</span>
+                                </td>
+                                <td className="num">
+                                  <span>{student.attended} / {classesHeld}</span>
+                                  {attDist && (
+                                    <span className="cell-sub">{compAtt} / {attDist.total_marks} m</span>
+                                  )}
+                                </td>
+                                <td className="num">
+                                  <div className="attend" title={`${student.attended} of ${classesHeld} classes`}>
+                                    <span className="attend-track" aria-hidden="true">
+                                      <span className={`attend-fill${isShort ? ' is-short' : ''}`} style={{ width: `${attendancePercent ?? 0}%` }} />
+                                      <span className="attend-min" style={{ left: `${ATTENDANCE_MINIMUM}%` }} />
+                                    </span>
+                                    <span className="attend-value" style={{ color: isShort ? 'var(--negative)' : undefined }}>
+                                      {attendancePercent === null ? '–' : pct1(attendancePercent)}
+                                    </span>
+                                  </div>
+                                </td>
+                                <td className="num">
+                                  {session?.canEditGrades() ? (
+                                    <div className="segmented" role="group" aria-label={`Attendance for ${student.full_name} on ${attendanceDate}`}>
+                                      <button
+                                        type="button"
+                                        aria-pressed={(attendanceStatuses[student.student_id] || 'ABSENT') === 'PRESENT'}
+                                        onClick={() => setAttendanceStatuses((current) => ({
+                                          ...current,
+                                          [student.student_id]: 'PRESENT',
+                                        }))}
+                                      >
+                                        Present
+                                      </button>
+                                      <button
+                                        type="button"
+                                        aria-pressed={(attendanceStatuses[student.student_id] || 'ABSENT') === 'ABSENT'}
+                                        onClick={() => setAttendanceStatuses((current) => ({
+                                          ...current,
+                                          [student.student_id]: 'ABSENT',
+                                        }))}
+                                      >
+                                        Absent
+                                      </button>
+                                    </div>
+                                  ) : recordedForDate === 'PRESENT' ? (
+                                    <span className="status-chip chip-verified">Present</span>
+                                  ) : recordedForDate === 'ABSENT' ? (
+                                    <span className="status-chip chip-unverified">Absent</span>
+                                  ) : (
+                                    <span className="muted">Not recorded</span>
+                                  )}
+                                </td>
+                                <td>
+                                  {attendancePercent !== null && attendancePercent >= ATTENDANCE_MINIMUM ? (
+                                    <span className="status-chip chip-verified">Requirement met</span>
+                                  ) : isShort ? (
+                                    <span className="status-chip chip-unverified">Attendance risk</span>
+                                  ) : (
+                                    <span className="muted">No sessions yet</span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                          {filteredAttendanceStudents.length === 0 && (
+                            <tr><td colSpan={6} className="muted">{gradebook ? 'No matching students.' : 'Loading attendance…'}</td></tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {totalPages > 1 && (
+                    <div className="pagination-bar">
+                      <span className="panel-note num">Page {safePage + 1} of {totalPages}</span>
+                      <div style={{ display: 'flex', gap: '8px' }}>
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
-                          disabled={!gradebook || gradebook.students.length === 0}
-                          onClick={() => {
-                            if (!gradebook) return;
-                            setAttendanceStatuses(
-                              Object.fromEntries(gradebook.students.map((s) => [s.student_id, 'PRESENT']))
-                            );
-                          }}
+                          disabled={safePage === 0}
+                          onClick={() => setAttendancePage((p) => Math.max(0, p - 1))}
                         >
-                          Mark all present
+                          Previous
                         </button>
                         <button
                           type="button"
-                          className="btn btn-primary btn-sm"
-                          onClick={() => void handleSaveAttendance()}
-                          disabled={isSavingAttendance || !gradebook || gradebook.students.length === 0}
+                          className="btn btn-secondary btn-sm"
+                          disabled={safePage >= totalPages - 1}
+                          onClick={() => setAttendancePage((p) => Math.min(totalPages - 1, p + 1))}
                         >
-                          {isSavingAttendance ? 'Saving…' : 'Save attendance'}
+                          Next
                         </button>
-                      </>
-                    ) : chronologicalSessions.length > 0 ? (
-                      <input
-                        className="input num"
-                        type="date"
-                        value={attendanceDate}
-                        readOnly
-                        disabled
-                        aria-label="Selected class date"
-                        style={{ width: 'auto', minHeight: '32px', height: '32px', padding: '0 10px' }}
-                      />
-                    ) : null}
-                  </div>
-                </div>
+                      </div>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+          </div>
+        )}
 
-                {dataError && <p className="notice notice-negative" role="alert">{dataError}</p>}
-                {attendanceFeedback && <p className="notice" role="status">{attendanceFeedback}</p>}
+        {/* TAB 5: GRADEBOOK */}
+        {activeTab === 'grades' && (
+          <div className="stack">
+            <div className="page-head" style={{ marginBottom: 0 }}>
+              <div>
+                <h2 className="section-title" style={{ marginBottom: 0 }}>Gradebook</h2>
+                <p className="page-sub">Course assessment marks and grading breakdown</p>
+              </div>
+              <div className="page-actions">
+                <button className="btn btn-secondary btn-sm" onClick={() => setShowAIInsights(!showAIInsights)} aria-expanded={showAIInsights}>
+                  {showAIInsights ? 'Hide AI summary' : 'AI summary'}
+                </button>
+                {session?.canEditGrades() && (
+                  <>
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setIsDistributionModalOpen(true)}
+                      title="Configure marks distribution for this course"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                    >
+                      <Sliders size={14} aria-hidden="true" />
+                      Distribution
+                    </button>
+                    <button
+                      className="btn btn-primary btn-sm"
+                      onClick={() => void handleSaveGradebook()}
+                      disabled={isSavingGradebook || !gradebook}
+                    >
+                      {isSavingGradebook ? 'Saving…' : 'Save marks'}
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+            {dataError && <p className="notice notice-negative" role="alert">{dataError}</p>}
+            {gradebookFeedback && <p className="notice" role="status" aria-live="polite">{gradebookFeedback}</p>}
 
-                <div className="panel" style={{ paddingTop: '8px', paddingBottom: '8px' }}>
-                  <div className="table-wrap">
-                    <table className="table" style={{ minWidth: '680px' }}>
-                      <thead>
-                        <tr>
-                          <th style={{ width: '48px' }}>Roll</th>
-                          <th>Student</th>
-                          <th className="num">Attended</th>
-                          <th className="num">
-                            Overall{' '}
-                            <span className="muted" style={{ fontWeight: 400 }}>
-                              (min {ATTENDANCE_MINIMUM}%{attDist ? ` · /${attDist.total_marks}m` : ''})
-                            </span>
-                          </th>
-                          <th className="num">
-                            Class {selectedClassNumber}{' '}
-                            <span className="muted num" style={{ fontWeight: 400 }}>
-                              ({attendanceDate})
-                            </span>
-                          </th>
-                          <th>Status</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(gradebook?.students || []).map((student) => {
-                          const attendancePercent = student.attendance_percent;
-                          const isShort = attendancePercent !== null && attendancePercent < ATTENDANCE_MINIMUM;
-                          const compAtt = attDist && classesHeld > 0 && attendancePercent !== null
-                            ? Math.round(((attendancePercent / 100) * attDist.total_marks) * 10) / 10
-                            : 0;
-                          const recordedForDate = selectedSession?.records.find(
-                            (r) => r.student_id === student.student_id
-                          )?.status;
+            {showAIInsights && (
+              <section className="panel" aria-labelledby="ai-summary-title">
+                <h3 id="ai-summary-title" className="panel-title" style={{ fontSize: '1.2rem', marginBottom: '6px' }}>AI summary</h3>
+                <p style={{ maxWidth: '72ch' }}>
+                  {isLearner ? 'Your marks average ' : 'The class averages '}
+                  <span className="num">{averageTotal?.toFixed(1) ?? '–'}</span> of 100 so far, and {isLearner ? 'your attendance is ' : 'attendance averages '}
+                  <span className="num">{averageAttendance === null || averageAttendance === undefined ? '–' : pct1(averageAttendance)}</span> over {gradebook?.classes_held ?? 0} classes.
+                  {belowMinimum.length > 0 && (
+                    <> {isLearner ? 'Your attendance is' : belowMinimum.map((student) => student.full_name).join(', ')} {isLearner ? '' : belowMinimum.length === 1 ? 'is' : 'are'} below the {ATTENDANCE_MINIMUM}% minimum.</>
+                  )}
+                </p>
+              </section>
+            )}
 
-                          return (
-                            <tr key={student.student_id}>
-                              <td className="muted num">{student.student_id}</td>
-                              <td>
-                                <span style={{ fontWeight: 500 }}>{student.full_name}</span>
-                                <span className="cell-sub">{student.username}</span>
-                              </td>
-                              <td className="num">
-                                <span>{student.attended} / {classesHeld}</span>
+            {(gradebook?.students.length ?? 0) > STUDENTS_PAGE_SIZE && (
+              <div className="toolbar">
+                <label className="search-field" style={{ maxWidth: '300px' }}>
+                  <Search size={15} aria-hidden="true" className="search-icon" />
+                  <input
+                    className="input"
+                    type="search"
+                    name="gradebook-search"
+                    autoComplete="off"
+                    value={gradebookSearch}
+                    onChange={(e) => {
+                      setGradebookSearch(e.target.value);
+                      setGradebookPage(0);
+                    }}
+                    placeholder="Filter students…"
+                    aria-label="Filter students in gradebook"
+                  />
+                </label>
+                <span className="panel-note num">
+                  {filteredGradebookStudents.length} students
+                </span>
+              </div>
+            )}
+
+            {(() => {
+              const attDist = activeDistribution.find((d) => d.name.toLowerCase() === 'attendance');
+              const nonAttDistribution = activeDistribution.filter((d) => d.name.toLowerCase() !== 'attendance');
+              const distributionSum = activeDistribution.reduce((acc, item) => acc + item.total_marks, 0);
+              const totalPages = Math.max(1, Math.ceil(filteredGradebookStudents.length / STUDENTS_PAGE_SIZE));
+              const safePage = Math.min(gradebookPage, totalPages - 1);
+              const pagedStudents = filteredGradebookStudents.slice(
+                safePage * STUDENTS_PAGE_SIZE,
+                (safePage + 1) * STUDENTS_PAGE_SIZE
+              );
+
+              return (
+                <>
+                  <div className="panel" style={{ paddingTop: '8px', paddingBottom: '8px' }}>
+                    <div className="table-wrap">
+                      <table className="table" style={{ minWidth: '720px' }}>
+                        <thead>
+                          <tr>
+                            <th style={{ width: '48px' }}>Roll</th>
+                            <th>Student</th>
+                            {attDist && (
+                              <th className="num">
+                                {attDist.name}{' '}
+                                <span className="muted" style={{ fontWeight: 400 }}>/{attDist.total_marks}</span>
+                              </th>
+                            )}
+                            {nonAttDistribution.map((item) => (
+                              <th className="num" key={item.name}>
+                                {item.name}{' '}
+                                <span className="muted" style={{ fontWeight: 400 }}>/{item.total_marks}</span>
+                              </th>
+                            ))}
+                            <th className="num">Total /{distributionSum}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {pagedStudents.map((student) => {
+                            const attendancePercent = student.attendance_percent;
+                            const compAtt = attDist && (gradebook?.classes_held ?? 0) > 0 && attendancePercent !== null
+                              ? Math.round(((attendancePercent / 100) * attDist.total_marks) * 10) / 10
+                              : 0;
+
+                            let rowTotal = compAtt;
+                            nonAttDistribution.forEach((dist) => {
+                              const draft = markDrafts[`${student.student_id}:${dist.name}`];
+                              const mark = getStudentMark(student.marks, dist.name);
+                              if (draft !== undefined && draft.trim() !== '') {
+                                rowTotal += Number(draft) || 0;
+                              } else if (mark) {
+                                rowTotal += Number(mark.marks_obtained) || 0;
+                              }
+                            });
+
+                            return (
+                              <tr key={student.student_id}>
+                                <td className="muted num">{student.student_id}</td>
+                                <td>
+                                  <span style={{ fontWeight: 500 }}>{student.full_name}</span>
+                                  <span className="cell-sub">{student.username}</span>
+                                </td>
                                 {attDist && (
-                                  <span className="cell-sub">{compAtt} / {attDist.total_marks} m</span>
+                                  <td className="num">
+                                    <span className="num">{compAtt}</span>
+                                    <span className="cell-sub">
+                                      {attendancePercent === null ? '0 classes' : `${pct1(attendancePercent)} attendance`}
+                                    </span>
+                                  </td>
                                 )}
-                              </td>
-                              <td className="num">
-                                <div className="attend" title={`${student.attended} of ${classesHeld} classes`}>
-                                  <span className="attend-track" aria-hidden="true">
-                                    <span className={`attend-fill${isShort ? ' is-short' : ''}`} style={{ width: `${attendancePercent ?? 0}%` }} />
-                                    <span className="attend-min" style={{ left: `${ATTENDANCE_MINIMUM}%` }} />
-                                  </span>
-                                  <span className="attend-value" style={{ color: isShort ? 'var(--negative)' : undefined }}>
-                                    {attendancePercent === null ? '–' : pct1(attendancePercent)}
-                                  </span>
-                                </div>
-                              </td>
-                              <td className="num">
-                                {session?.canEditGrades() ? (
-                                  <div className="segmented" role="group" aria-label={`Attendance for ${student.full_name} on ${attendanceDate}`}>
-                                    <button
-                                      type="button"
-                                      aria-pressed={(attendanceStatuses[student.student_id] || 'ABSENT') === 'PRESENT'}
-                                      onClick={() => setAttendanceStatuses((current) => ({
-                                        ...current,
-                                        [student.student_id]: 'PRESENT',
-                                      }))}
-                                    >
-                                      Present
-                                    </button>
-                                    <button
-                                      type="button"
-                                      aria-pressed={(attendanceStatuses[student.student_id] || 'ABSENT') === 'ABSENT'}
-                                      onClick={() => setAttendanceStatuses((current) => ({
-                                        ...current,
-                                        [student.student_id]: 'ABSENT',
-                                      }))}
-                                    >
-                                      Absent
-                                    </button>
-                                  </div>
-                                ) : recordedForDate === 'PRESENT' ? (
-                                  <span className="status-chip chip-verified">Present</span>
-                                ) : recordedForDate === 'ABSENT' ? (
-                                  <span className="status-chip chip-unverified">Absent</span>
-                                ) : (
-                                  <span className="muted">Not recorded</span>
-                                )}
-                              </td>
-                              <td>
-                                {attendancePercent !== null && attendancePercent >= ATTENDANCE_MINIMUM ? (
-                                  <span className="status-chip chip-verified">Requirement met</span>
-                                ) : isShort ? (
-                                  <span className="status-chip chip-unverified">Attendance risk</span>
-                                ) : (
-                                  <span className="muted">No sessions yet</span>
-                                )}
+                                {nonAttDistribution.map((item) => {
+                                  const mark = getStudentMark(student.marks, item.name);
+                                  const rawVal = getMarkValue(student.student_id, item.name, mark);
+
+                                  return (
+                                    <td className="num" key={item.name}>
+                                      {session?.canEditGrades() ? (
+                                        <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end' }}>
+                                          <input
+                                            className="input"
+                                            type="number"
+                                            step="any"
+                                            value={rawVal}
+                                            onChange={(event) => setMarkDrafts((current) => ({
+                                              ...current,
+                                              [`${student.student_id}:${item.name}`]: event.target.value,
+                                            }))}
+                                            aria-label={`${item.name} marks for ${student.full_name}`}
+                                            title={`Out of ${item.total_marks}`}
+                                          />
+                                        </div>
+                                      ) : mark ? `${mark.marks_obtained}/${item.total_marks}` : '–'}
+                                    </td>
+                                  );
+                                })}
+                                <td className="num" style={{ fontWeight: 600 }}>{rowTotal.toFixed(1)}</td>
+                              </tr>
+                            );
+                          })}
+                          {filteredGradebookStudents.length === 0 && (
+                            <tr>
+                              <td colSpan={3 + (attDist ? 1 : 0) + nonAttDistribution.length} className="muted">
+                                {gradebook ? 'No matching students.' : 'Loading gradebook…'}
                               </td>
                             </tr>
-                          );
-                        })}
-                        {gradebook?.students.length === 0 && (
-                          <tr><td colSpan={6} className="muted">No students are enrolled in this course.</td></tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </>
-            );
-          })()}
-        </div>
-      )}
-
-      {/* ====================================================================
-          TAB 5: GRADEBOOK (COURSE ASSESSMENT MARKS — NOT DAILY)
-          ==================================================================== */}
-      {activeTab === 'grades' && (
-        <div className="stack">
-          <div className="page-head" style={{ marginBottom: 0 }}>
-            <div>
-              <h2 className="section-title" style={{ marginBottom: 0 }}>Gradebook</h2>
-              <p className="page-sub">
-                Course assessment marks and grading breakdown
-              </p>
-            </div>
-            <div className="page-actions">
-              <button className="btn btn-secondary btn-sm" onClick={() => setShowAIInsights(!showAIInsights)} aria-expanded={showAIInsights}>
-                {showAIInsights ? 'Hide AI summary' : 'AI summary'}
-              </button>
-              {session?.canEditGrades() && (
-                <>
-                  <button
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => setIsDistributionModalOpen(true)}
-                    title="Configure marks distribution for this course"
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                  >
-                    <Sliders size={14} />
-                    Distribution
-                  </button>
-                  <button
-                    className="btn btn-primary btn-sm"
-                    onClick={() => void handleSaveGradebook()}
-                    disabled={isSavingGradebook || !gradebook}
-                  >
-                    {isSavingGradebook ? 'Saving…' : 'Save marks'}
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-          {dataError && <p className="notice notice-negative" role="alert">{dataError}</p>}
-          {gradebookFeedback && <p className="notice" role="status">{gradebookFeedback}</p>}
-
-          {/* AI summary, built from the same rows as the table */}
-          {showAIInsights && (
-            <section className="panel" aria-labelledby="ai-summary-title">
-              <h3 id="ai-summary-title" className="panel-title" style={{ fontSize: '1.2rem', marginBottom: '6px' }}>AI summary</h3>
-              <p style={{ maxWidth: '72ch' }}>
-                {isLearner ? 'Your marks average ' : 'The class averages '}
-                <span className="num">{averageTotal?.toFixed(1) ?? '–'}</span> of 100 so far, and {isLearner ? 'your attendance is ' : 'attendance averages '}
-                <span className="num">{averageAttendance === null || averageAttendance === undefined ? '–' : pct1(averageAttendance)}</span> over {gradebook?.classes_held ?? 0} classes.
-                {belowMinimum.length > 0 && (
-                  <> {isLearner ? 'Your attendance is' : belowMinimum.map((student) => student.full_name).join(', ')} {isLearner ? '' : belowMinimum.length === 1 ? 'is' : 'are'} below the {ATTENDANCE_MINIMUM}% minimum.</>
-                )}
-              </p>
-            </section>
-          )}
-
-          {(() => {
-            const attDist = activeDistribution.find((d) => d.name.toLowerCase() === 'attendance');
-            const nonAttDistribution = activeDistribution.filter((d) => d.name.toLowerCase() !== 'attendance');
-            const distributionSum = activeDistribution.reduce((acc, item) => acc + item.total_marks, 0);
-
-            return (
-              <div className="panel" style={{ paddingTop: '8px', paddingBottom: '8px' }}>
-                <div className="table-wrap">
-                  <table className="table" style={{ minWidth: '720px' }}>
-                    <thead>
-                      <tr>
-                        <th style={{ width: '48px' }}>Roll</th>
-                        <th>Student</th>
-                        {attDist && (
-                          <th className="num">
-                            {attDist.name}{' '}
-                            <span className="muted" style={{ fontWeight: 400 }}>
-                              /{attDist.total_marks}
-                            </span>
-                          </th>
-                        )}
-                        {nonAttDistribution.map((item) => (
-                          <th className="num" key={item.name}>
-                            {item.name}{' '}
-                            <span className="muted" style={{ fontWeight: 400 }}>
-                              /{item.total_marks}
-                            </span>
-                          </th>
-                        ))}
-                        <th className="num">Total /{distributionSum}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(gradebook?.students || []).map((student) => {
-                        const attendancePercent = student.attendance_percent;
-                        const compAtt = attDist && (gradebook?.classes_held ?? 0) > 0 && attendancePercent !== null
-                          ? Math.round(((attendancePercent / 100) * attDist.total_marks) * 10) / 10
-                          : 0;
-
-                        let rowTotal = 0;
-                        if (attDist) {
-                          const attMark = getStudentMark(student.marks, attDist.name);
-                          const attDraft = markDrafts[`${student.student_id}:${attDist.name}`];
-                          if (attDraft !== undefined && attDraft.trim() !== '') {
-                            rowTotal += Number(attDraft) || 0;
-                          } else if (attMark) {
-                            rowTotal += Number(attMark.marks_obtained) || 0;
-                          } else {
-                            rowTotal += compAtt;
-                          }
-                        }
-
-                        nonAttDistribution.forEach((dist) => {
-                          const draft = markDrafts[`${student.student_id}:${dist.name}`];
-                          const mark = getStudentMark(student.marks, dist.name);
-                          if (draft !== undefined && draft.trim() !== '') {
-                            rowTotal += Number(draft) || 0;
-                          } else if (mark) {
-                            rowTotal += Number(mark.marks_obtained) || 0;
-                          }
-                        });
-
-                        return (
-                          <tr key={student.student_id}>
-                            <td className="muted num">{student.student_id}</td>
-                            <td>
-                              <span style={{ fontWeight: 500 }}>{student.full_name}</span>
-                              <span className="cell-sub">{student.username}</span>
-                            </td>
-                            {attDist && (
-                              <td className="num">
-                                <span className="num">{compAtt}</span>
-                                <span className="cell-sub">
-                                  {attendancePercent === null ? '0 classes' : `${pct1(attendancePercent)} attendance`}
-                                </span>
-                              </td>
-                            )}
-                            {nonAttDistribution.map((item) => {
-                              const mark = getStudentMark(student.marks, item.name);
-                              const rawVal = getMarkValue(student.student_id, item.name, mark);
-
-                              return (
-                                <td className="num" key={item.name}>
-                                  {session?.canEditGrades() ? (
-                                    <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end' }}>
-                                      <input
-                                        className="input"
-                                        type="number"
-                                        step="any"
-                                        value={rawVal}
-                                        onChange={(event) => setMarkDrafts((current) => ({
-                                          ...current,
-                                          [`${student.student_id}:${item.name}`]: event.target.value,
-                                        }))}
-                                        aria-label={`${item.name} marks for ${student.full_name}`}
-                                        title={`Out of ${item.total_marks}`}
-                                      />
-                                    </div>
-                                  ) : mark ? `${mark.marks_obtained}/${item.total_marks}` : '–'}
-                                </td>
-                              );
-                            })}
-                            <td className="num" style={{ fontWeight: 600 }}>{rowTotal.toFixed(1)}</td>
-                          </tr>
-                        );
-                      })}
-                      {gradebook?.students.length === 0 && (
-                        <tr><td colSpan={3 + (attDist ? 1 : 0) + nonAttDistribution.length} className="muted">No students are enrolled in this course.</td></tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            );
-          })()}
-        </div>
-      )}
-
-      {/* ====================================================================
-          TAB 5: PEOPLE (ROSTER)
-          ==================================================================== */}
-      {activeTab === 'people' && (
-        <div className="stack">
-          {/* Instructors & Faculty */}
-          <section className="panel" aria-labelledby="teachers-title">
-            <div className="panel-head" style={{ marginBottom: '4px' }}>
-              <h2 id="teachers-title" className="panel-title" style={{ fontSize: '1.85rem' }}>Teacher</h2>
-            </div>
-            <ul className="rows">
-              <li className="row">
-                <div className="post-author">
-                  <span className="avatar avatar-lg" style={{ backgroundColor: getPersonTint(course.instructor) }} aria-hidden="true">
-                    {getInitials(course.instructor)}
-                  </span>
-                  <div>
-                    <span className="row-title">{course.instructor}</span>
-                    <span className="row-meta">Course teacher</span>
-                  </div>
-                </div>
-                <button className="btn btn-secondary btn-sm" onClick={() => alert(`Contacting ${course.instructor}`)}>
-                  Message
-                </button>
-              </li>
-            </ul>
-          </section>
-
-          {/* Classmates & Batch Roster */}
-          <section className="panel" aria-labelledby="students-title">
-            <div className="panel-head" style={{ marginBottom: '4px' }}>
-              <h2 id="students-title" className="panel-title" style={{ fontSize: '1.85rem' }}>Students</h2>
-              <span className="panel-note num">
-                {(course.enrolledStudents?.length ?? 0) < course.studentsCount
-                  ? `Showing ${course.enrolledStudents?.length ?? 0} of ${course.studentsCount} enrolled`
-                  : `${course.studentsCount} enrolled`}
-              </span>
-            </div>
-
-            {(course.enrolledStudents && course.enrolledStudents.length > 0) ? (
-              <ul className="rows">
-                {course.enrolledStudents.map((stud) => {
-                  const isCurrentUser = session?.email.toLowerCase() === stud.email.toLowerCase();
-                  const isCR = stud.email.includes('.cr@');
-                  return (
-                    <li key={stud.email} className="row">
-                      <div className="post-author">
-                        <span className="avatar avatar-lg" style={{ backgroundColor: getPersonTint(stud.name) }} aria-hidden="true">
-                          {stud.avatar || getInitials(stud.name)}
-                        </span>
-                        <div style={{ minWidth: 0 }}>
-                          <span className="row-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            {stud.name}
-                            {isCR && <span className="pill">CR</span>}
-                            {isCurrentUser && <span className="pill">You</span>}
-                          </span>
-                          <span className="row-meta">{stud.roll || '–'} · {stud.email}</span>
-                        </div>
-                      </div>
-
-                      {isCR && !isCurrentUser && (
-                        <button className="btn btn-secondary btn-sm" onClick={() => alert('Opening CR Coordination Chat')}>
-                          Message CR
-                        </button>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : (
-              <p className="muted">No students have joined yet. Share the class code to let them in.</p>
-            )}
-          </section>
-        </div>
-      )}
-
-      {/* ====================================================================
-          TAB 6: AI STUDIO (INTEGRATED INSIDE COURSE PANEL)
-          1. Draft AI Lecture Plan (Teacher Only)
-          2. Formative 10-Question Quiz Engine (Teacher Only)
-          3. Slide and Lecture Summarizer (Available for Students & Teachers)
-          ==================================================================== */}
-      {activeTab === 'aistudio' && (
-        <div className="stack">
-          {/* Tools 1 & 2 Grid (Rendered strictly for Course Teachers / Faculty) */}
-          {isTeacher && (
-            <div className="split">
-              {/* Tool 1: Draft AI Lecture Plan */}
-              <section className="panel" aria-labelledby="plan-title">
-                <h2 id="plan-title" className="panel-title" style={{ fontSize: '1.25rem', marginBottom: '4px' }}>Lecture plan</h2>
-                <p className="panel-desc" style={{ marginTop: 0 }}>
-                  Drafts a timed lesson plan with class activities from the syllabus outcomes for one topic.
-                </p>
-
-                <label className="field" style={{ marginBottom: '14px' }}>
-                  <span className="field-label">Lecture topic</span>
-                  <input
-                    className="input"
-                    type="text"
-                    name="plan-topic"
-                    autoComplete="off"
-                    value={planTopic}
-                    onChange={(e) => setPlanTopic(e.target.value)}
-                  />
-                </label>
-
-                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                  <button className="btn btn-primary btn-sm" disabled={isGeneratingPlan} onClick={handleGeneratePlan}>
-                    {isGeneratingPlan ? 'Drafting…' : 'Draft lecture plan'}
-                  </button>
-
-                  {generatedPlan && canPostAnnouncement && (
-                    <button className="btn btn-secondary btn-sm" onClick={handlePublishPlanToStream}>
-                      <Send size={13} aria-hidden="true" />
-                      <span>Post to stream</span>
-                    </button>
-                  )}
-                </div>
-
-                <div aria-live="polite">
-                  {planPublished && (
-                    <p className="notice notice-positive" style={{ marginTop: '12px' }}>
-                      Posted to the stream and sent to Discord.
-                    </p>
-                  )}
-                </div>
-
-                {generatedPlan && (
-                  <div style={{ marginTop: '16px', padding: '14px 16px', backgroundColor: 'var(--color-surface-sunken)', borderRadius: 'var(--radius-control)', fontSize: '0.84rem', whiteSpace: 'pre-line', lineHeight: 1.6 }}>
-                    {generatedPlan}
-                  </div>
-                )}
-              </section>
-
-              {/* Tool 2: Formative 10-Question Quiz Engine */}
-              <section className="panel" aria-labelledby="quiz-title">
-                <h2 id="quiz-title" className="panel-title" style={{ fontSize: '1.25rem', marginBottom: '4px' }}>10-question quiz</h2>
-                <p className="panel-desc" style={{ marginTop: 0 }}>
-                  Writes 10 multiple-choice questions with an answer key, graded automatically when students submit.
-                </p>
-
-                <label className="field" style={{ marginBottom: '14px' }}>
-                  <span className="field-label">Unit or quiz topic</span>
-                  <input
-                    className="input"
-                    type="text"
-                    name="quiz-topic"
-                    autoComplete="off"
-                    value={quizTopic}
-                    onChange={(e) => setQuizTopic(e.target.value)}
-                  />
-                </label>
-
-                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                  <button className={`btn btn-sm ${generatedQuiz ? 'btn-secondary' : 'btn-primary'}`} disabled={isGeneratingQuiz} onClick={handleGenerateQuiz}>
-                    {isGeneratingQuiz ? 'Writing questions…' : generatedQuiz ? 'Write again' : 'Write quiz'}
-                  </button>
-
-                  {generatedQuiz && (
-                    <button className="btn btn-primary btn-sm" onClick={handleAssignQuiz}>
-                      Assign to classwork
-                    </button>
-                  )}
-                </div>
-
-                <div aria-live="polite">
-                  {quizAssigned && (
-                    <p className="notice notice-positive" style={{ marginTop: '12px' }}>
-                      Quiz added to Classwork with automatic grading.
-                    </p>
-                  )}
-                </div>
-
-                {generatedQuiz && (
-                  <ol style={{ marginTop: '16px', maxHeight: '320px', overflowY: 'auto', overscrollBehavior: 'contain', paddingLeft: '20px', display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '0.82rem' }}>
-                    {generatedQuiz.map((item, idx) => (
-                      <li key={idx}>
-                        <span style={{ fontWeight: 500 }}>{item.q}</span>
-                        <ul style={{ listStyle: 'none', margin: '4px 0', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '2px 12px' }}>
-                          {item.options.map((opt, optIdx) => (
-                            <li key={optIdx} style={{ color: optIdx === item.answer ? 'var(--text)' : 'var(--muted)', fontWeight: optIdx === item.answer ? 500 : 400 }}>
-                              {String.fromCharCode(65 + optIdx)}. {opt}{optIdx === item.answer && ' (answer)'}
-                            </li>
-                          ))}
-                        </ul>
-                        <span className="muted" style={{ fontSize: '0.74rem' }}>{item.explanation}</span>
-                      </li>
-                    ))}
-                  </ol>
-                )}
-              </section>
-            </div>
-          )}
-
-          {/* Tool 3: Slide & Lecture Summarizer (Available for Students, removed for Teacher context) */}
-          {!isTeacher && (
-            <section className="panel" aria-labelledby="summary-title">
-              <h2 id="summary-title" className="panel-title" style={{ fontSize: '1.4rem', marginBottom: '4px' }}>Lecture summary</h2>
-              <p className="panel-desc" style={{ marginTop: 0 }}>
-                Turns a {course.code} slide deck into revision notes: key takeaways, terms and what the exam focuses on.
-              </p>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '20px', alignItems: 'start' }}>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxWidth: '400px' }}>
-                  <label className="field">
-                    <span className="field-label">Slide deck</span>
-                    <select className="select" value={slideDeck} onChange={(e) => setSlideDeck(e.target.value)}>
-                      <option value={`${course.code} Lecture 01-04: Software Architecture & Requirements`}>
-                        {course.code} Lecture 01-04: Software Architecture & Requirements
-                      </option>
-                      <option value={`${course.code} Lecture 05-08: GoF Creational & Structural Patterns`}>
-                        {course.code} Lecture 05-08: GoF Creational & Structural Patterns
-                      </option>
-                      <option value={`${course.code} Lecture 09-12: Behavioral Patterns & State Machines`}>
-                        {course.code} Lecture 09-12: Behavioral Patterns & State Machines
-                      </option>
-                      <option value={`${course.code} Lecture 13-15: Database Transactions & ACID Boundaries`}>
-                        {course.code} Lecture 13-15: Database Transactions & ACID Boundaries
-                      </option>
-                    </select>
-                  </label>
-
-                  <button className="btn btn-primary" disabled={isGeneratingSummary} onClick={handleGenerateSummary} style={{ alignSelf: 'flex-start' }}>
-                    {isGeneratingSummary ? 'Summarising…' : 'Summarise deck'}
-                  </button>
-                </div>
-
-                <div>
-                  {generatedSummary ? (
-                    <div style={{ padding: '16px', backgroundColor: 'var(--color-surface-sunken)', borderRadius: 'var(--radius-card)' }}>
-                      <div className="panel-head">
-                        <h3 className="panel-title" style={{ fontSize: '1.1rem' }}>{slideDeck}</h3>
-                        <button onClick={handleCopySummary} className="btn btn-ghost btn-sm">
-                          {copiedSummary ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-                          <span aria-live="polite">{copiedSummary ? 'Copied' : 'Copy notes'}</span>
-                        </button>
-                      </div>
-
-                      <p style={{ fontSize: '0.85rem', marginBottom: '14px', maxWidth: '72ch' }}>{generatedSummary.overview}</p>
-
-                      <h4 style={{ fontFamily: 'var(--font-display)', fontSize: '0.82rem', marginBottom: '4px' }}>Key takeaways</h4>
-                      <ul style={{ paddingLeft: '18px', fontSize: '0.82rem', lineHeight: 1.55, marginBottom: '14px' }}>
-                        {generatedSummary.keyTakeaways.map((item, idx) => (
-                          <li key={idx} style={{ marginBottom: '4px' }}>{item}</li>
-                        ))}
-                      </ul>
-
-                      <h4 style={{ fontFamily: 'var(--font-display)', fontSize: '0.82rem', marginBottom: '4px' }}>For the exam</h4>
-                      <ul style={{ paddingLeft: '18px', fontSize: '0.82rem', lineHeight: 1.55, marginBottom: '14px' }}>
-                        {generatedSummary.examFocus.map((f, idx) => (
-                          <li key={idx} style={{ marginBottom: '4px' }}>{f}</li>
-                        ))}
-                      </ul>
-
-                      <h4 style={{ fontFamily: 'var(--font-display)', fontSize: '0.82rem', marginBottom: '6px' }}>Terms</h4>
-                      <dl style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '8px' }}>
-                        {generatedSummary.definitions.map((d, idx) => (
-                          <div key={idx} style={{ padding: '10px 12px', backgroundColor: 'var(--surface)', borderRadius: 'var(--radius-control)', fontSize: '0.78rem' }}>
-                            <dt style={{ fontWeight: 500 }}>{d.term}</dt>
-                            <dd className="muted">{d.definition}</dd>
-                          </div>
-                        ))}
-                      </dl>
+                          )}
+                        </tbody>
+                      </table>
                     </div>
-                  ) : (
-                    <p style={{ padding: '16px', border: '1px dashed var(--control)', borderRadius: 'var(--radius-card)', color: 'var(--muted)', fontSize: '0.88rem' }}>
-                      Pick a deck and choose <strong style={{ color: 'var(--text)', fontWeight: 500 }}>Summarise deck</strong>. Your notes appear here.
-                    </p>
+                  </div>
+
+                  {totalPages > 1 && (
+                    <div className="pagination-bar">
+                      <span className="panel-note num">Page {safePage + 1} of {totalPages}</span>
+                      <div style={{ display: 'flex', gap: '8px' }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={safePage === 0}
+                          onClick={() => setGradebookPage((p) => Math.max(0, p - 1))}
+                        >
+                          Previous
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={safePage >= totalPages - 1}
+                          onClick={() => setGradebookPage((p) => Math.min(totalPages - 1, p + 1))}
+                        >
+                          Next
+                        </button>
+                      </div>
+                    </div>
                   )}
-                </div>
+                </>
+              );
+            })()}
+          </div>
+        )}
+
+        {/* TAB 6: PEOPLE (LAZY-LOADED ROSTER) */}
+        {activeTab === 'people' && (
+          <div className="stack">
+            <section className="panel" aria-labelledby="teachers-title">
+              <div className="panel-head" style={{ marginBottom: '4px' }}>
+                <h2 id="teachers-title" className="panel-title" style={{ fontSize: '1.85rem' }}>Teacher</h2>
               </div>
+              <ul className="rows">
+                <li className="row">
+                  <div className="post-author">
+                    <span className="avatar avatar-lg" style={{ backgroundColor: getPersonTint(course.instructor) }} aria-hidden="true">
+                      {getInitials(course.instructor)}
+                    </span>
+                    <div>
+                      <span className="row-title">{course.instructor}</span>
+                      <span className="row-meta">Course teacher</span>
+                    </div>
+                  </div>
+                  <button className="btn btn-secondary btn-sm" onClick={() => alert(`Contacting ${course.instructor}`)}>
+                    Message
+                  </button>
+                </li>
+              </ul>
             </section>
-          )}
-        </div>
-      )}
+
+            <section className="panel" aria-labelledby="students-title">
+              <div className="panel-head" style={{ marginBottom: '4px' }}>
+                <h2 id="students-title" className="panel-title" style={{ fontSize: '1.85rem' }}>Students</h2>
+                <span className="panel-note num">
+                  {isLoadingMembers
+                    ? 'Loading roster…'
+                    : enrolledMembers.length < course.studentsCount
+                      ? `Showing ${enrolledMembers.length} of ${course.studentsCount} enrolled`
+                      : `${Math.max(course.studentsCount, enrolledMembers.length)} enrolled`}
+                </span>
+              </div>
+
+              {membersError && <p className="notice notice-negative" role="alert" style={{ marginBottom: '12px' }}>{membersError}</p>}
+
+              {enrolledMembers.length > 10 && (
+                <div style={{ margin: '8px 0 12px', maxWidth: '300px' }}>
+                  <label className="search-field">
+                    <Search size={15} aria-hidden="true" className="search-icon" />
+                    <input
+                      className="input"
+                      type="search"
+                      name="people-search"
+                      autoComplete="off"
+                      value={peopleSearch}
+                      onChange={(e) => {
+                        setPeopleSearch(e.target.value);
+                        setPeopleVisibleCount(STUDENTS_PAGE_SIZE);
+                      }}
+                      placeholder="Search classmates…"
+                      aria-label="Search enrolled students"
+                    />
+                  </label>
+                </div>
+              )}
+
+              {isLoadingMembers && enrolledMembers.length === 0 ? (
+                <div style={{ paddingTop: '8px' }}>
+                  <ListRowsSkeleton rows={4} />
+                </div>
+              ) : filteredPeople.length > 0 ? (
+                <>
+                  <ul className="rows">
+                    {filteredPeople.slice(0, peopleVisibleCount).map((stud) => {
+                      const isCurrentUser = session?.email.toLowerCase() === stud.email.toLowerCase();
+                      const isCR = stud.email.includes('.cr@');
+                      return (
+                        <li key={stud.email} className="row">
+                          <div className="post-author">
+                            <span className="avatar avatar-lg" style={{ backgroundColor: getPersonTint(stud.name) }} aria-hidden="true">
+                              {stud.avatar || getInitials(stud.name)}
+                            </span>
+                            <div style={{ minWidth: 0 }}>
+                              <span className="row-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                {stud.name}
+                                {isCR && <span className="pill">CR</span>}
+                                {isCurrentUser && <span className="pill">You</span>}
+                              </span>
+                              <span className="row-meta">{stud.roll || '–'} · {stud.email}</span>
+                            </div>
+                          </div>
+
+                          {isCR && !isCurrentUser && (
+                            <button className="btn btn-secondary btn-sm" onClick={() => alert('Opening CR Coordination Chat')}>
+                              Message CR
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {filteredPeople.length > peopleVisibleCount && (
+                    <div className="pagination-bar" style={{ justifyContent: 'center', marginTop: '12px' }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => setPeopleVisibleCount((c) => c + STUDENTS_PAGE_SIZE)}
+                      >
+                        Show more students ({filteredPeople.length - peopleVisibleCount} remaining)
+                      </button>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <p className="muted">
+                  {peopleSearch ? 'No students match your search.' : 'No students have joined yet. Share the class code to let them in.'}
+                </p>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* TAB 7: AI STUDIO (LAZY-LOADED) */}
+        {activeTab === 'aistudio' && (
+          <Suspense fallback={<ListRowsSkeleton rows={3} />}>
+            <CourseAIStudioTab
+              course={course}
+              session={session}
+              isTeacher={isTeacher}
+              canPostAnnouncement={canPostAnnouncement}
+              onViolation={setViolation}
+              onAnnouncementCreated={handleAnnouncementCreated}
+            />
+          </Suspense>
+        )}
       </div>
 
-      {/* Join Course Modal (for student accounts) */}
-      <JoinCourseModal
-        isOpen={isJoinOpen}
-        initialCode={course.cohortCode}
-        onClose={() => setIsJoinOpen(false)}
-        onJoined={(joinedCourse) => {
-          onCourseUpdated(joinedCourse);
-        }}
-      />
+      {isJoinOpen && (
+        <Suspense fallback={null}>
+          <JoinCourseModal
+            isOpen={isJoinOpen}
+            initialCode={course.cohortCode}
+            onClose={() => setIsJoinOpen(false)}
+            onJoined={(joinedCourse) => {
+              onCourseUpdated(joinedCourse);
+            }}
+          />
+        </Suspense>
+      )}
 
-      {/* Marks Distribution Configuration Modal (for teachers) */}
-      {session?.canEditGrades() && course.courseId && (
-        <MarksDistributionModal
-          isOpen={isDistributionModalOpen}
-          onClose={() => setIsDistributionModalOpen(false)}
-          courseId={course.courseId}
-          initialDistribution={activeDistribution}
-          onSaved={(newDist) => {
-            setActiveDistribution(newDist);
-            setGradebookFeedback('Marks distribution updated successfully.');
-          }}
-        />
+      {isDistributionModalOpen && session?.canEditGrades() && course.courseId && (
+        <Suspense fallback={null}>
+          <MarksDistributionModal
+            isOpen={isDistributionModalOpen}
+            onClose={() => setIsDistributionModalOpen(false)}
+            courseId={course.courseId}
+            initialDistribution={activeDistribution}
+            onSaved={(newDist) => {
+              setActiveDistribution(newDist);
+              setGradebookFeedback('Marks distribution updated successfully.');
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import secrets
 import time
@@ -17,12 +18,13 @@ from typing import Sequence
 from urllib.parse import quote
 
 from fastapi import HTTPException, UploadFile, status
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from pypdf import PdfReader
 
 from app.config import settings
+from app.db.connection import AsyncSessionLocal
 from app.services.supabase_storage import ASSIGNMENT_STORAGE_BUCKET, SupabaseStorage
 
 logger = logging.getLogger(__name__)
@@ -227,6 +229,25 @@ class AssignmentService:
 
     @staticmethod
     async def require_course_access(course_id: int, user: dict, session: AsyncSession) -> dict:
+        if user["role"] in ("student", "cr"):
+            result = await session.execute(
+                text(
+                    "SELECT c.course_id, c.teacher_id, "
+                    "EXISTS ("
+                    "  SELECT 1 FROM public.enrollments e "
+                    "  WHERE e.course_id = c.course_id AND e.student_id = :student_id"
+                    ") AS is_enrolled "
+                    "FROM public.courses c WHERE c.course_id = :course_id"
+                ),
+                {"course_id": course_id, "student_id": user["user_id"]},
+            )
+            row = result.mappings().one_or_none()
+            if row is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
+            if not row["is_enrolled"]:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Course access required")
+            return {"course_id": row["course_id"], "teacher_id": row["teacher_id"]}
+
         result = await session.execute(
             text(
                 "SELECT course_id, teacher_id FROM public.courses WHERE course_id = :course_id"
@@ -238,15 +259,6 @@ class AssignmentService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
         if user["role"] == "teacher":
             allowed = row["teacher_id"] == user["user_id"]
-        elif user["role"] in ("student", "cr"):
-            enrollment = await session.execute(
-                text(
-                    "SELECT 1 FROM public.enrollments "
-                    "WHERE course_id = :course_id AND student_id = :student_id"
-                ),
-                {"course_id": course_id, "student_id": user["user_id"]},
-            )
-            allowed = enrollment.scalar_one_or_none() is not None
         else:
             allowed = user["role"] == "admin"
         if not allowed:
@@ -287,7 +299,9 @@ class AssignmentService:
             row = result.mappings().one()
             await session.commit()
             serialized = AssignmentService.serialize_assignment(dict(row), None)
-            await AssignmentService._stream_published_assignment(dict(row), user, session)
+            asyncio.create_task(
+                AssignmentService._stream_published_assignment_background(dict(row), dict(user))
+            )
             return serialized
         except IntegrityError as exc:
             await session.rollback()
@@ -356,8 +370,32 @@ class AssignmentService:
         saved = updated.mappings().one()
         await session.commit()
         if row["status"] != "PUBLISHED" and saved["status"] == "PUBLISHED":
-            await AssignmentService._stream_published_assignment(dict(saved), user, session)
+            asyncio.create_task(
+                AssignmentService._stream_published_assignment_background(dict(saved), dict(user))
+            )
         return AssignmentService.serialize_assignment(dict(saved))
+
+    @staticmethod
+    async def _stream_published_assignment_background(assignment: dict, author: dict) -> None:
+        try:
+            async with AsyncSessionLocal() as bg_session:
+                user_id = author.get("user_id")
+                role = author.get("role")
+                if isinstance(user_id, int) and role:
+                    await bg_session.execute(
+                        text(
+                            "SELECT set_config('app.current_user_id', :uid, true), "
+                            "set_config('app.current_user_role', :role, true)"
+                        ),
+                        {"uid": str(user_id), "role": str(role).upper()},
+                    )
+                await AssignmentService._stream_published_assignment(assignment, author, bg_session)
+        except Exception as exc:
+            logger.warning(
+                "Background streaming failed for assignment %s: %s",
+                assignment.get("assignment_id"),
+                exc,
+            )
 
     @staticmethod
     async def _stream_published_assignment(
@@ -392,9 +430,37 @@ class AssignmentService:
             logger.warning("Failed to stream assignment %s: %s", assignment.get("assignment_id"), exc)
 
     @staticmethod
-    async def list_assignments(course_id: int, user: dict, session: AsyncSession | None) -> list[dict]:
+    async def list_assignments(
+        course_id: int,
+        user: dict,
+        session: AsyncSession | None,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> list[dict]:
+        items, _ = await AssignmentService.list_assignments_page(
+            course_id,
+            user,
+            session,
+            limit=limit,
+            offset=offset,
+        )
+        return items
+
+    @staticmethod
+    async def list_assignments_page(
+        course_id: int,
+        user: dict,
+        session: AsyncSession | None,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> tuple[list[dict], bool]:
         AssignmentService._require_database(session)
         await AssignmentService.require_course_access(course_id, user, session)
+        pagination_sql = " LIMIT :fetch_limit OFFSET :offset" if limit is not None else ""
+        page_params = {"fetch_limit": limit + 1, "offset": offset} if limit is not None else {}
+
         if user["role"] in ("student", "cr"):
             result = await session.execute(
                 text(
@@ -410,9 +476,9 @@ class AssignmentService:
                     "ORDER BY s.attempt_number DESC, s.submission_id DESC LIMIT 1"
                     ") s ON TRUE "
                     "WHERE a.course_id = :course_id AND a.status = 'PUBLISHED' "
-                    "ORDER BY a.deadline NULLS LAST, a.assignment_id"
+                    f"ORDER BY a.deadline NULLS LAST, a.assignment_id{pagination_sql}"
                 ),
-                {"course_id": course_id, "student_id": user["user_id"]},
+                {"course_id": course_id, "student_id": user["user_id"], **page_params},
             )
         else:
             result = await session.execute(
@@ -422,16 +488,114 @@ class AssignmentService:
                     "NULL::CHAR(64) AS sha256_hash, NULL::DECIMAL AS marks_obtained, NULL::TEXT AS feedback "
                     "FROM public.assignments a "
                     "WHERE a.course_id = :course_id "
-                    "ORDER BY a.deadline NULLS LAST, a.assignment_id"
+                    f"ORDER BY a.deadline NULLS LAST, a.assignment_id{pagination_sql}"
                 ),
-                {"course_id": course_id},
+                {"course_id": course_id, **page_params},
             )
+        raw_rows = result.mappings().all()
+        has_more = False
+        if limit is not None and len(raw_rows) > limit:
+            has_more = True
+            raw_rows = raw_rows[:limit]
+
         include_submission = user["role"] in ("student", "cr")
         assignments = [
             AssignmentService.serialize_assignment(dict(row), row if include_submission else None)
-            for row in result.mappings().all()
+            for row in raw_rows
         ]
-        return await AssignmentService.attach_assignment_resources(assignments, session)
+        assignments = await AssignmentService.attach_assignment_resources(assignments, session)
+
+        if user["role"] == "teacher" and assignments:
+            assignment_ids = [item["assignment_id"] for item in assignments]
+            summary_result = await session.execute(
+                text(
+                    "WITH enrolled AS ("
+                    "  SELECT student_id FROM public.enrollments WHERE course_id = :course_id"
+                    "), "
+                    "enrolled_count AS ("
+                    "  SELECT COUNT(*)::int AS total_students FROM enrolled"
+                    "), "
+                    "latest AS ("
+                    "  SELECT DISTINCT ON (s.assignment_id, s.student_id) "
+                    "         s.assignment_id, s.student_id, s.status "
+                    "  FROM public.submissions s "
+                    "  JOIN enrolled e ON e.student_id = s.student_id "
+                    "  WHERE s.assignment_id IN :assignment_ids "
+                    "  ORDER BY s.assignment_id, s.student_id, s.attempt_number DESC, s.submission_id DESC"
+                    ") "
+                    "SELECT a.assignment_id, ec.total_students, "
+                    "       COALESCE(COUNT(l.student_id) FILTER (WHERE l.status = 'SUBMITTED'), 0)::int AS submitted, "
+                    "       COALESCE(COUNT(l.student_id) FILTER (WHERE l.status = 'GRADED'), 0)::int AS graded "
+                    "FROM public.assignments a "
+                    "CROSS JOIN enrolled_count ec "
+                    "LEFT JOIN latest l ON l.assignment_id = a.assignment_id "
+                    "WHERE a.assignment_id IN :assignment_ids "
+                    "GROUP BY a.assignment_id, ec.total_students"
+                ).bindparams(bindparam("assignment_ids", expanding=True)),
+                {"course_id": course_id, "assignment_ids": assignment_ids},
+            )
+            summaries: dict[int, dict] = {}
+            for row in summary_result.mappings().all():
+                total_students = int(row["total_students"])
+                submitted = int(row["submitted"])
+                graded = int(row["graded"])
+                summaries[row["assignment_id"]] = {
+                    "total_students": total_students,
+                    "submitted": submitted,
+                    "graded": graded,
+                    "unsubmitted": max(0, total_students - submitted - graded),
+                }
+            for item in assignments:
+                item["submission_summary"] = summaries.get(
+                    item["assignment_id"],
+                    {"total_students": 0, "submitted": 0, "graded": 0, "unsubmitted": 0},
+                )
+
+        return assignments, has_more
+
+    @staticmethod
+    async def list_my_upcoming(
+        user: dict,
+        session: AsyncSession | None,
+        *,
+        limit: int = 30,
+        offset: int = 0,
+    ) -> tuple[list[dict], bool]:
+        if user["role"] not in ("student", "cr"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only students and class representatives can view personal to-do items",
+            )
+        AssignmentService._require_database(session)
+        result = await session.execute(
+            text(
+                "SELECT a.assignment_id, a.course_id, c.course_code, c.course_name, "
+                "       a.title, a.deadline, a.total_marks, a.status, "
+                "       s.status AS submission_status, s.marks_obtained, s.submitted_at "
+                "FROM public.enrollments e "
+                "JOIN public.courses c ON c.course_id = e.course_id "
+                "JOIN public.assignments a ON a.course_id = e.course_id "
+                "LEFT JOIN LATERAL ("
+                "  SELECT s.status, s.marks_obtained, s.submitted_at "
+                "  FROM public.submissions s "
+                "  WHERE s.assignment_id = a.assignment_id AND s.student_id = :student_id "
+                "  ORDER BY s.attempt_number DESC, s.submission_id DESC LIMIT 1"
+                ") s ON TRUE "
+                "WHERE e.student_id = :student_id AND a.status = 'PUBLISHED' "
+                "ORDER BY a.deadline NULLS LAST, a.assignment_id "
+                "LIMIT :fetch_limit OFFSET :offset"
+            ),
+            {"student_id": user["user_id"], "fetch_limit": limit + 1, "offset": offset},
+        )
+        rows = [dict(row) for row in result.mappings().all()]
+        has_more = len(rows) > limit
+        rows = rows[:limit]
+        for row in rows:
+            if row.get("total_marks") is not None:
+                row["total_marks"] = float(row["total_marks"])
+            if row.get("marks_obtained") is not None:
+                row["marks_obtained"] = float(row["marks_obtained"])
+        return rows, has_more
 
     @staticmethod
     def serialize_assignment(row: dict, detail_row: dict | None = None) -> dict:

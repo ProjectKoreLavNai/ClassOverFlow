@@ -1,16 +1,26 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { Plus, UserPlus } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { SecurityBouncerProxy } from '../../patterns/proxy';
 import { ClassroomAcademicFacade } from '../../patterns/facade/ClassroomAcademicFacade';
 import { CourseBlueprint } from '../../patterns/prototype/CoursePrototype';
-import { CourseDetailView } from '../classroom/CourseDetailView';
-import { CreateCourseModal } from '../classroom/CreateCourseModal';
-import { JoinCourseModal } from '../classroom/JoinCourseModal';
 import { getCourseTheme } from '../../utils/courseTheme';
+import { CourseGridSkeleton, PageSkeleton } from '../ui/Skeleton';
+
+const CourseDetailView = lazy(() =>
+  import('../classroom/CourseDetailView').then((m) => ({ default: m.CourseDetailView }))
+);
+const CreateCourseModal = lazy(() =>
+  import('../classroom/CreateCourseModal').then((m) => ({ default: m.CreateCourseModal }))
+);
+const JoinCourseModal = lazy(() =>
+  import('../classroom/JoinCourseModal').then((m) => ({ default: m.JoinCourseModal }))
+);
+
+const COURSES_PAGE_SIZE = 12;
 
 // A thin ring in the course's colour; the track is the whole syllabus, the arc the covered share.
-const CoverageRing: React.FC<{ pct: number | null; color: string }> = ({ pct, color }) => {
+const CoverageRing: React.FC<{ pct: number | null; color: string }> = React.memo(({ pct, color }) => {
   const r = 28;
   const circumference = 2 * Math.PI * r;
   return (
@@ -34,7 +44,7 @@ const CoverageRing: React.FC<{ pct: number | null; color: string }> = ({ pct, co
       <span className="ring-value num">{pct === null ? '–' : `${pct}%`}</span>
     </div>
   );
-};
+});
 
 interface Props {
   // The open course lives in App so the sidebar's course list can open one too.
@@ -46,16 +56,27 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
   const { session, setViolation } = useAuth();
   const facade = ClassroomAcademicFacade.getInstance();
 
-  const [courses, setCourses] = useState<CourseBlueprint[]>(facade.getCourses());
+  const [courses, setCourses] = useState<CourseBlueprint[]>(() => facade.getCourses());
+  const [isLoadingCourses, setIsLoadingCourses] = useState<boolean>(() => !facade.hasSynced());
   const [courseLoadError, setCourseLoadError] = useState<string | null>(null);
+  const [visibleCount, setVisibleCount] = useState<number>(COURSES_PAGE_SIZE);
   const [, setRenderTrigger] = useState(0);
-  const refreshCourses = () => setRenderTrigger((n) => n + 1);
+  const refreshCourses = () => {
+    setCourses(facade.getCourses());
+    setRenderTrigger((n) => n + 1);
+  };
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isJoinOpen, setIsJoinOpen] = useState(false);
   const [joinPrefillCode, setJoinPrefillCode] = useState('');
 
   useEffect(() => {
     let active = true;
+    if (!facade.hasSynced()) {
+      setIsLoadingCourses(true);
+    }
+    const unsubscribe = facade.subscribe((nextCourses) => {
+      if (active) setCourses(nextCourses);
+    });
     facade.syncWithBackend()
       .then(() => {
         if (active) {
@@ -65,8 +86,14 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
       })
       .catch((error: unknown) => {
         if (active) setCourseLoadError(error instanceof Error ? error.message : 'Unable to load courses');
+      })
+      .finally(() => {
+        if (active) setIsLoadingCourses(false);
       });
-    return () => { active = false; };
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, [facade, session?.id, session?.role]);
 
   const handleCreateCourseClick = () => {
@@ -93,28 +120,34 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
   const isStudent = session?.role === 'student' || session?.role === 'cr';
   // The backend course list is already scoped to courses this user can access.
   const displayedCourses = courses;
+  const paginatedCourses = useMemo(
+    () => displayedCourses.slice(0, visibleCount),
+    [displayedCourses, visibleCount]
+  );
 
   // If a course is selected, render the Course Detail Workspace
   const selectedCourse = selectedCode ? facade.getCourseByCode(selectedCode) ?? null : null;
   // For students, ONLY enrolled courses can be opened
   const isBlocked = !!selectedCourse && !displayedCourses.some((item) => item.courseId === selectedCourse.courseId);
   useEffect(() => {
-    if (isBlocked || (selectedCode && !selectedCourse)) onSelectCode(null);
-  }, [isBlocked, selectedCode, selectedCourse, onSelectCode]);
+    if (!isLoadingCourses && (isBlocked || (selectedCode && !selectedCourse))) onSelectCode(null);
+  }, [isLoadingCourses, isBlocked, selectedCode, selectedCourse, onSelectCode]);
 
   if (selectedCourse && !isBlocked) {
     return (
-      <CourseDetailView
-        course={selectedCourse}
-        onBack={() => {
-          onSelectCode(null);
-          refreshCourses();
-        }}
-        onCourseUpdated={(updated) => {
-          onSelectCode(updated.code);
-          refreshCourses();
-        }}
-      />
+      <Suspense fallback={<PageSkeleton title={selectedCourse.code} />}>
+        <CourseDetailView
+          course={selectedCourse}
+          onBack={() => {
+            onSelectCode(null);
+            refreshCourses();
+          }}
+          onCourseUpdated={(updated) => {
+            onSelectCode(updated.code);
+            refreshCourses();
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -127,7 +160,11 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
         <div>
           <h1 className="page-title">{isStudent || session?.role === 'teacher' ? 'My classrooms' : 'All classrooms'}</h1>
           <p className="page-sub">
-            {courseCount === 1 ? '1 course' : `${courseCount} courses`} this semester
+            {isLoadingCourses
+              ? 'Loading classrooms…'
+              : courseCount === 1
+                ? '1 course this semester'
+                : `${courseCount} courses this semester`}
           </p>
         </div>
 
@@ -150,7 +187,9 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
         </div>
       </div>
 
-      {displayedCourses.length === 0 ? (
+      {isLoadingCourses && displayedCourses.length === 0 ? (
+        <CourseGridSkeleton count={4} />
+      ) : displayedCourses.length === 0 ? (
         <div className="panel" style={{ maxWidth: '560px' }}>
           <h2 className="panel-title">{courseLoadError ? 'Courses could not be loaded' : "You haven't joined a course yet"}</h2>
           <p className="muted" style={{ margin: '6px 0 16px' }}>
@@ -162,108 +201,130 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
           </button>}
         </div>
       ) : (
-        <ul className="course-grid" style={{ listStyle: 'none' }}>
-          {displayedCourses.map((course) => {
-            const topics = course.units.flatMap((u) => u.topics);
-            const coveredTopics = topics.filter((t) => t.isCompleted).length;
-            const pct = topics.length > 0 ? Math.round((coveredTopics / topics.length) * 100) : null;
+        <>
+          <ul className="course-grid" style={{ listStyle: 'none' }}>
+            {paginatedCourses.map((course) => {
+              const topics = course.units.flatMap((u) => u.topics);
+              const coveredTopics = topics.filter((t) => t.isCompleted).length;
+              const pct = topics.length > 0 ? Math.round((coveredTopics / topics.length) * 100) : null;
 
-            const theme = getCourseTheme(course);
-            const isEnrolled = isStudent
-              ? true
-              : session ? facade.isStudentEnrolled(course.code, session.email) : false;
+              const theme = getCourseTheme(course);
+              const isEnrolled = isStudent
+                ? true
+                : session ? facade.isStudentEnrolled(course.code, session.email) : false;
 
-            // Title without its code prefix; section and room without the credits
-            const cleanTitle = course.title.replace(/^[A-Z]{2,4}-\d{3,4}:\s*/, '');
-            const sectionParts = course.sectionInfo.split('•').map((s) => s.trim()).filter((s) => !/credit/i.test(s));
-            const subtitle = [...sectionParts.slice(0, 2), course.instructor].join(' · ');
+              // Title without its code prefix; section and room without the credits
+              const cleanTitle = course.title.replace(/^[A-Z]{2,4}-\d{3,4}:\s*/, '');
+              const sectionParts = course.sectionInfo.split('•').map((s) => s.trim()).filter((s) => !/credit/i.test(s));
+              const subtitle = [...sectionParts.slice(0, 2), course.instructor].join(' · ');
 
-            const upcomingText = (course.duePreview || '').replace(/^Due\s+/i, '').replace(/^Upcoming:\s*/i, '');
+              const upcomingText = (course.duePreview || '').replace(/^Due\s+/i, '').replace(/^Upcoming:\s*/i, '');
 
-            return (
-              <li key={course.code} className="course-card" data-course-card onClick={() => onSelectCode(course.code)}>
-                <div className="course-banner" style={{ backgroundColor: theme.banner }}>
-                  <div className="course-code">{course.code}</div>
-                  <h2 className="course-title">
-                    <button
-                      type="button"
-                      className="course-open"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSelectCode(course.code);
-                      }}
-                    >
-                      {cleanTitle}
-                    </button>
-                  </h2>
-                  <div className="course-meta truncate" title={subtitle}>{subtitle}</div>
-                </div>
-
-                <div className="course-body">
-                  <div className="coverage">
-                    <div style={{ minWidth: 0 }}>
-                      <h3 className="coverage-title">Syllabus coverage</h3>
-                      <p className="coverage-sub num">
-                        {topics.length === 0 ? 'No topics in the syllabus yet' : `${coveredTopics} of ${topics.length} topics covered`}
-                      </p>
-                    </div>
-                    <CoverageRing pct={pct} color={theme.accent} />
-                  </div>
-
-                  <p className="upcoming" title={upcomingText || undefined}>
-                    <strong>Upcoming:</strong>
-                    <span className="truncate">{upcomingText || 'Nothing due'}</span>
-                  </p>
-                </div>
-
-                <div className="course-foot">
-                  <span className="num">
-                    {course.studentsCount === 1 ? '1 student' : `${course.studentsCount} students`}
-                  </span>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    {isStudent && !isEnrolled && (
+              return (
+                <li key={course.code} className="course-card" data-course-card onClick={() => onSelectCode(course.code)}>
+                  <div className="course-banner" style={{ backgroundColor: theme.banner }}>
+                    <div className="course-code">{course.code}</div>
+                    <h2 className="course-title">
                       <button
                         type="button"
-                        className="btn btn-primary btn-sm"
+                        className="course-open"
                         onClick={(e) => {
                           e.stopPropagation();
-                          setJoinPrefillCode(course.cohortCode);
-                          setIsJoinOpen(true);
+                          onSelectCode(course.code);
                         }}
                       >
-                        <UserPlus size={14} aria-hidden="true" />
-                        <span>Join</span>
+                        {cleanTitle}
                       </button>
-                    )}
+                    </h2>
+                    <div className="course-meta truncate" title={subtitle}>{subtitle}</div>
                   </div>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+
+                  <div className="course-body">
+                    <div className="coverage">
+                      <div style={{ minWidth: 0 }}>
+                        <h3 className="coverage-title">Syllabus coverage</h3>
+                        <p className="coverage-sub num">
+                          {topics.length === 0 ? 'No topics in the syllabus yet' : `${coveredTopics} of ${topics.length} topics covered`}
+                        </p>
+                      </div>
+                      <CoverageRing pct={pct} color={theme.accent} />
+                    </div>
+
+                    <p className="upcoming" title={upcomingText || undefined}>
+                      <strong>Upcoming:</strong>
+                      <span className="truncate">{upcomingText || 'Nothing due'}</span>
+                    </p>
+                  </div>
+
+                  <div className="course-foot">
+                    <span className="num">
+                      {course.studentsCount === 1 ? '1 student' : `${course.studentsCount} students`}
+                    </span>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                      {isStudent && !isEnrolled && (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setJoinPrefillCode(course.cohortCode);
+                            setIsJoinOpen(true);
+                          }}
+                        >
+                          <UserPlus size={14} aria-hidden="true" />
+                          <span>Join</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+
+          {displayedCourses.length > visibleCount && (
+            <div className="pagination-bar" style={{ justifyContent: 'center', marginTop: '20px' }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setVisibleCount((count) => count + COURSES_PAGE_SIZE)}
+              >
+                Show more courses ({displayedCourses.length - visibleCount} remaining)
+              </button>
+            </div>
+          )}
+        </>
       )}
 
-      {/* Create Course Modal */}
-      <CreateCourseModal
-        isOpen={isCreateOpen}
-        onClose={() => setIsCreateOpen(false)}
-        onCreated={(newCourse) => {
-          refreshCourses();
-          onSelectCode(newCourse.code);
-        }}
-      />
+      {/* Create Course Modal — mounted & downloaded only when opened */}
+      {isCreateOpen && (
+        <Suspense fallback={null}>
+          <CreateCourseModal
+            isOpen={isCreateOpen}
+            onClose={() => setIsCreateOpen(false)}
+            onCreated={(newCourse) => {
+              refreshCourses();
+              onSelectCode(newCourse.code);
+            }}
+          />
+        </Suspense>
+      )}
 
-      {/* Join Course Modal for Students */}
-      <JoinCourseModal
-        isOpen={isJoinOpen}
-        initialCode={joinPrefillCode}
-        onClose={() => setIsJoinOpen(false)}
-        onJoined={(joinedCourse) => {
-          refreshCourses();
-          onSelectCode(joinedCourse.code);
-        }}
-      />
+      {/* Join Course Modal — mounted & downloaded only when opened */}
+      {isJoinOpen && (
+        <Suspense fallback={null}>
+          <JoinCourseModal
+            isOpen={isJoinOpen}
+            initialCode={joinPrefillCode}
+            onClose={() => setIsJoinOpen(false)}
+            onJoined={(joinedCourse) => {
+              refreshCourses();
+              onSelectCode(joinedCourse.code);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

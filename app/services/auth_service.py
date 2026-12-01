@@ -260,10 +260,30 @@ class AuthService:
         offset: int = 0,
         session: AsyncSession | None = None,
     ) -> list[dict]:
+        users, _, _ = await AuthService.list_users_page(
+            user,
+            role=role,
+            search=search,
+            limit=limit,
+            offset=offset,
+            session=session,
+        )
+        return users
+
+    @staticmethod
+    async def list_users_page(
+        user: dict,
+        *,
+        role: str | None = None,
+        search: str | None = None,
+        limit: int = 20,
+        offset: int = 0,
+        session: AsyncSession | None = None,
+    ) -> tuple[list[dict], int, int]:
         if user["role"] != "admin":
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required")
         if session is not None:
-            return await UserRepository(session).list_users(
+            return await UserRepository(session).list_users_page(
                 role=role,
                 search=search,
                 limit=limit,
@@ -290,7 +310,10 @@ class AuthService:
                 entry for entry in profiles
                 if any(term in str(entry[field]).casefold() for field in ("full_name", "username", "email"))
             ]
-        return sorted(profiles, key=lambda entry: entry["user_id"])[offset : offset + limit]
+        total = len(profiles)
+        pending = sum(1 for entry in profiles if not entry.get("is_verified", False))
+        page = sorted(profiles, key=lambda entry: entry["user_id"])[offset : offset + limit]
+        return page, total, pending
 
     @staticmethod
     async def update_admin_user(

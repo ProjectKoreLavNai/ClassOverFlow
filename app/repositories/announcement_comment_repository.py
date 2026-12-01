@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -49,6 +49,23 @@ class AnnouncementCommentRepository:
             {"announcement_id": announcement_id},
         )
         return [dict(row) for row in result.mappings().all()]
+
+    async def list_for_announcements(self, announcement_ids: list[int]) -> dict[int, list[dict]]:
+        if not announcement_ids:
+            return {}
+        result = await self.session.execute(
+            text(
+                f"SELECT {_COMMENT_FIELDS} {_COMMENT_FROM} "
+                "WHERE ac.announcement_id IN :announcement_ids "
+                "ORDER BY ac.announcement_id, ac.created_at, ac.comment_id"
+            ).bindparams(bindparam("announcement_ids", expanding=True)),
+            {"announcement_ids": announcement_ids},
+        )
+        grouped: dict[int, list[dict]] = {aid: [] for aid in announcement_ids}
+        for row in result.mappings().all():
+            item = dict(row)
+            grouped.setdefault(item["announcement_id"], []).append(item)
+        return grouped
 
     async def get_by_id(self, comment_id: int) -> dict | None:
         result = await self.session.execute(

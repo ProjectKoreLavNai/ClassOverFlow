@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Download, FileText, Paperclip, Pencil, Plus, X } from 'lucide-react';
 import api, {
   type BackendAssignment,
@@ -16,6 +16,9 @@ import {
   toDateTimeLocal,
 } from '../../utils/assignmentFormat';
 import { AttachmentPicker } from './AttachmentPicker';
+
+const ASSIGNMENTS_PAGE_SIZE = 8;
+const ROSTER_PAGE_SIZE = 15;
 
 type Visibility = 'DRAFT' | 'PUBLISHED' | 'CLOSED' | 'ARCHIVED';
 type Tone = 'neutral' | 'positive' | 'negative';
@@ -49,7 +52,7 @@ const saveDownload = (blob: Blob, fileName: string) => {
 };
 
 /** Graded, waiting and missing work as one bar at their true shares of the class. */
-const TurnInBar: React.FC<{ graded: number; toGrade: number; missing: number }> = ({ graded, toGrade, missing }) => {
+const TurnInBar: React.FC<{ graded: number; toGrade: number; missing: number }> = React.memo(({ graded, toGrade, missing }) => {
   const total = graded + toGrade + missing;
   const share = (count: number) => `${total ? (count / total) * 100 : 0}%`;
   return (
@@ -69,9 +72,9 @@ const TurnInBar: React.FC<{ graded: number; toGrade: number; missing: number }> 
       </div>
     </div>
   );
-};
+});
 
-const FileLink: React.FC<{ file: BackendAssignmentFile; onOpen: () => void; disabled?: boolean }> = ({
+const FileLink: React.FC<{ file: BackendAssignmentFile; onOpen: () => void; disabled?: boolean }> = React.memo(({
   file,
   onOpen,
   disabled,
@@ -88,7 +91,7 @@ const FileLink: React.FC<{ file: BackendAssignmentFile; onOpen: () => void; disa
     <span className="file-row-meta num">{formatBytes(file.file_size)}</span>
     <Download size={16} aria-hidden="true" className="file-row-icon" />
   </button>
-);
+));
 
 export const ClassworkTab: React.FC<Props> = ({
   courseId,
@@ -122,11 +125,12 @@ export const ClassworkTab: React.FC<Props> = ({
   const [feedback, setFeedback] = useState<Record<number, Feedback>>({});
   const [busyId, setBusyId] = useState<number | null>(null);
 
-  // Student work (teacher)
+  // Student work (teacher) — lazy-loaded per assignment when expanded, rather than N+1 upfront.
   const [submissionsById, setSubmissionsById] = useState<Record<number, BackendSubmission[]>>({});
   const [loadState, setLoadState] = useState<Record<number, 'loading' | 'error'>>({});
   const [rosterOpen, setRosterOpen] = useState<Record<number, boolean>>({});
-  const requestedRef = useRef(new Set<number>());
+  const [rosterVisibleCount, setRosterVisibleCount] = useState<Record<number, number>>({});
+  const [visibleAssignmentsCount, setVisibleAssignmentsCount] = useState<number>(ASSIGNMENTS_PAGE_SIZE);
   const [gradeMarks, setGradeMarks] = useState<Record<number, string>>({});
   const [gradeFeedback, setGradeFeedback] = useState<Record<number, string>>({});
   const [overrideChecks, setOverrideChecks] = useState<Record<number, boolean>>({});
@@ -167,7 +171,7 @@ export const ClassworkTab: React.FC<Props> = ({
     return () => window.clearTimeout(timeout);
   }, [assignments, clock]);
 
-  const loadSubmissions = async (assignmentId: number) => {
+  const loadSubmissions = useCallback(async (assignmentId: number) => {
     setLoadState((current) => ({ ...current, [assignmentId]: 'loading' }));
     try {
       const rows = await api.listAssignmentSubmissions(assignmentId);
@@ -180,19 +184,15 @@ export const ClassworkTab: React.FC<Props> = ({
     } catch {
       setLoadState((current) => ({ ...current, [assignmentId]: 'error' }));
     }
-  };
+  }, []);
 
-  // The teacher sees who has turned in without asking: each assignment's roster loads once, in parallel.
-  useEffect(() => {
-    if (!canManage) return;
-    for (const assignment of assignments) {
-      if (requestedRef.current.has(assignment.assignment_id)) continue;
-      requestedRef.current.add(assignment.assignment_id);
-      void loadSubmissions(assignment.assignment_id);
+  const toggleRoster = useCallback((assignmentId: number, currentlyOpen: boolean) => {
+    const nextOpen = !currentlyOpen;
+    setRosterOpen((current) => ({ ...current, [assignmentId]: nextOpen }));
+    if (nextOpen && !submissionsById[assignmentId] && loadState[assignmentId] !== 'loading') {
+      void loadSubmissions(assignmentId);
     }
-    // loadSubmissions only sets state; the ref keeps each assignment to one request.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canManage, assignments]);
+  }, [submissionsById, loadState, loadSubmissions]);
 
   /* ---------------------------------------------------------------- create */
 
@@ -436,34 +436,46 @@ export const ClassworkTab: React.FC<Props> = ({
 
   /* ------------------------------------------------------------- the title */
 
-  const upcomingDeadlines = assignments
-    .filter((assignment) => assignment.deadline && Date.parse(assignment.deadline) > clock)
-    .sort((left, right) => Date.parse(left.deadline ?? '') - Date.parse(right.deadline ?? ''));
-  const nextDue = upcomingDeadlines[0];
-  const nextDueText = nextDue ? `next due ${formatDue(nextDue.deadline)}` : 'nothing due';
+  const { summary, visibleAssignments } = useMemo(() => {
+    const upcomingDeadlines = assignments
+      .filter((assignment) => assignment.deadline && Date.parse(assignment.deadline) > clock)
+      .sort((left, right) => Date.parse(left.deadline ?? '') - Date.parse(right.deadline ?? ''));
+    const nextDue = upcomingDeadlines[0];
+    const nextDueText = nextDue ? `next due ${formatDue(nextDue.deadline)}` : 'nothing due';
 
-  let summary: string;
-  if (assignments.length === 0) {
-    summary = canManage ? 'Nothing assigned yet.' : 'Nothing has been assigned yet.';
-  } else if (canManage) {
-    const loaded = assignments.every((assignment) => submissionsById[assignment.assignment_id]);
-    const toGrade = assignments.reduce(
-      (sum, assignment) => sum + (submissionsById[assignment.assignment_id] ?? []).filter((row) => row.status === 'SUBMITTED').length,
-      0,
-    );
-    summary = [
-      `${assignments.length} ${assignments.length === 1 ? 'assignment' : 'assignments'}`,
-      loaded ? `${toGrade} to grade` : null,
-      nextDueText,
-    ].filter(Boolean).join(' · ');
-  } else {
-    const open = assignments.filter((assignment) => (
-      isAccepting(assignment)
-      && assignment.submission?.status !== 'SUBMITTED'
-      && assignment.submission?.status !== 'GRADED'
-    )).length;
-    summary = open ? `${open} to turn in · ${nextDueText}` : 'Everything due is turned in.';
-  }
+    let nextSummary: string;
+    if (assignments.length === 0) {
+      nextSummary = canManage ? 'Nothing assigned yet.' : 'Nothing has been assigned yet.';
+    } else if (canManage) {
+      const hasCounts = assignments.every(
+        (assignment) => Boolean(submissionsById[assignment.assignment_id] || assignment.submission_summary)
+      );
+      const toGrade = assignments.reduce((sum, assignment) => {
+        const loadedRows = submissionsById[assignment.assignment_id];
+        if (loadedRows) {
+          return sum + loadedRows.filter((row) => row.status === 'SUBMITTED').length;
+        }
+        return sum + (assignment.submission_summary?.submitted ?? 0);
+      }, 0);
+      nextSummary = [
+        `${assignments.length} ${assignments.length === 1 ? 'assignment' : 'assignments'}`,
+        hasCounts ? `${toGrade} to grade` : null,
+        nextDueText,
+      ].filter(Boolean).join(' · ');
+    } else {
+      const open = assignments.filter((assignment) => (
+        isAccepting(assignment)
+        && assignment.submission?.status !== 'SUBMITTED'
+        && assignment.submission?.status !== 'GRADED'
+      )).length;
+      nextSummary = open ? `${open} to turn in · ${nextDueText}` : 'Everything due is turned in.';
+    }
+
+    return {
+      summary: nextSummary,
+      visibleAssignments: assignments.slice(0, visibleAssignmentsCount),
+    };
+  }, [assignments, canManage, clock, submissionsById, visibleAssignmentsCount]);
 
   const renderFeedback = (key: number) => {
     const item = feedback[key];
@@ -630,7 +642,7 @@ export const ClassworkTab: React.FC<Props> = ({
         </section>
       ) : (
         <ol className="assignment-list" aria-label="Assignments">
-          {assignments.map((item) => {
+          {visibleAssignments.map((item) => {
             const id = item.assignment_id;
             const accepting = isAccepting(item);
             const deadlineMs = item.deadline ? Date.parse(item.deadline) : NaN;
@@ -644,16 +656,27 @@ export const ClassworkTab: React.FC<Props> = ({
             const isDueSoon = isLearner && !isDone && !isPast && deadlineMs - clock < 48 * 3600000;
 
             const rows = submissionsById[id];
+            const summaryCounts = item.submission_summary;
             const sortedRows = rows
               ? [...rows].sort((left, right) => (
                 ROSTER_ORDER[left.status] - ROSTER_ORDER[right.status]
                 || studentName(left).localeCompare(studentName(right))
               ))
               : [];
-            const toGrade = rows?.filter((row) => row.status === 'SUBMITTED').length ?? 0;
-            const graded = rows?.filter((row) => row.status === 'GRADED').length ?? 0;
-            const missing = rows?.filter((row) => row.status === 'UNSUBMITTED').length ?? 0;
-            const isRosterOpen = rosterOpen[id] ?? toGrade > 0;
+            const toGrade = rows
+              ? rows.filter((row) => row.status === 'SUBMITTED').length
+              : (summaryCounts?.submitted ?? 0);
+            const graded = rows
+              ? rows.filter((row) => row.status === 'GRADED').length
+              : (summaryCounts?.graded ?? 0);
+            const missing = rows
+              ? rows.filter((row) => row.status === 'UNSUBMITTED').length
+              : (summaryCounts?.unsubmitted ?? 0);
+            const totalStudents = rows ? rows.length : (summaryCounts?.total_students ?? 0);
+            const hasSummaryOrRows = Boolean(rows || summaryCounts);
+            const isRosterOpen = rosterOpen[id] ?? false;
+            const rosterLimit = rosterVisibleCount[id] ?? ROSTER_PAGE_SIZE;
+            const visibleRosterRows = sortedRows.slice(0, rosterLimit);
             const isEditing = editingId === id;
 
             let pill: { label: string; tone: string } | null = null;
@@ -947,15 +970,19 @@ export const ClassworkTab: React.FC<Props> = ({
                     <section className="assignment-block" aria-labelledby={`assignment-${id}-work`}>
                       <div className="block-head">
                         <h4 className="block-title" id={`assignment-${id}-work`}>Student work</h4>
-                        {rows && rows.length > 0 && (
+                        {(!hasSummaryOrRows || totalStudents > 0) && (
                           <button
                             type="button"
                             className="btn btn-ghost btn-sm roster-toggle"
                             aria-expanded={isRosterOpen}
                             aria-controls={`assignment-${id}-roster`}
-                            onClick={() => setRosterOpen((current) => ({ ...current, [id]: !isRosterOpen }))}
+                            onClick={() => toggleRoster(id, isRosterOpen)}
                           >
-                            {isRosterOpen ? 'Hide students' : `Show ${rows.length} ${rows.length === 1 ? 'student' : 'students'}`}
+                            {isRosterOpen
+                              ? 'Hide students'
+                              : totalStudents > 0
+                                ? `Show ${totalStudents} ${totalStudents === 1 ? 'student' : 'students'}`
+                                : 'View submissions'}
                             <ChevronDown size={14} aria-hidden="true" data-open={isRosterOpen || undefined} />
                           </button>
                         )}
@@ -966,20 +993,25 @@ export const ClassworkTab: React.FC<Props> = ({
                           Couldn't load student work.{' '}
                           <button type="button" className="link-button" onClick={() => void loadSubmissions(id)}>Retry</button>
                         </p>
-                      ) : !rows ? (
-                        <div className="turnin is-loading" aria-busy="true">
-                          <div className="turnin-legend"><span>Loading student work…</span></div>
-                          <div className="turnin-track" />
-                        </div>
-                      ) : rows.length === 0 ? (
+                      ) : !hasSummaryOrRows ? (
+                        <p className="block-empty">Select “View submissions” to inspect student work.</p>
+                      ) : totalStudents === 0 ? (
                         <p className="block-empty">No students are enrolled yet.</p>
                       ) : (
                         <TurnInBar graded={graded} toGrade={toGrade} missing={missing} />
                       )}
 
+                      {isRosterOpen && loadState[id] === 'loading' && !rows && (
+                        <div className="turnin is-loading" aria-busy="true" style={{ marginTop: '12px' }}>
+                          <div className="turnin-legend"><span>Loading student submissions…</span></div>
+                          <div className="turnin-track" />
+                        </div>
+                      )}
+
                       {rows && rows.length > 0 && isRosterOpen && (
+                        <>
                         <ul className="roster" id={`assignment-${id}-roster`}>
-                          {sortedRows.map((submission) => {
+                          {visibleRosterRows.map((submission) => {
                             const key = submission.submission_id ?? submission.student_id;
                             const name = studentName(submission);
                             const files = submission.files ?? [];
@@ -1131,6 +1163,21 @@ export const ClassworkTab: React.FC<Props> = ({
                             );
                           })}
                         </ul>
+                        {sortedRows.length > rosterLimit && (
+                          <div className="pagination-bar" style={{ justifyContent: 'center', marginTop: '12px' }}>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => setRosterVisibleCount((current) => ({
+                                ...current,
+                                [id]: rosterLimit + ROSTER_PAGE_SIZE,
+                              }))}
+                            >
+                              Show more students ({sortedRows.length - rosterLimit} remaining)
+                            </button>
+                          </div>
+                        )}
+                        </>
                       )}
                     </section>
                   )}
@@ -1139,6 +1186,18 @@ export const ClassworkTab: React.FC<Props> = ({
             );
           })}
         </ol>
+      )}
+
+      {assignments.length > visibleAssignmentsCount && (
+        <div className="pagination-bar" style={{ justifyContent: 'center' }}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setVisibleAssignmentsCount((count) => count + ASSIGNMENTS_PAGE_SIZE)}
+          >
+            Show more assignments ({assignments.length - visibleAssignmentsCount} remaining)
+          </button>
+        </div>
       )}
     </div>
   );

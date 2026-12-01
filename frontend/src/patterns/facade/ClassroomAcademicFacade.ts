@@ -29,12 +29,20 @@ export interface CourseAnnouncement {
   likes: number;
 }
 
+type CourseListener = (courses: CourseBlueprint[]) => void;
+
+const COURSE_SYNC_TTL_MS = 30_000;
+
 export class ClassroomAcademicFacade {
   private static instance: ClassroomAcademicFacade | null = null;
   private publisher: CourseEventPublisher;
   private courses: CourseBlueprint[] = [];
   private announcements: CourseAnnouncement[] = [];
   private syncPromise: Promise<void> | null = null;
+  private lastSyncedAt = 0;
+  private membersLoadedFor = new Set<number>();
+  private memberRequests = new Map<number, Promise<EnrolledStudent[]>>();
+  private listeners = new Set<CourseListener>();
 
   private constructor() {
     this.publisher = CourseEventPublisher.getInstance();
@@ -42,49 +50,122 @@ export class ClassroomAcademicFacade {
     this.announcements = this.loadAnnouncementsFromStorage();
   }
 
-  public async syncWithBackend(): Promise<void> {
+  public subscribe(listener: CourseListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private notifyListeners(): void {
+    const snapshot = this.getCourses();
+    this.listeners.forEach((listener) => {
+      try {
+        listener(snapshot);
+      } catch (error) {
+        console.error('Course listener error', error);
+      }
+    });
+  }
+
+  public clearCache(): void {
+    this.courses = [];
+    this.lastSyncedAt = 0;
+    this.membersLoadedFor.clear();
+    this.memberRequests.clear();
+    this.notifyListeners();
+  }
+
+  public hasSynced(): boolean {
+    return this.lastSyncedAt > 0;
+  }
+
+  public async syncWithBackend(force = false): Promise<void> {
+    if (!force && this.lastSyncedAt > 0 && Date.now() - this.lastSyncedAt < COURSE_SYNC_TTL_MS) {
+      return;
+    }
     if (this.syncPromise) {
       return this.syncPromise;
     }
     this.syncPromise = (async () => {
       try {
-        const backendCourses = await api.listCourses();
-        const courseMembers = await Promise.all(
-          backendCourses.map((backendCourse) => api.listCourseMembers(backendCourse.course_id))
-        );
-        this.courses = backendCourses.map((backendCourse, index) => {
-          const members: EnrolledStudent[] = courseMembers[index].map((member) => ({
-            id: String(member.student_id),
-            name: member.full_name,
-            email: member.email,
-            avatar: member.full_name.split(/\s+/).map((part) => part[0] || '').join('').slice(0, 2).toUpperCase(),
-            joinedAt: member.enrolled_at ? new Date(member.enrolled_at).toLocaleDateString() : '',
-          }));
+        // Fetch ONLY the course list here — student rosters are lazy-loaded on demand
+        // when opening a course's People tab instead of firing N+1 member requests upfront.
+        const backendCourses = await api.listCourses(force);
+        const existingById = new Map<number, CourseBlueprint>();
+        for (const existing of this.courses) {
+          if (existing.courseId !== undefined) {
+            existingById.set(existing.courseId, existing);
+          }
+        }
+
+        this.courses = backendCourses.map((backendCourse) => {
+          const previous = existingById.get(backendCourse.course_id);
           return new CourseBlueprint(
             backendCourse.course_code,
             `${backendCourse.course_code}: ${backendCourse.course_name}`,
             backendCourse.teacher_name || backendCourse.teacher_email || 'Course teacher',
             'Current term',
-            backendCourse.class_code || '',
+            backendCourse.class_code || previous?.cohortCode || '',
             '#eeeeee',
             backendCourse.students_count ?? 0,
-            [],
-            { quizzes: 20, assignments: 30, attendance: 10, finalExam: 40 },
+            previous?.units ?? [],
+            previous?.gradingWeights ?? { quizzes: 20, assignments: 30, attendance: 10, finalExam: 40 },
             backendCourse.description || '',
-            '',
-            [],
+            previous?.duePreview ?? '',
+            previous?.tags ?? [],
             backendCourse.created_at || new Date().toISOString(),
-            members,
+            previous?.enrolledStudents ?? [],
             backendCourse.course_id,
             backendCourse.teacher_email
           );
         });
+        this.lastSyncedAt = Date.now();
         this.saveCoursesToStorage(this.courses);
+        this.notifyListeners();
       } finally {
         this.syncPromise = null;
       }
     })();
     return this.syncPromise;
+  }
+
+  public async loadCourseMembers(courseId: number, force = false): Promise<EnrolledStudent[]> {
+    const course = this.courses.find((item) => item.courseId === courseId);
+    if (!force && this.membersLoadedFor.has(courseId) && course) {
+      return course.enrolledStudents ?? [];
+    }
+    const existingRequest = this.memberRequests.get(courseId);
+    if (existingRequest && !force) {
+      return existingRequest;
+    }
+
+    const request = (async () => {
+      const rawMembers = await api.listCourseMembers(courseId, force);
+      const members: EnrolledStudent[] = rawMembers.map((member) => ({
+        id: String(member.student_id),
+        name: member.full_name,
+        email: member.email,
+        avatar: member.full_name.split(/\s+/).map((part) => part[0] || '').join('').slice(0, 2).toUpperCase(),
+        joinedAt: member.enrolled_at ? new Date(member.enrolled_at).toLocaleDateString() : '',
+      }));
+      this.membersLoadedFor.add(courseId);
+      const target = this.courses.find((item) => item.courseId === courseId);
+      if (target) {
+        target.enrolledStudents = members;
+        target.studentsCount = Math.max(target.studentsCount, members.length);
+      }
+      return members;
+    })().finally(() => {
+      this.memberRequests.delete(courseId);
+    });
+
+    this.memberRequests.set(courseId, request);
+    return request;
+  }
+
+  public hasLoadedMembers(courseId: number): boolean {
+    return this.membersLoadedFor.has(courseId);
   }
 
   public static getInstance(): ClassroomAcademicFacade {
@@ -102,9 +183,11 @@ export class ClassroomAcademicFacade {
   }
 
   private saveCoursesToStorage(courses: CourseBlueprint[]): void {
-    localStorage.setItem('classoverflow_courses_v2_6', JSON.stringify(courses));
-    localStorage.setItem('classoverflow_courses_v2_5', JSON.stringify(courses));
-    localStorage.setItem('classoverflow_courses_v2_4', JSON.stringify(courses));
+    try {
+      localStorage.setItem('classoverflow_courses_v2_6', JSON.stringify(courses));
+    } catch {
+      // ignore storage quota failures
+    }
   }
 
   private loadAnnouncementsFromStorage(): CourseAnnouncement[] {
