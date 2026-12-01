@@ -7,7 +7,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 _COURSE_FIELDS = """
     c.course_id, c.teacher_id, c.course_name, c.course_code,
     c.description, c.syllabus, c.created_at, t.email AS teacher_email, t.full_name AS teacher_name,
-    (SELECT COUNT(*) FROM public.enrollments e WHERE e.course_id = c.course_id) AS students_count
+    (SELECT COUNT(*) FROM public.enrollments e WHERE e.course_id = c.course_id) AS students_count,
+    (SELECT COUNT(*) FROM public.topics tp WHERE tp.course_id = c.course_id) AS topics_count,
+    (SELECT COUNT(*) FROM public.topics tp WHERE tp.course_id = c.course_id AND tp.is_completed) AS completed_topics_count,
+    (
+        SELECT CASE
+            WHEN COUNT(*) = 0 THEN NULL
+            WHEN COALESCE(SUM(tp.weightage_pct), 0) <= 0 THEN
+                ROUND((COUNT(*) FILTER (WHERE tp.is_completed)::numeric / COUNT(*)::numeric) * 100.0, 1)::float8
+            ELSE
+                ROUND((COALESCE(SUM(CASE WHEN tp.is_completed THEN tp.weightage_pct ELSE 0 END), 0) / SUM(tp.weightage_pct)) * 100.0, 1)::float8
+        END
+        FROM public.topics tp
+        WHERE tp.course_id = c.course_id
+    ) AS syllabus_coverage_pct
 """
 _COURSE_FROM = """
     FROM public.courses c

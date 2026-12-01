@@ -11,6 +11,7 @@ class InMemoryStore:
 
     users: dict[str, dict[str, Any]] = {}
     courses: dict[int, dict[str, Any]] = {}
+    topics: dict[int, dict[str, Any]] = {}
     announcements: dict[int, dict[str, Any]] = {}
     announcement_comments: dict[int, dict[str, Any]] = {}
     memberships: set[tuple[int, str]] = set()
@@ -20,6 +21,7 @@ class InMemoryStore:
     def reset(cls) -> None:
         cls.users.clear()
         cls.courses.clear()
+        cls.topics.clear()
         cls.announcements.clear()
         cls.announcement_comments.clear()
         cls.memberships.clear()

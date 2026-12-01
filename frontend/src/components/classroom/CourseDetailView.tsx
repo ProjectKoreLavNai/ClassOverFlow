@@ -1,10 +1,11 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState, useTransition } from 'react';
 import {
   ArrowLeft, Copy, Check,
-  CheckCircle2, Circle,
+  CheckCircle2, Circle, Plus,
   UserPlus, Lock, Sliders, Search,
 } from 'lucide-react';
 import { CourseBlueprint, type EnrolledStudent } from '../../patterns/prototype/CoursePrototype';
+import { CourseSyllabusComposite } from '../../patterns/composite/SyllabusComposite';
 import { ClassroomAcademicFacade } from '../../patterns/facade/ClassroomAcademicFacade';
 import type { CourseAnnouncement } from '../../patterns/facade/ClassroomAcademicFacade';
 import {
@@ -22,6 +23,7 @@ import api, {
   type BackendComment,
   type BackendGradebook,
   type BackendMark,
+  type BackendTopic,
 } from '../../services/api';
 import { formatDue } from '../../utils/assignmentFormat';
 import { AnnouncementCard } from './AnnouncementCard';
@@ -40,6 +42,9 @@ const JoinCourseModal = lazy(() =>
 );
 const MarksDistributionModal = lazy(() =>
   import('./MarksDistributionModal').then((m) => ({ default: m.MarksDistributionModal }))
+);
+const AddTopicModal = lazy(() =>
+  import('./AddTopicModal').then((m) => ({ default: m.AddTopicModal }))
 );
 
 interface Props {
@@ -138,10 +143,14 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
   const [isPublishing, setIsPublishing] = useState(false);
   const [publishFeedback, setPublishFeedback] = useState<string | null>(null);
 
-  // Class code state
+  // Class code & syllabus state
   const [copiedCode, setCopiedCode] = useState(false);
   const [classCodeFeedback, setClassCodeFeedback] = useState<string | null>(null);
   const [isJoinOpen, setIsJoinOpen] = useState(false);
+  const [topics, setTopics] = useState<BackendTopic[]>([]);
+  const [isAddTopicOpen, setIsAddTopicOpen] = useState(false);
+  const [togglingTopicId, setTogglingTopicId] = useState<number | null>(null);
+  const [syllabusError, setSyllabusError] = useState<string | null>(null);
 
   const isLearner = session?.role === 'student' || session?.role === 'cr';
   const isEnrolled = isLearner
@@ -219,6 +228,8 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
     setDistributionLoadedFor(null);
     setEnrolledMembers(course.enrolledStudents ?? []);
     setMembersError(null);
+    setTopics([]);
+    setSyllabusError(null);
     setAttendancePage(0);
     setGradebookPage(0);
     setPeopleVisibleCount(STUDENTS_PAGE_SIZE);
@@ -238,6 +249,24 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
       .catch((error: unknown) => {
         if (!active) return;
         setDataError(error instanceof Error ? error.message : 'Unable to load course records');
+      });
+
+    api.listTopics(courseId)
+      .then((syllabus) => {
+        if (!active) return;
+        setTopics(syllabus.topics);
+        setSyllabusError(null);
+        const synced = facade.updateCourseCoverage(
+          courseId,
+          syllabus.coverage_pct,
+          syllabus.total_count,
+          syllabus.completed_count
+        );
+        if (synced) onCourseUpdated(synced);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setSyllabusError(error instanceof Error ? error.message : 'Unable to load syllabus topics');
       });
 
     return () => { active = false; };
@@ -523,23 +552,58 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
     }
   };
 
-  const handleToggleTopic = (topicId: string) => {
-    facade.toggleTopicCompletion(course.code, topicId);
-    const updated = facade.getCourseByCode(course.code);
+  const syncSyllabusState = (nextTopics: BackendTopic[]) => {
+    setTopics(nextTopics);
+    if (!course.courseId) return;
+    const composite = new CourseSyllabusComposite(nextTopics);
+    const updated = facade.updateCourseCoverage(
+      course.courseId,
+      composite.getCoveragePercent(),
+      composite.getTotalCount(),
+      composite.getCompletedCount()
+    );
     if (updated) onCourseUpdated(updated);
   };
 
-  const { allTopics, completedTopics, progressPercent, totalHours, coveredHours } = useMemo(() => {
-    const topics = course.units.flatMap((u) => u.topics);
-    const done = topics.filter((t) => t.isCompleted);
+  const handleTopicCreated = (created: BackendTopic) => {
+    setSyllabusError(null);
+    syncSyllabusState([...topics, created]);
+  };
+
+  const handleToggleTopic = async (topic: BackendTopic) => {
+    if (!course.courseId || !isCourseTeacher || togglingTopicId === topic.topic_id) return;
+    setTogglingTopicId(topic.topic_id);
+    setSyllabusError(null);
+    try {
+      const updatedTopic = await api.updateTopic(course.courseId, topic.topic_id, {
+        is_completed: !topic.is_completed,
+      });
+      syncSyllabusState(
+        topics.map((item) => (item.topic_id === updatedTopic.topic_id ? updatedTopic : item))
+      );
+    } catch (error) {
+      setSyllabusError(error instanceof Error ? error.message : 'Unable to update topic');
+    } finally {
+      setTogglingTopicId(null);
+    }
+  };
+
+  const {
+    completedTopicsCount,
+    totalTopicsCount,
+    totalWeightage,
+    completedWeightage,
+    progressPercent,
+  } = useMemo(() => {
+    const composite = new CourseSyllabusComposite(topics);
     return {
-      allTopics: topics,
-      completedTopics: done,
-      progressPercent: topics.length > 0 ? Math.round((done.length / topics.length) * 100) : null,
-      totalHours: topics.reduce((sum, t) => sum + t.durationHours, 0),
-      coveredHours: done.reduce((sum, t) => sum + t.durationHours, 0),
+      completedTopicsCount: composite.getCompletedCount(),
+      totalTopicsCount: composite.getTotalCount(),
+      totalWeightage: composite.getTotalWeightage(),
+      completedWeightage: composite.getCompletedWeightage(),
+      progressPercent: composite.getCoveragePercent(),
     };
-  }, [course.units]);
+  }, [topics]);
 
   const cleanTitle = course.title.replace(/^[A-Z]{2,4}-\d{3,4}:\s*/, '');
   const sectionLine = course.sectionInfo.split('•').map((s) => s.trim()).filter((s) => !/credit/i.test(s)).join(' · ');
@@ -910,66 +974,86 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
                 <div>
                   <h2 id="coverage-title" className="panel-title" style={{ fontSize: '2.2rem' }}>Syllabus coverage</h2>
                   <p className="panel-note num">
-                    {completedTopics.length} of {allTopics.length} topics · {coveredHours} of {totalHours} lecture hours
+                    {totalTopicsCount === 0
+                      ? 'No topics added yet'
+                      : `${completedTopicsCount} of ${totalTopicsCount} topics · ${completedWeightage}% of ${totalWeightage}% weighted`}
                   </p>
                 </div>
                 <span className="stat-value" style={{ marginTop: 0 }}>
-                  {progressPercent === null ? '–' : <>{progressPercent}<span className="stat-unit">%</span></>}
+                  {progressPercent === null ? '–' : <>{Math.round(progressPercent)}<span className="stat-unit">%</span></>}
                 </span>
               </div>
 
-              <ul className="rows">
-                {course.units.map((unit) => {
-                  const unitHours = unit.topics.reduce((s, t) => s + t.durationHours, 0);
-                  const unitDone = unit.topics.filter((t) => t.isCompleted).reduce((s, t) => s + t.durationHours, 0);
-                  return (
-                    <li key={unit.title} className="row" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(120px, 2fr) 72px', alignItems: 'center' }}>
-                      <span className="row-title" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{unit.title}</span>
-                      <div className="bar" aria-hidden="true">
-                        <div className="bar-fill" style={{ width: unitHours > 0 ? `${(unitDone / unitHours) * 100}%` : '0%' }} />
-                      </div>
-                      <span className="num muted" style={{ textAlign: 'right', fontSize: '0.82rem' }}>{unitDone} / {unitHours} h</span>
-                    </li>
-                  );
-                })}
-              </ul>
+              {totalTopicsCount > 0 && (
+                <div className="bar" aria-hidden="true" style={{ marginTop: '8px' }}>
+                  <div
+                    className="bar-fill"
+                    style={{ width: `${progressPercent ?? 0}%` }}
+                  />
+                </div>
+              )}
             </section>
 
+            {/* Topic-by-Topic Checklist */}
             <section className="panel" aria-labelledby="topics-title">
               <div className="panel-head">
-                <h2 id="topics-title" className="panel-title" style={{ fontSize: '1.4rem' }}>Topics</h2>
-                {session?.canEditGrades() && <span className="panel-note">Tick a topic once it's been taught</span>}
+                <div>
+                  <h2 id="topics-title" className="panel-title" style={{ fontSize: '1.4rem' }}>Topics</h2>
+                  {isCourseTeacher && (
+                    <span className="panel-note">
+                      Check a topic once it&apos;s been taught · Total weightage: {totalWeightage}%
+                    </span>
+                  )}
+                </div>
+                {isCourseTeacher && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => setIsAddTopicOpen(true)}
+                  >
+                    <Plus size={15} aria-hidden="true" />
+                    <span>Add topic</span>
+                  </button>
+                )}
               </div>
-              {allTopics.length === 0 ? (
+
+              {syllabusError && (
+                <p className="notice notice-negative" role="alert" style={{ marginBottom: '12px' }}>
+                  {syllabusError}
+                </p>
+              )}
+
+              {topics.length === 0 ? (
                 <p className="muted">This course has no syllabus topics yet.</p>
               ) : (
                 <ul className="rows">
-                  {allTopics.map((topic) => (
-                    <li key={topic.id} className="row">
+                  {topics.map((topic) => (
+                    <li key={topic.topic_id} className="row">
                       <div className="row-main">
-                        <span className="row-title">{topic.title}</span>
+                        <span className="row-title">{topic.topic_name}</span>
                         <span className="row-meta">
-                          {topic.learningObjectives.join(', ')} · {topic.durationHours} h
+                          {topic.description ? `${topic.description} · ` : ''}{topic.weightage_pct}% weight
                         </span>
                       </div>
                       <div className="row-end">
-                        <span className="row-meta" style={{ marginTop: 0, color: topic.isCompleted ? 'var(--text)' : undefined }}>
-                          {topic.isCompleted ? 'Covered' : 'Not yet covered'}
+                        <span className="row-meta" style={{ marginTop: 0, color: topic.is_completed ? 'var(--text)' : undefined }}>
+                          {topic.is_completed ? 'Covered' : 'Not yet covered'}
                         </span>
-                        {session?.canEditGrades() ? (
+                        {isCourseTeacher ? (
                           <button
                             type="button"
                             className="btn btn-ghost btn-sm btn-icon"
-                            onClick={() => handleToggleTopic(topic.id)}
-                            aria-pressed={topic.isCompleted}
-                            aria-label={`Mark "${topic.title}" as ${topic.isCompleted ? 'not covered' : 'covered'}`}
-                            style={{ color: topic.isCompleted ? 'var(--data)' : 'var(--muted)' }}
+                            onClick={() => void handleToggleTopic(topic)}
+                            disabled={togglingTopicId === topic.topic_id}
+                            aria-pressed={topic.is_completed}
+                            aria-label={`Mark "${topic.topic_name}" as ${topic.is_completed ? 'not covered' : 'covered'}`}
+                            style={{ color: topic.is_completed ? 'var(--data)' : 'var(--muted)' }}
                           >
-                            {topic.isCompleted ? <CheckCircle2 size={18} aria-hidden="true" /> : <Circle size={18} aria-hidden="true" />}
+                            {topic.is_completed ? <CheckCircle2 size={18} aria-hidden="true" /> : <Circle size={18} aria-hidden="true" />}
                           </button>
                         ) : (
-                          <span style={{ display: 'inline-flex', color: topic.isCompleted ? 'var(--data)' : 'var(--control)' }} aria-hidden="true">
-                            {topic.isCompleted ? <CheckCircle2 size={18} /> : <Circle size={18} />}
+                          <span style={{ display: 'inline-flex', color: topic.is_completed ? 'var(--data)' : 'var(--control)' }} aria-hidden="true">
+                            {topic.is_completed ? <CheckCircle2 size={18} /> : <Circle size={18} />}
                           </span>
                         )}
                       </div>
@@ -1636,6 +1720,18 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
               setActiveDistribution(newDist);
               setGradebookFeedback('Marks distribution updated successfully.');
             }}
+          />
+        </Suspense>
+      )}
+
+      {/* Add Syllabus Topic Modal (for course owner teacher) */}
+      {isAddTopicOpen && isCourseTeacher && course.courseId && (
+        <Suspense fallback={null}>
+          <AddTopicModal
+            courseId={course.courseId}
+            isOpen={isAddTopicOpen}
+            onClose={() => setIsAddTopicOpen(false)}
+            onCreated={handleTopicCreated}
           />
         </Suspense>
       )}

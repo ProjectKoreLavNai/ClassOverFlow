@@ -117,7 +117,10 @@ export class ClassroomAcademicFacade {
             backendCourse.created_at || new Date().toISOString(),
             previous?.enrolledStudents ?? [],
             backendCourse.course_id,
-            backendCourse.teacher_email
+            backendCourse.teacher_email,
+            backendCourse.syllabus_coverage_pct ?? null,
+            backendCourse.topics_count ?? 0,
+            backendCourse.completed_topics_count ?? 0
           );
         });
         this.lastSyncedAt = Date.now();
@@ -304,6 +307,21 @@ export class ClassroomAcademicFacade {
       item.likes += 1;
       this.saveAnnouncementsToStorage(this.announcements);
     }
+  }
+
+  public updateCourseCoverage(
+    courseId: number,
+    coveragePct: number | null,
+    topicsCount: number,
+    completedTopicsCount: number
+  ): CourseBlueprint | undefined {
+    const course = this.courses.find((c) => c.courseId === courseId);
+    if (!course) return undefined;
+    course.syllabusCoveragePct = coveragePct;
+    course.topicsCount = topicsCount;
+    course.completedTopicsCount = completedTopicsCount;
+    this.saveCoursesToStorage(this.courses);
+    return course;
   }
 
   public toggleTopicCompletion(courseCode: string, topicId: string): void {

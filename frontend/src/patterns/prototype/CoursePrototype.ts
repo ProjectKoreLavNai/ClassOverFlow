@@ -69,6 +69,9 @@ export class CourseBlueprint implements ICloneable<CourseBlueprint> {
   public enrolledStudents: EnrolledStudent[];
   public courseId?: number;
   public instructorEmail?: string;
+  public syllabusCoveragePct?: number | null;
+  public topicsCount?: number;
+  public completedTopicsCount?: number;
 
   constructor(
     code: string,
@@ -86,7 +89,10 @@ export class CourseBlueprint implements ICloneable<CourseBlueprint> {
     createdAt?: string,
     enrolledStudents: EnrolledStudent[] = [],
     courseId?: number,
-    instructorEmail?: string
+    instructorEmail?: string,
+    syllabusCoveragePct: number | null = null,
+    topicsCount: number = 0,
+    completedTopicsCount: number = 0
   ) {
     this.code = code;
     this.title = title;
@@ -104,6 +110,9 @@ export class CourseBlueprint implements ICloneable<CourseBlueprint> {
     this.enrolledStudents = enrolledStudents;
     this.courseId = courseId;
     this.instructorEmail = instructorEmail;
+    this.syllabusCoveragePct = syllabusCoveragePct;
+    this.topicsCount = topicsCount;
+    this.completedTopicsCount = completedTopicsCount;
   }
 
   /**

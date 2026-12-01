@@ -74,6 +74,30 @@ export interface BackendCourse {
   teacher_id?: number;
   created_at?: string;
   students_count?: number;
+  topics_count?: number;
+  completed_topics_count?: number;
+  syllabus_coverage_pct?: number | null;
+}
+
+export interface BackendTopic {
+  topic_id: number;
+  course_id: number;
+  topic_name: string;
+  description?: string | null;
+  sequence_no: number;
+  weightage_pct: number;
+  is_completed: boolean;
+  completed_at?: string | null;
+}
+
+export interface BackendSyllabusSummary {
+  course_id: number;
+  topics: BackendTopic[];
+  coverage_pct: number | null;
+  completed_count: number;
+  total_count: number;
+  completed_weightage_pct: number;
+  total_weightage_pct: number;
 }
 
 export interface BackendMark {
@@ -1094,6 +1118,35 @@ class ApiClient {
   ): Promise<CourseStreamingPreference> {
     const res = await this.request<{ data: CourseStreamingPreference }>(`/api/v1/courses/${courseId}/streaming-preferences`, {
       method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    return res.data;
+  }
+
+  // Syllabus Topics
+  public async listTopics(courseId: number): Promise<BackendSyllabusSummary> {
+    const res = await this.request<{ data: BackendSyllabusSummary }>(`/api/v1/courses/${courseId}/topics`);
+    return res.data;
+  }
+
+  public async createTopic(
+    courseId: number,
+    payload: { topic_name: string; description?: string; weightage_pct: number }
+  ): Promise<BackendTopic> {
+    const res = await this.request<{ data: BackendTopic }>(`/api/v1/courses/${courseId}/topics`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return res.data;
+  }
+
+  public async updateTopic(
+    courseId: number,
+    topicId: number,
+    payload: { is_completed?: boolean; topic_name?: string; description?: string | null; weightage_pct?: number }
+  ): Promise<BackendTopic> {
+    const res = await this.request<{ data: BackendTopic }>(`/api/v1/courses/${courseId}/topics/${topicId}`, {
+      method: 'PATCH',
       body: JSON.stringify(payload),
     });
     return res.data;
