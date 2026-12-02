@@ -16,6 +16,7 @@ import {
   toDateTimeLocal,
 } from '../../utils/assignmentFormat';
 import { AttachmentPicker } from './AttachmentPicker';
+import { QuizPanel } from './QuizPanel';
 
 const ASSIGNMENTS_PAGE_SIZE = 8;
 const ROSTER_PAGE_SIZE = 15;
@@ -1198,6 +1199,10 @@ export const ClassworkTab: React.FC<Props> = ({
             Show more assignments ({assignments.length - visibleAssignmentsCount} remaining)
           </button>
         </div>
+      )}
+
+      {courseId && isLearner && !canManage && (
+        <QuizPanel courseId={courseId} canManage={false} isLearner={isLearner} />
       )}
     </div>
   );

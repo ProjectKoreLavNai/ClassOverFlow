@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Sparkles, HelpCircle, FileText, CheckCircle2, Copy, BookOpen } from 'lucide-react';
+import { Sparkles, FileText, CheckCircle2, Copy, BookOpen } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { SecurityBouncerProxy } from '../../patterns/proxy';
 
@@ -11,11 +11,6 @@ export const AIStudioView: React.FC = () => {
   const [topic, setTopic] = useState('Architectural Design Patterns (GoF & Structural)');
   const [isGeneratingPlan, setIsGeneratingPlan] = useState(false);
   const [generatedDraft, setGeneratedDraft] = useState<string | null>(null);
-
-  // 2. Formative 10-Question Quiz Engine State
-  const [quizTopic, setQuizTopic] = useState('Structural Patterns & UML Class Diagrams');
-  const [isGeneratingQuiz, setIsGeneratingQuiz] = useState(false);
-  const [generatedQuiz, setGeneratedQuiz] = useState<Array<{ q: string; options: string[]; answer: number; explanation: string }> | null>(null);
 
   // 3. Slide & Lecture Summarizer State (Available for Students)
   const [slideDeck, setSlideDeck] = useState('Lecture 01-04: Software Architecture & Requirements Engineering');
@@ -44,32 +39,8 @@ export const AIStudioView: React.FC = () => {
   1. Motivation (15m): Disparate subsystems vs. unified client interfaces.
   2. Live Demonstration (25m): Step-by-step UML modeling of the Facade & Proxy bouncers.
   3. Interactive Student Activity (30m): Reverse-engineering role-based access control filters.
-• Formative Assessment: 10 MCQ automated quiz covering ACID transaction boundaries & proxy traps.`);
+• Formative Assessment: a short group review covering ACID transaction boundaries & proxy traps.`);
     }, 900);
-  };
-
-  const handleGenerateQuiz = () => {
-    const check = SecurityBouncerProxy.inspectAction('generate_quiz', session);
-    if (!check.allowed) {
-      setViolation(check);
-      return;
-    }
-    setIsGeneratingQuiz(true);
-    setTimeout(() => {
-      setIsGeneratingQuiz(false);
-      setGeneratedQuiz([
-        { q: 'Which GoF structural pattern provides a surrogate or placeholder to control access to another object?', options: ['Adapter', 'Proxy', 'Facade', 'Composite'], answer: 1, explanation: 'Proxy controls and manages access to the underlying real subject.' },
-        { q: 'What is the primary role of a Facade pattern in enterprise architectural design?', options: ['Manage object creation lifecycles', 'Provide a simplified, unified interface to a complex subsystem', 'Serialize data over network sockets', 'Enforce immutable database schema'], answer: 1, explanation: 'Facade simplifies subsystem complexity by presenting a high-level facade interface.' },
-        { q: 'In Role-Based Access Control (RBAC), at which layer should the security proxy intercept unauthorized requests?', options: ['Database write trigger', 'Client rendering cycle', 'Application Gateway / Service Boundary', 'Physical storage controller'], answer: 2, explanation: 'Service boundaries and gateway proxies block unauthorized executions before business logic fires.' },
-        { q: 'Which pattern is ideal when cloning an existing syllabus blueprint without subclass coupling?', options: ['Singleton', 'Prototype', 'Observer', 'State'], answer: 1, explanation: 'Prototype permits cloning existing objects via clone interfaces.' },
-        { q: 'How does an Academic Facade prevent tight coupling in classroom management workflows?', options: ['By exposing raw SQL queries', 'By encapsulating grade calculation, attendance, and roster synchronization behind single calls', 'By running multiple daemon threads', 'By bypassing role validation'], answer: 1, explanation: 'It orchestrates complex operations through a clean, coarse-grained API.' },
-        { q: 'In multi-channel academic notifications, which pattern notifies Discord and Messenger listeners concurrently?', options: ['Observer', 'Command', 'Memento', 'Interpreter'], answer: 0, explanation: 'Observer defines a one-to-many dependency between subject and notification channels.' },
-        { q: 'When is Chain of Responsibility preferable over nested if-else validation statements?', options: ['When only one single check is ever needed', 'When sequential authentication and institutional verification filters must be decoupled', 'When sorting array elements', 'When compiling WebAssembly code'], answer: 1, explanation: 'Chain of Responsibility links independent handlers without tight coupling.' },
-        { q: 'Which statement best describes the Singleton pattern in session authentication state?', options: ['Creates a new session object per HTTP request', 'Ensures a single shared instance manages global authentication state', 'Requires multiple inheritance', 'Disables garbage collection'], answer: 1, explanation: 'Singleton guarantees only one instance exists and provides a global access point.' },
-        { q: 'What is the key benefit of formative assessment quizzes over summative examinations?', options: ['Formative quizzes award final graduation degrees', 'They provide immediate feedback for continuous learning rather than final grading judgment', 'They take 3 hours to grade manually', 'They require external invigilators'], answer: 1, explanation: 'Formative quizzes assess real-time student understanding and pinpoint syllabus gaps.' },
-        { q: 'In UML Class Diagrams, how is a dependency relationship between an interface and implementer represented?', options: ['Solid line with solid arrowhead', 'Dashed line with hollow triangle arrowhead', 'Dotted red circle', 'Double parallel lines'], answer: 1, explanation: 'Interface realization is denoted with a dashed line ending with a hollow triangular arrowhead.' }
-      ]);
-    }, 1000);
   };
 
   const handleGenerateSummary = () => {
@@ -108,7 +79,7 @@ export const AIStudioView: React.FC = () => {
   return (
     <div className="animate-fade-in" style={{ padding: '2rem' }}>
       {isTeacher && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '2rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '2rem' }}>
 
           {/* ====================================================================
               TOOL 1: DRAFT AI LECTURE PLAN (AVAILABLE FOR TEACHER)
@@ -156,71 +127,12 @@ export const AIStudioView: React.FC = () => {
             </div>
           </div>
 
-          {/* ====================================================================
-              TOOL 2: FORMATIVE 10-QUESTION QUIZ ENGINE (AVAILABLE FOR TEACHER)
-              ==================================================================== */}
-          <div className="academic-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--color-success)' }}>
-                  <HelpCircle size={20} />
-                  <h3 style={{ fontSize: '1.35rem', margin: 0 }}>Formative 10-Question Quiz Engine</h3>
-                </div>
-                <span style={{ fontSize: '0.74rem', color: 'var(--color-success)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-                  <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: 'var(--color-success)' }} />
-                  Teacher Privilege
-                </span>
-              </div>
-
-              <p style={{ color: 'var(--color-muted-foreground)', fontSize: '0.88rem', marginBottom: '1.25rem' }}>
-                Automatically synthesizes 10 multiple-choice questions aligned with lecture outcomes, equipped with instant automated grading and answer keys.
-              </p>
-
-              <div style={{ marginBottom: '1.25rem' }}>
-                <label style={{ display: 'block', fontFamily: 'var(--font-display)', fontSize: '0.74rem', fontWeight: 600, marginBottom: '0.4rem' }}>
-                  Target Syllabus Unit / Topic:
-                </label>
-                <input
-                  type="text"
-                  value={quizTopic}
-                  onChange={(e) => setQuizTopic(e.target.value)}
-                  style={{ width: '100%', padding: '0.65rem 0.85rem', borderRadius: '6px', border: '1px solid var(--color-border-strong)', boxSizing: 'border-box' }}
-                />
-              </div>
-
-              <button
-                className="btn btn-secondary"
-                disabled={isGeneratingQuiz}
-                onClick={handleGenerateQuiz}
-                style={{ width: '100%', padding: '0.65rem' }}
-              >
-                <HelpCircle size={16} />
-                <span>{isGeneratingQuiz ? 'Authoring 10 Formative Questions...' : 'Draft 10-Question Quiz'}</span>
-              </button>
-
-              {generatedQuiz && (
-                <div style={{ marginTop: '1.25rem', maxHeight: '280px', overflowY: 'auto', padding: '0.85rem', backgroundColor: 'var(--color-surface-sunken)', borderRadius: '6px', display: 'flex', flexDirection: 'column', gap: '0.75rem', fontSize: '0.82rem' }}>
-                  <div style={{ fontWeight: 700, color: 'var(--color-success)' }}>
-                    10 Questions Generated with Answer Keys
-                  </div>
-                  {generatedQuiz.map((item, idx) => (
-                    <div key={idx} style={{ borderBottom: '1px solid var(--color-border)', paddingBottom: '0.5rem' }}>
-                      <strong>Q{idx + 1}: {item.q}</strong>
-                      <div style={{ margin: '0.35rem 0', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.25rem' }}>
-                        {item.options.map((opt, optIdx) => (
-                          <span key={optIdx} style={{ color: optIdx === item.answer ? 'var(--color-success)' : 'var(--color-muted-foreground)', fontWeight: optIdx === item.answer ? 600 : 400 }}>
-                            {String.fromCharCode(65 + optIdx)}. {opt} {optIdx === item.answer && ' (answer)'}
-                          </span>
-                        ))}
-                      </div>
-                      <span style={{ fontSize: '0.74rem', color: 'var(--color-accent-text)' }}>Rationale: {item.explanation}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-
+          <aside className="academic-card">
+            <h3 style={{ fontSize: '1.15rem', marginTop: 0 }}>Course quizzes</h3>
+            <p style={{ color: 'var(--color-muted-foreground)', fontSize: '0.88rem' }}>
+              Create and review quizzes, publish them to enrolled students, and view results from the course's AI Studio tab.
+            </p>
+          </aside>
         </div>
       )}
 

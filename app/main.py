@@ -7,6 +7,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -30,20 +31,45 @@ async def _startup_db_check():
         InMemoryStore.seed_defaults()
 
 
+async def _quiz_expiration_loop():
+    while True:
+        try:
+            async with engine.begin() as connection:
+                result = await connection.execute(
+                    text("SELECT public.finalize_expired_quiz_attempts()")
+                )
+                finalized_count = int(result.scalar_one())
+                if finalized_count:
+                    logger.info("Automatically finalized %s expired quiz attempt(s).", finalized_count)
+        except (OSError, SQLAlchemyError) as exc:
+            logger.warning("Expired quiz attempt processing failed: %s", exc)
+        await asyncio.sleep(15)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    expiration_task = None
     if settings.storage_backend == "database":
         asyncio.create_task(_startup_db_check())
+        expiration_task = asyncio.create_task(_quiz_expiration_loop())
     else:
         InMemoryStore.seed_defaults()
-    yield
-    if settings.storage_backend == "database":
-        await engine.dispose()
+    try:
+        yield
+    finally:
+        if expiration_task is not None:
+            expiration_task.cancel()
+            try:
+                await expiration_task
+            except asyncio.CancelledError:
+                pass
+        if settings.storage_backend == "database":
+            await engine.dispose()
 
 
 app = FastAPI(
     title="ClassOverFlow API",
-    description="FastAPI backend for authentication, course management, and announcements.",
+    description="FastAPI backend for authentication, course management, quizzes, and announcements.",
     version="0.1.0",
     docs_url="/docs",
     redoc_url="/redoc",

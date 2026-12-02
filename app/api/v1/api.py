@@ -19,6 +19,7 @@ from app.api.v1.routes.streaming import (
     streaming_router,
 )
 from app.api.v1.routes.topics import router as topics_router
+from app.api.v1.routes.quizzes import course_quiz_router, quiz_router
 
 api_router = APIRouter()
 api_router.include_router(auth_router)
@@ -34,3 +35,5 @@ api_router.include_router(submission_router)
 api_router.include_router(streaming_router)
 api_router.include_router(course_streaming_router)
 api_router.include_router(topics_router)
+api_router.include_router(course_quiz_router)
+api_router.include_router(quiz_router)

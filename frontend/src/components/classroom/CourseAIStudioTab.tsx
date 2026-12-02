@@ -5,6 +5,7 @@ import { SecurityBouncerProxy } from '../../patterns/proxy';
 import type { IUserSession } from '../../types/auth';
 import type { SecurityCheckResult } from '../../patterns/proxy';
 import api, { type BackendAnnouncement } from '../../services/api';
+import { QuizPanel } from './QuizPanel';
 
 interface Props {
   course: CourseBlueprint;
@@ -30,13 +31,7 @@ export const CourseAIStudioTab: React.FC<Props> = ({
   const [planPublished, setPlanPublished] = useState(false);
   const [publishError, setPublishError] = useState<string | null>(null);
 
-  // Tool 2: Formative 10-Question Quiz Engine (Teacher only)
-  const [quizTopic, setQuizTopic] = useState(`${course.code} Formative Quiz: GoF Patterns & Architecture`);
-  const [isGeneratingQuiz, setIsGeneratingQuiz] = useState(false);
-  const [generatedQuiz, setGeneratedQuiz] = useState<Array<{ q: string; options: string[]; answer: number; explanation: string }> | null>(null);
-  const [quizAssigned, setQuizAssigned] = useState(false);
-
-  // Tool 3: Slide & Lecture Summarizer (Available for Students)
+  // Tool 2: Slide & Lecture Summarizer (Available for Students)
   const [slideDeck, setSlideDeck] = useState(`${course.code} Lecture 01-04: Software Architecture & Requirements`);
   const [isGeneratingSummary, setIsGeneratingSummary] = useState(false);
   const [generatedSummary, setGeneratedSummary] = useState<{
@@ -62,7 +57,7 @@ export const CourseAIStudioTab: React.FC<Props> = ({
   1. Introduction (15m): software decoupling and anti-patterns.
   2. Live walkthrough (30m): step-by-step UML modelling of Proxy and Facade boundaries.
   3. Student drill (25m): identifying RBAC security bouncers in transaction pipelines.
-• Formative assessment: 10 MCQ quiz on architectural trade-offs.`);
+• Formative assessment: small-group design review and exit ticket.`);
     }, 350);
   };
 
@@ -80,35 +75,6 @@ export const CourseAIStudioTab: React.FC<Props> = ({
     } catch (error) {
       setPublishError(error instanceof Error ? error.message : 'Unable to publish lecture plan');
     }
-  };
-
-  const handleGenerateQuiz = () => {
-    const check = SecurityBouncerProxy.inspectAction('generate_quiz', session);
-    if (!check.allowed) {
-      onViolation(check);
-      return;
-    }
-    setIsGeneratingQuiz(true);
-    window.setTimeout(() => {
-      setIsGeneratingQuiz(false);
-      setGeneratedQuiz([
-        { q: 'Which GoF pattern provides a surrogate or bouncer to control access to a target object?', options: ['Adapter', 'Proxy', 'Facade', 'Composite'], answer: 1, explanation: 'Proxy controls access to another object (e.g. RBAC security bouncer).' },
-        { q: 'What is the primary role of a Facade pattern in enterprise architectural design?', options: ['Manage object creation lifecycles', 'Provide a simplified, unified interface to a complex subsystem', 'Serialize network buffers', 'Enforce immutable database schema'], answer: 1, explanation: 'Facade encapsulates subsystem complexity behind a simple coarse-grained interface.' },
-        { q: 'In Role-Based Access Control (RBAC), at which layer should the security proxy intercept unauthorized requests?', options: ['Database write trigger', 'Client rendering cycle', 'Application Gateway / Service Boundary', 'Physical disk controller'], answer: 2, explanation: 'Service boundaries intercept unauthorized calls before business logic executes.' },
-        { q: 'Which pattern is ideal when cloning an existing syllabus blueprint without subclass coupling?', options: ['Singleton', 'Prototype', 'Observer', 'State'], answer: 1, explanation: 'Prototype permits cloning existing objects via clone interfaces.' },
-        { q: 'How does an Academic Facade prevent tight coupling in classroom management workflows?', options: ['By exposing raw SQL queries', 'By encapsulating grade calculation, attendance, and roster synchronization behind single calls', 'By running background daemons', 'By bypassing role validation'], answer: 1, explanation: 'It orchestrates complex operations through a clean, unified API.' },
-        { q: 'In multi-channel academic notifications, which pattern notifies Discord and Messenger listeners concurrently?', options: ['Observer', 'Command', 'Memento', 'Interpreter'], answer: 0, explanation: 'Observer defines a one-to-many subscription model between subjects and notification sinks.' },
-        { q: 'When is Chain of Responsibility preferable over nested if-else validation statements?', options: ['When only one single check is ever needed', 'When sequential authentication and institutional verification filters must be decoupled', 'When sorting array elements', 'When compiling WebAssembly code'], answer: 1, explanation: 'Chain of Responsibility links independent handlers without rigid coupling.' },
-        { q: 'Which statement best describes the Singleton pattern in session authentication state?', options: ['Creates a new session object per HTTP request', 'Ensures a single shared instance manages global authentication state', 'Requires multiple inheritance', 'Disables garbage collection'], answer: 1, explanation: 'Singleton guarantees only one instance exists and provides a global access point.' },
-        { q: 'What is the key benefit of formative assessment quizzes over summative examinations?', options: ['Formative quizzes award final graduation degrees', 'They provide immediate feedback for continuous learning rather than final grading judgment', 'They take 3 hours to grade manually', 'They require external invigilators'], answer: 1, explanation: 'Formative quizzes assess real-time student understanding and pinpoint syllabus gaps.' },
-        { q: 'In UML Class Diagrams, how is a dependency relationship between an interface and implementer represented?', options: ['Solid line with solid arrowhead', 'Dashed line with hollow triangle arrowhead', 'Dotted red circle', 'Double parallel lines'], answer: 1, explanation: 'Interface realization is denoted with a dashed line ending with a hollow triangular arrowhead.' },
-      ]);
-    }, 350);
-  };
-
-  const handleAssignQuiz = () => {
-    setQuizAssigned(true);
-    window.setTimeout(() => setQuizAssigned(false), 4000);
   };
 
   const handleGenerateSummary = () => {
@@ -147,7 +113,7 @@ export const CourseAIStudioTab: React.FC<Props> = ({
   return (
     <div className="stack">
       {isTeacher && (
-        <div className="split">
+        <div className="stack">
           <section className="panel" aria-labelledby="plan-title">
             <h2 id="plan-title" className="panel-title" style={{ fontSize: '1.25rem', marginBottom: '4px' }}>Lecture plan</h2>
             <p className="panel-desc" style={{ marginTop: 0 }}>
@@ -199,63 +165,11 @@ export const CourseAIStudioTab: React.FC<Props> = ({
             )}
           </section>
 
-          <section className="panel" aria-labelledby="quiz-title">
-            <h2 id="quiz-title" className="panel-title" style={{ fontSize: '1.25rem', marginBottom: '4px' }}>10-question quiz</h2>
-            <p className="panel-desc" style={{ marginTop: 0 }}>
-              Writes 10 multiple-choice questions with an answer key, graded automatically when students submit.
-            </p>
-
-            <label className="field" style={{ marginBottom: '14px' }}>
-              <span className="field-label">Unit or quiz topic</span>
-              <input
-                className="input"
-                type="text"
-                name="quiz-topic"
-                autoComplete="off"
-                value={quizTopic}
-                onChange={(e) => setQuizTopic(e.target.value)}
-              />
-            </label>
-
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-              <button className={`btn btn-sm ${generatedQuiz ? 'btn-secondary' : 'btn-primary'}`} disabled={isGeneratingQuiz} onClick={handleGenerateQuiz}>
-                {isGeneratingQuiz ? 'Writing questions…' : generatedQuiz ? 'Write again' : 'Write quiz'}
-              </button>
-
-              {generatedQuiz && (
-                <button className="btn btn-primary btn-sm" onClick={handleAssignQuiz}>
-                  Assign to classwork
-                </button>
-              )}
-            </div>
-
-            <div aria-live="polite">
-              {quizAssigned && (
-                <p className="notice notice-positive" style={{ marginTop: '12px' }}>
-                  Quiz added to Classwork with automatic grading.
-                </p>
-              )}
-            </div>
-
-            {generatedQuiz && (
-              <ol style={{ marginTop: '16px', maxHeight: '320px', overflowY: 'auto', overscrollBehavior: 'contain', paddingLeft: '20px', display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '0.82rem' }}>
-                {generatedQuiz.map((item, idx) => (
-                  <li key={idx}>
-                    <span style={{ fontWeight: 500 }}>{item.q}</span>
-                    <ul style={{ listStyle: 'none', margin: '4px 0', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '2px 12px' }}>
-                      {item.options.map((opt, optIdx) => (
-                        <li key={optIdx} style={{ color: optIdx === item.answer ? 'var(--text)' : 'var(--muted)', fontWeight: optIdx === item.answer ? 500 : 400 }}>
-                          {String.fromCharCode(65 + optIdx)}. {opt}{optIdx === item.answer && ' (answer)'}
-                        </li>
-                      ))}
-                    </ul>
-                    <span className="muted" style={{ fontSize: '0.74rem' }}>{item.explanation}</span>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </section>
         </div>
+      )}
+
+      {isTeacher && course.courseId && (
+        <QuizPanel courseId={course.courseId} canManage={isTeacher} isLearner={false} />
       )}
 
       {!isTeacher && (

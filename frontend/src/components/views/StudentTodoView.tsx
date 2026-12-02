@@ -12,7 +12,8 @@ const JoinCourseModal = lazy(() =>
 type TodoFilter = 'assigned' | 'missing' | 'done';
 
 interface TodoTask {
-  id: number;
+  id: string;
+  itemType: 'ASSIGNMENT' | 'QUIZ';
   courseCode: string;
   course: string;
   title: string;
@@ -24,22 +25,44 @@ interface TodoTask {
 const TODO_PAGE_SIZE = 30;
 
 const mapTodoTask = (task: UpcomingTodoAssignment, now: number): TodoTask => {
-  const isDone = task.submission_status === 'SUBMITTED' || task.submission_status === 'GRADED';
-  const isPast = Boolean(task.deadline && new Date(task.deadline).getTime() < now);
+  const isDone = ['SUBMITTED', 'GRADED', 'TIMED_OUT'].includes(task.submission_status ?? '');
+  const isPast = task.item_type === 'QUIZ'
+    ? task.status === 'CLOSED' || Boolean(task.deadline && new Date(task.deadline).getTime() < now)
+    : Boolean(task.deadline && new Date(task.deadline).getTime() < now);
   const status: TodoFilter = isDone ? 'done' : isPast ? 'missing' : 'assigned';
+  const startTimeDate = task.start_time ? new Date(task.start_time) : null;
+  const startTime = startTimeDate?.getTime() ?? null;
+  const dateLabel = task.item_type === 'QUIZ'
+    ? [
+      startTimeDate && startTime !== null && startTime > now
+        ? `Opens ${startTimeDate.toLocaleString()}`
+        : null,
+      task.deadline ? `Closes ${new Date(task.deadline).toLocaleString()}` : null,
+      startTime === null || startTime <= now
+        ? task.deadline ? null : `Available now · ${task.duration_minutes} min`
+        : null,
+    ].filter(Boolean).join(' · ')
+    : task.deadline ? `Due ${new Date(task.deadline).toLocaleString()}` : 'No deadline';
 
   return {
-    id: task.assignment_id,
+    id: `${task.item_type.toLowerCase()}-${task.assignment_id ?? task.quiz_id}`,
+    itemType: task.item_type,
     courseCode: task.course_code,
     course: task.course_name,
     title: task.title,
-    deadline: task.deadline ? new Date(task.deadline).toLocaleString() : 'No deadline',
-    points: `${task.total_marks} points`,
+    deadline: dateLabel || 'No deadline',
+    points: task.item_type === 'QUIZ'
+      ? `${task.total_marks} marks · ${task.duration_minutes} min`
+      : `${task.total_marks} points`,
     status,
   };
 };
 
-export const StudentTodoView: React.FC = () => {
+interface Props {
+  onOpenCourse: (courseCode: string) => void;
+}
+
+export const StudentTodoView: React.FC<Props> = ({ onOpenCourse }) => {
   const { session } = useAuth();
   const [isJoinOpen, setIsJoinOpen] = useState(false);
   const [filter, setFilter] = useState<TodoFilter>('assigned');
@@ -141,20 +164,27 @@ export const StudentTodoView: React.FC = () => {
                   <span className="todo-meta">
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
                       <Calendar size={14} aria-hidden="true" />
-                      Due {task.deadline}
+                      {task.deadline}
                     </span>
                     <span aria-hidden="true">·</span>
                     <span>{task.points}</span>
                   </span>
                 </div>
 
-                <button
-                  className="btn btn-secondary"
-                  onClick={() => alert(`Opening submission workspace for ${task.title}`)}
-                >
-                  <CheckCircle2 size={16} aria-hidden="true" />
-                  <span>{task.status === 'done' ? 'View work' : 'Submit work'}</span>
-                </button>
+                {task.itemType === 'QUIZ' ? (
+                  <button className="btn btn-secondary" onClick={() => onOpenCourse(task.courseCode)}>
+                    <CheckCircle2 size={16} aria-hidden="true" />
+                    <span>Open course</span>
+                  </button>
+                ) : (
+                  <button
+                    className="btn btn-secondary"
+                    onClick={() => alert(`Opening submission workspace for ${task.title}`)}
+                  >
+                    <CheckCircle2 size={16} aria-hidden="true" />
+                    <span>{task.status === 'done' ? 'View work' : 'Submit work'}</span>
+                  </button>
+                )}
               </li>
             ))}
           </ul>

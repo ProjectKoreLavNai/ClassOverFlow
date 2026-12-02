@@ -31,15 +31,19 @@ export interface AssignmentSubmissionSummary {
 }
 
 export interface UpcomingTodoAssignment {
-  assignment_id: number;
+  item_type: 'ASSIGNMENT' | 'QUIZ';
+  assignment_id: number | null;
+  quiz_id: number | null;
   course_id: number;
   course_code: string;
   course_name: string;
   title: string;
   deadline: string | null;
+  start_time: string | null;
+  duration_minutes: number | null;
   total_marks: number;
   status: string;
-  submission_status?: 'UNSUBMITTED' | 'SUBMITTED' | 'GRADED' | null;
+  submission_status?: 'UNSUBMITTED' | 'SUBMITTED' | 'GRADED' | 'IN_PROGRESS' | 'TIMED_OUT' | null;
   marks_obtained?: number | null;
   submitted_at?: string | null;
 }
@@ -88,6 +92,83 @@ export interface BackendTopic {
   weightage_pct: number;
   is_completed: boolean;
   completed_at?: string | null;
+}
+
+export interface BackendQuiz {
+  quiz_id: number;
+  course_id: number;
+  title: string;
+  topic_id: number | null;
+  question_count: number;
+  total_marks: number;
+  duration_minutes: number;
+  start_time: string | null;
+  end_time: string | null;
+  status: 'DRAFT' | 'PUBLISHED' | 'CLOSED';
+  created_at?: string;
+  questions?: BackendQuizQuestion[];
+}
+
+export interface BackendQuizQuestion {
+  question_id: number;
+  question_text: string;
+  option_a: string;
+  option_b: string;
+  option_c: string;
+  option_d: string;
+  marks: number;
+  correct_option?: 'A' | 'B' | 'C' | 'D';
+  explanation?: string;
+  selected_option?: 'A' | 'B' | 'C' | 'D' | null;
+  is_correct?: boolean;
+  earned_marks?: number;
+}
+
+export interface BackendQuizCandidate extends Omit<BackendQuizQuestion, 'question_id'> {
+  generation_question_id: number;
+  generation_id: number;
+  question_fingerprint?: string;
+  is_selected?: boolean;
+}
+
+export interface BackendQuizGeneration {
+  generation_id: number;
+  quiz_id: number;
+  topic: string;
+  question_count: number;
+  difficulty: string;
+  instructions: string;
+  status: 'PENDING' | 'COMPLETED' | 'FAILED';
+  failure_reason: string | null;
+  created_at: string;
+  completed_at: string | null;
+  questions?: BackendQuizCandidate[];
+}
+
+export interface BackendQuizAttempt {
+  attempt_id: number;
+  quiz_id: number;
+  started_at: string;
+  expires_at: string;
+  submitted_at: string | null;
+  status: 'IN_PROGRESS' | 'SUBMITTED' | 'TIMED_OUT';
+  score: number | null;
+  total_marks: number;
+  review_available?: boolean;
+  questions?: BackendQuizQuestion[];
+  selected_answers?: Record<string, 'A' | 'B' | 'C' | 'D' | null>;
+  answers?: BackendQuizQuestion[];
+}
+
+export interface BackendQuizResultSummary {
+  attempt_id: number;
+  student_id: number;
+  student_name: string;
+  score: number | null;
+  attempt_status: 'IN_PROGRESS' | 'SUBMITTED' | 'TIMED_OUT';
+  started_at: string;
+  submitted_at: string | null;
+  expires_at: string | null;
 }
 
 export interface BackendSyllabusSummary {
@@ -1120,6 +1201,165 @@ class ApiClient {
       method: 'PUT',
       body: JSON.stringify(payload),
     });
+    return res.data;
+  }
+
+  // --- MCQ Quizzes ---
+  public async listCourseQuizzes(courseId: number): Promise<BackendQuiz[]> {
+    const res = await this.request<{ data: BackendQuiz[] }>(`/api/v1/courses/${courseId}/quizzes`);
+    return res.data;
+  }
+
+  public async createQuiz(
+    courseId: number,
+    payload: {
+      title: string;
+      topic_id?: number | null;
+      question_count: number;
+      total_marks: number;
+      duration_minutes: number;
+      start_time?: string | null;
+      end_time?: string | null;
+    }
+  ): Promise<BackendQuiz> {
+    const res = await this.request<{ data: BackendQuiz }>(`/api/v1/courses/${courseId}/quizzes`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return res.data;
+  }
+
+  public async getQuiz(quizId: number): Promise<BackendQuiz> {
+    const res = await this.request<{ data: BackendQuiz }>(`/api/v1/quizzes/${quizId}`);
+    return res.data;
+  }
+
+  public async deleteDraftQuiz(quizId: number): Promise<{ quiz_id: number; deleted: boolean }> {
+    const res = await this.request<{ data: { quiz_id: number; deleted: boolean } }>(
+      `/api/v1/quizzes/${quizId}`,
+      { method: 'DELETE' }
+    );
+    return res.data;
+  }
+
+  public async listQuizGenerations(quizId: number): Promise<BackendQuizGeneration[]> {
+    const res = await this.request<{ data: BackendQuizGeneration[] }>(
+      `/api/v1/quizzes/${quizId}/generations`
+    );
+    return res.data;
+  }
+
+  public async getQuizGeneration(quizId: number, generationId: number): Promise<BackendQuizGeneration> {
+    const res = await this.request<{ data: BackendQuizGeneration }>(
+      `/api/v1/quizzes/${quizId}/generations/${generationId}`
+    );
+    return res.data;
+  }
+
+  public async generateQuizQuestions(
+    quizId: number,
+    payload: { topic: string; question_count: number; difficulty: string; instructions: string }
+  ): Promise<BackendQuizGeneration> {
+    const res = await this.request<{ data: BackendQuizGeneration }>(
+      `/api/v1/quizzes/${quizId}/generations`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    );
+    return res.data;
+  }
+
+  public async getSelectedQuizQuestions(quizId: number): Promise<BackendQuizCandidate[]> {
+    const res = await this.request<{ data: BackendQuizCandidate[] }>(
+      `/api/v1/quizzes/${quizId}/selections`
+    );
+    return res.data;
+  }
+
+  public async selectQuizQuestions(
+    quizId: number,
+    generationQuestionIds: number[]
+  ): Promise<BackendQuizCandidate[]> {
+    const res = await this.request<{ data: BackendQuizCandidate[] }>(
+      `/api/v1/quizzes/${quizId}/selections`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ generation_question_ids: generationQuestionIds }),
+      }
+    );
+    return res.data;
+  }
+
+  public async deselectQuizQuestion(quizId: number, questionId: number): Promise<BackendQuizCandidate[]> {
+    const res = await this.request<{ data: BackendQuizCandidate[] }>(
+      `/api/v1/quizzes/${quizId}/selections/${questionId}`,
+      { method: 'DELETE' }
+    );
+    return res.data;
+  }
+
+  public async finalizeQuizQuestions(quizId: number): Promise<{ quiz_id: number; finalized: boolean; question_ids: number[] }> {
+    const res = await this.request<{ data: { quiz_id: number; finalized: boolean; question_ids: number[] } }>(
+      `/api/v1/quizzes/${quizId}/finalize`,
+      { method: 'POST', body: JSON.stringify({}) }
+    );
+    return res.data;
+  }
+
+  public async publishQuiz(quizId: number): Promise<{ quiz_id: number; status: string }> {
+    const res = await this.request<{ data: { quiz_id: number; status: string } }>(
+      `/api/v1/quizzes/${quizId}/publish`,
+      { method: 'POST' }
+    );
+    return res.data;
+  }
+
+  public async closeQuiz(quizId: number): Promise<{ quiz_id: number; status: string }> {
+    const res = await this.request<{ data: { quiz_id: number; status: string } }>(
+      `/api/v1/quizzes/${quizId}/close`,
+      { method: 'POST' }
+    );
+    return res.data;
+  }
+
+  public async listQuizResults(courseId: number, quizId: number): Promise<BackendQuizResultSummary[]> {
+    const res = await this.request<{ data: BackendQuizResultSummary[] }>(
+      `/api/v1/courses/${courseId}/quizzes/${quizId}/results`
+    );
+    return res.data;
+  }
+
+  public async startQuizAttempt(quizId: number): Promise<BackendQuizAttempt> {
+    const res = await this.request<{ data: BackendQuizAttempt }>(
+      `/api/v1/quizzes/${quizId}/attempts`,
+      { method: 'POST' }
+    );
+    return res.data;
+  }
+
+  public async getQuizAttempt(attemptId: number): Promise<BackendQuizAttempt> {
+    const res = await this.request<{ data: BackendQuizAttempt }>(
+      `/api/v1/quizzes/attempts/${attemptId}`
+    );
+    return res.data;
+  }
+
+  public async saveQuizAttemptAnswers(
+    attemptId: number,
+    answers: Array<{ question_id: number; selected_option: 'A' | 'B' | 'C' | 'D' }>
+  ): Promise<void> {
+    await this.request<{ data: { saved: boolean } }>(
+      `/api/v1/quizzes/attempts/${attemptId}/answers`,
+      { method: 'PUT', body: JSON.stringify({ answers }) }
+    );
+  }
+
+  public async submitQuizAttempt(
+    attemptId: number,
+    answers: Array<{ question_id: number; selected_option: 'A' | 'B' | 'C' | 'D' }>
+  ): Promise<BackendQuizAttempt> {
+    const res = await this.request<{ data: BackendQuizAttempt }>(
+      `/api/v1/quizzes/attempts/${attemptId}/submit`,
+      { method: 'POST', body: JSON.stringify({ answers }) }
+    );
     return res.data;
   }
 

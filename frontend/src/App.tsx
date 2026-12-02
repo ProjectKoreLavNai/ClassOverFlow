@@ -89,7 +89,7 @@ const MainApplication: React.FC = () => {
         <main className="app-main" id="main">
           <Suspense fallback={<PageSkeleton />}>
             {activeTab === 'classrooms' && <ClassroomsHome selectedCode={openCourseCode} onSelectCode={selectCourseCode} />}
-            {activeTab === 'todo' && <StudentTodoView />}
+            {activeTab === 'todo' && <StudentTodoView onOpenCourse={openCourse} />}
             {activeTab === 'crdesk' && <CRDeskView />}
             {activeTab === 'admin-accounts' && <AdminAccountsView />}
             {activeTab === 'admin-courses' && <AdminCoursesView />}
