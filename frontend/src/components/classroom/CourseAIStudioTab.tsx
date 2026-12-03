@@ -169,7 +169,7 @@ export const CourseAIStudioTab: React.FC<Props> = ({
       )}
 
       {isTeacher && course.courseId && (
-        <QuizPanel courseId={course.courseId} canManage={isTeacher} isLearner={false} />
+        <QuizPanel courseId={course.courseId} canManage={isTeacher} isLearner={false} mode="studio" />
       )}
 
       {!isTeacher && (

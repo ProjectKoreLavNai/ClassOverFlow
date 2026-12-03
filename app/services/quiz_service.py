@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 from abc import ABC, abstractmethod
 from decimal import Decimal
 
@@ -10,6 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.connection import AsyncSessionLocal
 from app.schemas.quiz import (
     AIQuestion,
     QuizCreate,
@@ -24,6 +27,8 @@ from app.services.quiz_ai import (
     generation_cache_key,
     question_fingerprint,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class McqGradingStrategy(ABC):
@@ -782,8 +787,111 @@ class QuizService:
         if published is None:
             await session.rollback()
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Quiz is no longer a draft")
+
+        # Fetch strictly student-safe MCQ fields (no correct_option or explanation) for streaming.
+        mcq_result = await session.execute(
+            text(
+                "SELECT question_id, question_text, option_a, option_b, option_c, option_d, marks "
+                "FROM public.questions "
+                "WHERE quiz_id = :quiz_id AND question_kind = 'FINALIZED' "
+                "ORDER BY question_id"
+            ),
+            {"quiz_id": quiz_id},
+        )
+        mcq_questions = [dict(row) for row in mcq_result.mappings().all()]
         await session.commit()
+
+        asyncio.create_task(
+            QuizService._stream_published_quiz_background(
+                dict(quiz),
+                mcq_questions,
+                dict(user),
+            )
+        )
         return dict(published)
+
+    @staticmethod
+    def format_quiz_mcq_stream_content(quiz: dict, questions: list[dict]) -> str:
+        """Build student-facing MCQ classwork text with answers and explanations strictly removed."""
+        blocks: list[str] = []
+        for index, question in enumerate(questions, start=1):
+            question_text = str(question.get("question_text") or "").strip()
+            option_a = str(question.get("option_a") or "").strip()
+            option_b = str(question.get("option_b") or "").strip()
+            option_c = str(question.get("option_c") or "").strip()
+            option_d = str(question.get("option_d") or "").strip()
+            blocks.append(
+                f"Q{index}. {question_text}\n"
+                f"A) {option_a}\n"
+                f"B) {option_b}\n"
+                f"C) {option_c}\n"
+                f"D) {option_d}"
+            )
+        if not blocks:
+            return "A new MCQ quiz has been published to Classwork."
+        return "\n\n".join(blocks) + "\n\nOpen ClassOverFlow Classwork to submit your attempt."
+
+    @staticmethod
+    async def _stream_published_quiz_background(
+        quiz: dict,
+        questions: list[dict],
+        author: dict,
+    ) -> None:
+        try:
+            async with AsyncSessionLocal() as bg_session:
+                user_id = author.get("user_id")
+                role = author.get("role")
+                if isinstance(user_id, int) and role:
+                    await bg_session.execute(
+                        text(
+                            "SELECT set_config('app.current_user_id', :uid, true), "
+                            "set_config('app.current_user_role', :role, true)"
+                        ),
+                        {"uid": str(user_id), "role": str(role).upper()},
+                    )
+                await QuizService._stream_published_quiz(quiz, questions, author, bg_session)
+        except Exception as exc:
+            logger.warning(
+                "Background streaming failed for quiz %s: %s",
+                quiz.get("quiz_id"),
+                exc,
+            )
+
+    @staticmethod
+    async def _stream_published_quiz(
+        quiz: dict,
+        questions: list[dict],
+        author: dict,
+        session: AsyncSession,
+    ) -> None:
+        try:
+            from app.repositories.streaming_repository import StreamingRepository
+            from app.services.streaming.payload_factory import StreamingEvent
+            from app.services.streaming.service import StreamingService
+
+            course_id = int(quiz["course_id"])
+            course = await StreamingRepository(session).get_course_summary(course_id)
+            course_code = (course or {}).get("course_code") or f"COURSE-{course_id}"
+            course_name = (course or {}).get("course_name") or course_code
+            content = QuizService.format_quiz_mcq_stream_content(quiz, questions)
+            event = StreamingEvent(
+                course_id=course_id,
+                course_code=course_code,
+                course_name=course_name,
+                event_type="QUIZ_PUBLISHED",
+                reference_id=quiz.get("quiz_id"),
+                title=quiz["title"],
+                content=content,
+                author_name=author.get("email", "Instructor"),
+                triggered_by_user=author.get("user_id"),
+                deadline=quiz.get("end_time"),
+                total_marks=str(quiz["total_marks"]) if quiz.get("total_marks") is not None else None,
+                duration_minutes=int(quiz["duration_minutes"]) if quiz.get("duration_minutes") is not None else None,
+                question_count=len(questions) or (int(quiz["question_count"]) if quiz.get("question_count") is not None else None),
+            )
+            await StreamingService.stream_course_event(event, author=author, session=session)
+        except Exception as exc:
+            logger.warning("Failed to stream quiz %s: %s", quiz.get("quiz_id"), exc)
 
     @staticmethod
     async def close_quiz(
@@ -1291,14 +1399,10 @@ class QuizService:
                 result["selected_answers"] = QuizService._stored_answers(attempt)
             return result
 
+        # Answer scripts and explanations remain teacher-only permanently.
         if user.get("role") in ("student", "cr"):
-            review = await session.execute(
-                text("SELECT public.quiz_answer_review_released(:quiz_id)"),
-                {"quiz_id": attempt["quiz_id"]},
-            )
-            result["review_available"] = bool(review.scalar_one())
-            if not result["review_available"]:
-                return result
+            result["review_available"] = False
+            return result
 
         questions = await QuizService._questions_for_grading(session, int(attempt["quiz_id"]))
         graded = {

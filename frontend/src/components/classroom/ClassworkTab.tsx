@@ -1201,8 +1201,8 @@ export const ClassworkTab: React.FC<Props> = ({
         </div>
       )}
 
-      {courseId && isLearner && !canManage && (
-        <QuizPanel courseId={courseId} canManage={false} isLearner={isLearner} />
+      {courseId && (isLearner || canManage) && (
+        <QuizPanel courseId={courseId} canManage={canManage} isLearner={isLearner} mode="classwork" />
       )}
     </div>
   );

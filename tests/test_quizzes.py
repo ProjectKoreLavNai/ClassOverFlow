@@ -173,39 +173,38 @@ def test_quiz_requires_timezone_aware_window_and_enough_total_marks():
         )
 
 
-def test_completed_attempt_withholds_answers_until_database_release_gate():
-    class Result:
-        def scalar_one(self):
-            return False
-
+def test_completed_attempt_keeps_answer_script_hidden_from_students_and_crs():
     class Session:
         async def execute(self, statement, params):
-            assert "quiz_answer_review_released" in str(statement)
-            return Result()
+            raise AssertionError("Student attempt review should not query answer script")
 
-    response = asyncio.run(
-        QuizService()._attempt_response(
-            Session(),
-            {
-                "attempt_id": 7,
-                "quiz_id": 3,
-                "started_at": None,
-                "expires_at": None,
-                "submitted_at": object(),
-                "attempt_status": "SUBMITTED",
-                "score": Decimal("1.00"),
-            },
-            {"quiz_id": 3, "total_marks": Decimal("1.00")},
-            {"role": "student"},
+    for role in ("student", "cr"):
+        response = asyncio.run(
+            QuizService()._attempt_response(
+                Session(),
+                {
+                    "attempt_id": 7,
+                    "quiz_id": 3,
+                    "started_at": None,
+                    "expires_at": None,
+                    "submitted_at": object(),
+                    "attempt_status": "SUBMITTED",
+                    "score": Decimal("1.00"),
+                    "answers": {"31": "B"},
+                },
+                {"quiz_id": 3, "total_marks": Decimal("1.00")},
+                {"role": role},
+            )
         )
-    )
 
-    assert response["review_available"] is False
-    assert "answers" not in response
-    assert "correct_option" not in response
+        assert response["review_available"] is False
+        assert response["score"] == Decimal("1.00")
+        assert "answers" not in response
+        assert "correct_option" not in response
+        assert "explanation" not in response
 
 
-def test_released_attempt_review_is_derived_from_finalized_questions_and_saved_answers():
+def test_teacher_attempt_review_includes_finalized_answer_script_and_saved_answers():
     question = {
         "question_id": 31,
         "quiz_id": 3,
@@ -223,9 +222,6 @@ def test_released_attempt_review_is_derived_from_finalized_questions_and_saved_a
         def __init__(self, value):
             self.value = value
 
-        def scalar_one(self):
-            return self.value
-
         def mappings(self):
             return self
 
@@ -234,8 +230,6 @@ def test_released_attempt_review_is_derived_from_finalized_questions_and_saved_a
 
     class Session:
         async def execute(self, statement, params):
-            if "quiz_answer_review_released" in str(statement):
-                return Result(True)
             assert "question_kind = 'FINALIZED'" in str(statement)
             return Result(question)
 
@@ -253,12 +247,13 @@ def test_released_attempt_review_is_derived_from_finalized_questions_and_saved_a
                 "answers": {"31": "B"},
             },
             {"quiz_id": 3, "total_marks": Decimal("1.00")},
-            {"role": "student"},
+            {"role": "teacher"},
         )
     )
 
     assert response["answers"][0]["selected_option"] == "B"
     assert response["answers"][0]["correct_option"] == "B"
+    assert response["answers"][0]["explanation"] == "The second option is correct."
     assert response["answers"][0]["is_correct"] is True
     assert response["answers"][0]["earned_marks"] == Decimal("1.00")
     assert {
@@ -416,3 +411,175 @@ def test_generation_request_rejects_private_records_and_credentials():
             question_count=4,
             instructions="password=not-for-sharing",
         )
+
+
+def test_streamed_mcq_content_and_payloads_strip_answer_script():
+    from app.services.streaming.payload_factory import (
+        DiscordPayloadFactory,
+        StreamingEvent,
+        TelegramPayloadFactory,
+    )
+
+    questions = [
+        {
+            "question_id": 101,
+            "question_text": "What does SQL stand for?",
+            "option_a": "Structured Query Language",
+            "option_b": "Simple Question List",
+            "option_c": "System Quality Level",
+            "option_d": "Sequential Queue Logic",
+            "correct_option": "A",
+            "explanation": "SECRET_EXPLANATION_TEACHER_ONLY",
+            "marks": Decimal("2.00"),
+        }
+    ]
+    content = QuizService.format_quiz_mcq_stream_content({"title": "SQL Basics"}, questions)
+    assert "Q1. What does SQL stand for?" in content
+    assert "A) Structured Query Language" in content
+    assert "D) Sequential Queue Logic" in content
+    assert "SECRET_EXPLANATION_TEACHER_ONLY" not in content
+    assert "Correct" not in content
+
+    event = StreamingEvent(
+        course_id=9,
+        course_code="CSE-3101",
+        course_name="Database Systems",
+        event_type="QUIZ_PUBLISHED",
+        reference_id=14,
+        title="SQL Basics",
+        content=content,
+        author_name="teacher@example.edu",
+        triggered_by_user=12,
+        total_marks="2.00",
+        duration_minutes=15,
+        question_count=1,
+    )
+    discord_payload = DiscordPayloadFactory().build_payload(event)
+    embed = discord_payload["embeds"][0]
+    assert embed["author"]["name"] == "[CSE-3101] New MCQ Quiz Classwork"
+    assert "Q1. What does SQL stand for?" in embed["description"]
+    assert "SECRET_EXPLANATION_TEACHER_ONLY" not in embed["description"]
+    field_map = {field["name"]: field["value"] for field in embed["fields"]}
+    assert field_map["Questions"] == "1"
+    assert field_map["Duration"] == "15 min"
+    assert field_map["Total Marks"] == "2.00"
+
+    telegram_payload = TelegramPayloadFactory().build_payload(event)
+    assert "New MCQ Quiz Classwork" in telegram_payload["text"]
+    assert "Q1. What does SQL stand for?" in telegram_payload["text"]
+    assert "SECRET_EXPLANATION_TEACHER_ONLY" not in telegram_payload["text"]
+
+
+def test_publish_quiz_streams_mcq_without_selecting_answer_columns():
+    captured = {}
+
+    class Result:
+        def __init__(self, row=None, rows=None, scalar=None):
+            self.row = row
+            self.rows = rows if rows is not None else []
+            self.scalar = scalar
+
+        def mappings(self):
+            return self
+
+        def one_or_none(self):
+            return self.row
+
+        def one(self):
+            return self.row
+
+        def all(self):
+            return self.rows
+
+        def scalar_one(self):
+            return self.scalar
+
+    class Session:
+        def __init__(self):
+            self.committed = False
+            self.statements = []
+
+        async def execute(self, statement, params=None):
+            sql = str(statement)
+            self.statements.append(sql)
+            if "FROM public.quizzes q" in sql:
+                return Result(
+                    row={
+                        "quiz_id": 5,
+                        "course_id": 9,
+                        "created_by": 12,
+                        "title": "Midterm MCQ",
+                        "topic_id": None,
+                        "question_count": 1,
+                        "total_marks": Decimal("1.00"),
+                        "duration_minutes": 15,
+                        "start_time": None,
+                        "end_time": None,
+                        "status": "DRAFT",
+                        "created_at": datetime.now(timezone.utc),
+                    }
+                )
+            if "FROM public.courses" in sql:
+                return Result(row={"course_id": 9, "teacher_id": 12})
+            if "UPDATE public.questions SET generation_data" in sql:
+                return Result()
+            if "SELECT EXISTS (SELECT 1 FROM public.questions" in sql:
+                return Result(scalar=False)
+            if "BOOL_AND(char_length(trim(explanation)) > 0)" in sql:
+                return Result(
+                    row={
+                        "question_count": 1,
+                        "total_marks": Decimal("1.00"),
+                        "has_explanations": True,
+                    }
+                )
+            if "UPDATE public.quizzes SET status = 'PUBLISHED'" in sql:
+                return Result(row={"quiz_id": 5, "status": "PUBLISHED"})
+            if "SELECT question_id, question_text, option_a" in sql:
+                assert "correct_option" not in sql
+                assert "explanation" not in sql
+                return Result(
+                    rows=[
+                        {
+                            "question_id": 77,
+                            "question_text": "What is 2 + 2?",
+                            "option_a": "3",
+                            "option_b": "4",
+                            "option_c": "5",
+                            "option_d": "6",
+                            "marks": Decimal("1.00"),
+                        }
+                    ]
+                )
+            raise AssertionError(f"Unexpected SQL: {sql}")
+
+        async def commit(self):
+            self.committed = True
+
+        async def rollback(self):
+            return None
+
+    async def fake_stream(quiz, questions, author):
+        captured["quiz"] = quiz
+        captured["questions"] = questions
+        captured["author"] = author
+
+    original = QuizService._stream_published_quiz_background
+    QuizService._stream_published_quiz_background = staticmethod(fake_stream)
+    try:
+        async def run():
+            session = Session()
+            res = await QuizService.publish_quiz(5, {"user_id": 12, "role": "teacher", "email": "t@example.edu"}, session)
+            await asyncio.sleep(0)
+            return res, session
+
+        published, session = asyncio.run(run())
+    finally:
+        QuizService._stream_published_quiz_background = original
+
+    assert published == {"quiz_id": 5, "status": "PUBLISHED"}
+    assert session.committed is True
+    assert captured["quiz"]["quiz_id"] == 5
+    assert len(captured["questions"]) == 1
+    assert "correct_option" not in captured["questions"][0]
+    assert "explanation" not in captured["questions"][0]

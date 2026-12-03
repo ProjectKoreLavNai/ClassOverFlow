@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException, status
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -407,7 +408,7 @@ class StreamingService:
             event_type="TEST_PING",
             reference_id=None,
             title="ClassOverFlow Telegram Streaming Connected!",
-            content="You will now receive course announcements and published assignment alerts here.",
+            content="You will now receive course announcements, published assignments, and MCQ quizzes here.",
             author_name=user.get("email", "Student"),
         )
         welcome_payload = get_payload_factory("TELEGRAM").build_payload(welcome_event)
@@ -444,7 +445,7 @@ class StreamingService:
             event_type="TEST_PING",
             reference_id=None,
             title=f"ClassOverFlow {meta['label']} Streaming Connected!",
-            content="You will now receive course announcements and published assignment alerts here.",
+            content="You will now receive course announcements, published assignments, and MCQ quizzes here.",
             author_name=user.get("email", "Student"),
         )
         payload = get_payload_factory(upper).build_payload(event)
@@ -576,15 +577,24 @@ class StreamingService:
                 if pname not in payloads_by_platform:
                     payloads_by_platform[pname] = get_payload_factory(pname).build_payload(event)
 
-                notification_id = await repo.enqueue_notification(
-                    course_id=event.course_id,
-                    triggered_by_user=event.triggered_by_user,
-                    event_type=event.event_type,
-                    reference_id=event.reference_id,
-                    message_payload=json.dumps(payloads_by_platform[pname]),
-                    target_platform=pname,
-                    destination_id=row["destination_id"],
-                )
+                notification_id: int | None = None
+                try:
+                    async with session.begin_nested():
+                        notification_id = await repo.enqueue_notification(
+                            course_id=event.course_id,
+                            triggered_by_user=event.triggered_by_user,
+                            event_type=event.event_type,
+                            reference_id=event.reference_id,
+                            message_payload=json.dumps(payloads_by_platform[pname]),
+                            target_platform=pname,
+                            destination_id=row["destination_id"],
+                        )
+                except IntegrityError as exc:
+                    logger.warning(
+                        "Could not record %s in notification_queue (apply migration 015_quiz_streaming.sql if needed); dispatching directly: %s",
+                        event.event_type,
+                        exc,
+                    )
                 targets.append(
                     DispatchTarget(
                         notification_id=notification_id,

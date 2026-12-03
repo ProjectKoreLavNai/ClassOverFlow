@@ -11,7 +11,7 @@ class StreamingEvent:
     course_id: int
     course_code: str
     course_name: str
-    event_type: str  # "ANNOUNCEMENT" | "ASSIGNMENT_PUBLISHED" | "TEST_PING"
+    event_type: str  # "ANNOUNCEMENT" | "ASSIGNMENT_PUBLISHED" | "QUIZ_PUBLISHED" | "TEST_PING"
     reference_id: int | None
     title: str
     content: str
@@ -19,6 +19,8 @@ class StreamingEvent:
     triggered_by_user: int | None = None
     deadline: datetime | None = None
     total_marks: str | None = None
+    duration_minutes: int | None = None
+    question_count: int | None = None
 
 
 class NotificationPayloadFactory(ABC):
@@ -32,14 +34,19 @@ class NotificationPayloadFactory(ABC):
 class DiscordPayloadFactory(NotificationPayloadFactory):
     _CRIMSON_COLOR = 0x991B1B  # Library Crimson
     _ASSIGNMENT_COLOR = 0x1D4ED8
+    _QUIZ_COLOR = 0x0F766E
 
     def build_payload(self, event: StreamingEvent) -> dict:
         is_assignment = event.event_type == "ASSIGNMENT_PUBLISHED"
+        is_quiz = event.event_type == "QUIZ_PUBLISHED"
         is_test = event.event_type == "TEST_PING"
 
         if is_test:
             header = "ClassOverFlow Connection Test"
             color = 0x15803D
+        elif is_quiz:
+            header = f"[{event.course_code}] New MCQ Quiz Classwork"
+            color = self._QUIZ_COLOR
         elif is_assignment:
             header = f"[{event.course_code}] New Assignment Published"
             color = self._ASSIGNMENT_COLOR
@@ -48,14 +55,19 @@ class DiscordPayloadFactory(NotificationPayloadFactory):
             color = self._CRIMSON_COLOR
 
         description = (event.content or "").strip()
-        if len(description) > 1800:
-            description = description[:1797] + "..."
+        max_desc_len = 3500 if is_quiz else 1800
+        if len(description) > max_desc_len:
+            description = description[: max_desc_len - 3] + "..."
 
         fields = [
             {"name": "Course", "value": f"{event.course_code} — {event.course_name}", "inline": True},
             {"name": "Posted by", "value": event.author_name, "inline": True},
         ]
-        if is_assignment and event.deadline is not None:
+        if is_quiz and event.question_count is not None:
+            fields.append({"name": "Questions", "value": str(event.question_count), "inline": True})
+        if is_quiz and event.duration_minutes is not None:
+            fields.append({"name": "Duration", "value": f"{event.duration_minutes} min", "inline": True})
+        if (is_assignment or is_quiz) and event.deadline is not None:
             deadline_utc = (
                 event.deadline.replace(tzinfo=timezone.utc)
                 if event.deadline.tzinfo is None
@@ -63,12 +75,12 @@ class DiscordPayloadFactory(NotificationPayloadFactory):
             )
             fields.append(
                 {
-                    "name": "Deadline",
+                    "name": "Available Until" if is_quiz else "Deadline",
                     "value": deadline_utc.strftime("%b %d, %Y at %H:%M UTC"),
                     "inline": True,
                 }
             )
-        if is_assignment and event.total_marks:
+        if (is_assignment or is_quiz) and event.total_marks:
             fields.append({"name": "Total Marks", "value": str(event.total_marks), "inline": True})
 
         return {
@@ -102,6 +114,37 @@ class TelegramPayloadFactory(NotificationPayloadFactory):
                 f"✅ <b>{title}</b>\n\n"
                 f"{html.escape(raw_content or 'You will now receive course alerts here.')}"
             )
+        elif event.event_type == "QUIZ_PUBLISHED":
+            lines = [
+                f"📝 <b>[{course_code}] New MCQ Quiz Classwork</b>",
+                f"<b>{title}</b>",
+                f"<i>{course_name} • Posted by {author}</i>",
+            ]
+            meta_parts: list[str] = []
+            if event.question_count is not None:
+                meta_parts.append(f"{event.question_count} questions")
+            if event.total_marks:
+                meta_parts.append(f"{html.escape(str(event.total_marks))} marks")
+            if event.duration_minutes is not None:
+                meta_parts.append(f"{event.duration_minutes} min")
+            if meta_parts:
+                lines.append(" · ".join(meta_parts))
+            if event.deadline is not None:
+                deadline_utc = (
+                    event.deadline.replace(tzinfo=timezone.utc)
+                    if event.deadline.tzinfo is None
+                    else event.deadline.astimezone(timezone.utc)
+                )
+                lines.append(f"⏰ <b>Available until:</b> {deadline_utc.strftime('%b %d, %Y at %H:%M UTC')}")
+            header_text = "\n".join(lines)
+            if raw_content:
+                escaped_content = html.escape(raw_content)
+                budget = max(0, 4096 - len(header_text) - 2)
+                if len(escaped_content) > budget:
+                    escaped_content = escaped_content[: max(0, budget - 3)] + "..."
+                text = f"{header_text}\n\n{escaped_content}"
+            else:
+                text = header_text
         elif event.event_type == "ASSIGNMENT_PUBLISHED":
             lines = [
                 f"📘 <b>[{course_code}] New Assignment Published</b>",
