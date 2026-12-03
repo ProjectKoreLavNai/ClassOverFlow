@@ -294,6 +294,15 @@ export interface BackendComment {
   created_at?: string;
 }
 
+export interface CRBroadcastResponse {
+  course_id: number;
+  course_code: string;
+  notice_type: 'DEADLINE_ALERT' | 'SCHEDULE_UPDATE';
+  queued_targets: number;
+  platforms: string[];
+  detail: string;
+}
+
 export class ApiError extends Error {
   public status: number;
   public details: any;
@@ -1201,6 +1210,24 @@ class ApiClient {
       method: 'PUT',
       body: JSON.stringify(payload),
     });
+    return res.data;
+  }
+
+  public async broadcastCRNotice(
+    courseId: number,
+    payload: {
+      title: string;
+      message: string;
+      notice_type: 'DEADLINE_ALERT' | 'SCHEDULE_UPDATE';
+    }
+  ): Promise<CRBroadcastResponse> {
+    const res = await this.request<{ data: CRBroadcastResponse }>(
+      `/api/v1/courses/${courseId}/cr-broadcast`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
     return res.data;
   }
 

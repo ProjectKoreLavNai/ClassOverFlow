@@ -11,7 +11,7 @@ class StreamingEvent:
     course_id: int
     course_code: str
     course_name: str
-    event_type: str  # "ANNOUNCEMENT" | "ASSIGNMENT_PUBLISHED" | "QUIZ_PUBLISHED" | "TEST_PING"
+    event_type: str  # "ANNOUNCEMENT" | "ASSIGNMENT_PUBLISHED" | "QUIZ_PUBLISHED" | "DEADLINE_ALERT" | "SCHEDULE_UPDATE" | "TEST_PING"
     reference_id: int | None
     title: str
     content: str
@@ -35,10 +35,14 @@ class DiscordPayloadFactory(NotificationPayloadFactory):
     _CRIMSON_COLOR = 0x991B1B  # Library Crimson
     _ASSIGNMENT_COLOR = 0x1D4ED8
     _QUIZ_COLOR = 0x0F766E
+    _DEADLINE_COLOR = 0xB45309
+    _SCHEDULE_COLOR = 0x4338CA
 
     def build_payload(self, event: StreamingEvent) -> dict:
         is_assignment = event.event_type == "ASSIGNMENT_PUBLISHED"
         is_quiz = event.event_type == "QUIZ_PUBLISHED"
+        is_deadline = event.event_type == "DEADLINE_ALERT"
+        is_schedule = event.event_type == "SCHEDULE_UPDATE"
         is_test = event.event_type == "TEST_PING"
 
         if is_test:
@@ -50,6 +54,12 @@ class DiscordPayloadFactory(NotificationPayloadFactory):
         elif is_assignment:
             header = f"[{event.course_code}] New Assignment Published"
             color = self._ASSIGNMENT_COLOR
+        elif is_deadline:
+            header = f"[{event.course_code}] CR Notice · Deadline Reminder"
+            color = self._DEADLINE_COLOR
+        elif is_schedule:
+            header = f"[{event.course_code}] CR Notice · Schedule Update"
+            color = self._SCHEDULE_COLOR
         else:
             header = f"[{event.course_code}] New Announcement"
             color = self._CRIMSON_COLOR
@@ -164,6 +174,19 @@ class TelegramPayloadFactory(NotificationPayloadFactory):
                 clipped = raw_content[:1400] + ("..." if len(raw_content) > 1400 else "")
                 lines.extend(["", html.escape(clipped)])
             text = "\n".join(lines)
+        elif event.event_type in ("DEADLINE_ALERT", "SCHEDULE_UPDATE"):
+            badge = (
+                "⏰ <b>[{code}] CR Notice · Deadline Reminder</b>"
+                if event.event_type == "DEADLINE_ALERT"
+                else "🗓️ <b>[{code}] CR Notice · Schedule Update</b>"
+            ).format(code=course_code)
+            clipped = raw_content[:1800] + ("..." if len(raw_content) > 1800 else "")
+            text = (
+                f"{badge}\n"
+                f"<b>{title}</b>\n"
+                f"<i>{course_name} • Broadcast by {author}</i>\n\n"
+                f"{html.escape(clipped or 'No additional details.')}"
+            )
         else:
             clipped = raw_content[:1800] + ("..." if len(raw_content) > 1800 else "")
             text = (

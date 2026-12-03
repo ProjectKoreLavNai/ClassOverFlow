@@ -75,7 +75,7 @@ export const ProfileModal: React.FC<Props> = ({ isOpen, onClose }) => {
     {
       id: 'cr_desk',
       title: 'CR desk',
-      description: 'Coordinate schedule polls and send deadline reminders to Discord and Messenger.',
+      description: 'Coordinate schedule polls and stream notices to Discord and Telegram.',
       icon: Megaphone,
       color: 'var(--color-info)',
       hasAccess: session.canAccessCRDesk()

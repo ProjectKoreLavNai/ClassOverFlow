@@ -18,6 +18,8 @@ from app.repositories.streaming_repository import StreamingRepository
 from app.schemas.streaming import (
     CourseStreamingPreferenceItem,
     CourseStreamingPreferenceUpdate,
+    CRBroadcastRequest,
+    CRBroadcastResponse,
     PlatformStatusResponse,
     PlatformTestResponse,
     PlatformUpsertRequest,
@@ -550,6 +552,69 @@ class StreamingService:
         )
 
     @staticmethod
+    async def broadcast_cr_notice(
+        course_id: int,
+        payload: CRBroadcastRequest,
+        user: dict,
+        session: AsyncSession | None = None,
+        dispatcher: NotificationDispatcher | None = None,
+    ) -> CRBroadcastResponse:
+        if user.get("role") != "cr":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only Class Representatives (CR) can broadcast notices",
+            )
+        course = await CourseService.require_course_access(course_id, user, session)
+        if session is not None:
+            is_cr = await StreamingRepository(session).is_student_cr(int(user["user_id"]))
+            if not is_cr:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Verified CR status is required to broadcast notices",
+                )
+
+        course_code = course.get("course_code") or f"COURSE-{course_id}"
+        course_name = course.get("course_name") or course_code
+        author_label = user.get("full_name") or user.get("email") or "Class Representative"
+        event = StreamingEvent(
+            course_id=course_id,
+            course_code=course_code,
+            course_name=course_name,
+            event_type=payload.notice_type,
+            reference_id=None,
+            title=payload.title,
+            content=payload.message,
+            author_name=f"{author_label} (CR)",
+            triggered_by_user=user.get("user_id"),
+        )
+        queued_targets, platforms = await StreamingService._stream_course_event_with_summary(
+            event,
+            author=user,
+            session=session,
+            dispatcher=dispatcher,
+        )
+
+        if queued_targets > 0:
+            labels = [_PLATFORM_META.get(p, {}).get("label", p.title()) for p in platforms]
+            channel_text = " and ".join(labels) if len(labels) <= 2 else ", ".join(labels)
+            target_word = "stream" if queued_targets == 1 else "streams"
+            detail = f"Broadcast queued for {queued_targets} student {target_word} via {channel_text}."
+        else:
+            detail = (
+                "No enrolled students currently have Discord or Telegram streaming enabled "
+                f"for {course_code}."
+            )
+
+        return CRBroadcastResponse(
+            course_id=course_id,
+            course_code=course_code,
+            notice_type=payload.notice_type,
+            queued_targets=queued_targets,
+            platforms=platforms,
+            detail=detail,
+        )
+
+    @staticmethod
     async def stream_course_event(
         event: StreamingEvent,
         *,
@@ -557,10 +622,27 @@ class StreamingService:
         session: AsyncSession | None = None,
         dispatcher: NotificationDispatcher | None = None,
     ) -> int:
-        """Enqueue and asynchronously dispatch an announcement or assignment event."""
+        """Enqueue and asynchronously dispatch an announcement, assignment, quiz, or CR notice event."""
+        count, _ = await StreamingService._stream_course_event_with_summary(
+            event,
+            author=author,
+            session=session,
+            dispatcher=dispatcher,
+        )
+        return count
+
+    @staticmethod
+    async def _stream_course_event_with_summary(
+        event: StreamingEvent,
+        *,
+        author: dict,
+        session: AsyncSession | None = None,
+        dispatcher: NotificationDispatcher | None = None,
+    ) -> tuple[int, list[str]]:
         active_dispatcher = dispatcher or get_notification_dispatcher()
         targets: list[DispatchTarget] = []
         payloads_by_platform: dict[str, dict] = {}
+        active_platforms: list[str] = []
 
         if session is not None:
             repo = StreamingRepository(session)
@@ -576,6 +658,8 @@ class StreamingService:
 
                 if pname not in payloads_by_platform:
                     payloads_by_platform[pname] = get_payload_factory(pname).build_payload(event)
+                if pname not in active_platforms:
+                    active_platforms.append(pname)
 
                 notification_id: int | None = None
                 try:
@@ -613,6 +697,8 @@ class StreamingService:
                     continue
                 if pname not in payloads_by_platform:
                     payloads_by_platform[pname] = get_payload_factory(pname).build_payload(event)
+                if pname not in active_platforms:
+                    active_platforms.append(pname)
                 targets.append(
                     DispatchTarget(
                         notification_id=None,
@@ -630,4 +716,4 @@ class StreamingService:
                     rls_user_role=author.get("role"),
                 )
             )
-        return len(targets)
+        return len(targets), active_platforms

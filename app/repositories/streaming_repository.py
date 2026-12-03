@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from sqlalchemy import text
+from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -110,6 +111,19 @@ class StreamingRepository:
 
     async def list_course_streaming_targets(self, course_id: int) -> list[dict]:
         """Return enrolled students with an active platform and course preference enabled."""
+        try:
+            async with self.session.begin_nested():
+                result = await self.session.execute(
+                    text(
+                        "SELECT student_id, platform_name, destination_id "
+                        "FROM public.app_list_course_streaming_targets(:course_id)"
+                    ),
+                    {"course_id": course_id},
+                )
+                return [dict(row) for row in result.mappings().all()]
+        except ProgrammingError:
+            pass
+
         result = await self.session.execute(
             text(
                 "SELECT up.student_id, up.platform_name, up.destination_id "
@@ -126,6 +140,13 @@ class StreamingRepository:
             {"course_id": course_id},
         )
         return [dict(row) for row in result.mappings().all()]
+
+    async def is_student_cr(self, student_id: int) -> bool:
+        result = await self.session.execute(
+            text("SELECT COALESCE(cr_status, FALSE) FROM public.students WHERE student_id = :student_id"),
+            {"student_id": student_id},
+        )
+        return bool(result.scalar_one_or_none())
 
     async def get_course_summary(self, course_id: int) -> dict | None:
         result = await self.session.execute(

@@ -6,6 +6,8 @@ from app.db.database import get_db_with_user_context
 from app.schemas.streaming import (
     CourseStreamingPreferenceItem,
     CourseStreamingPreferenceUpdate,
+    CRBroadcastRequest,
+    CRBroadcastResponse,
     PlatformStatusResponse,
     PlatformTestResponse,
     PlatformUpsertRequest,
@@ -101,3 +103,25 @@ async def update_course_streaming_preference(
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
     return {"data": await StreamingService.update_course_preference(course_id, payload, user, session)}
+
+
+@course_streaming_router.post(
+    "/{course_id}/cr-broadcast",
+    response_model=dict[str, CRBroadcastResponse],
+)
+async def broadcast_cr_notice(
+    course_id: int,
+    payload: CRBroadcastRequest,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession | None = Depends(get_db_with_user_context),
+    dispatcher: NotificationDispatcher = Depends(get_notification_dispatcher),
+):
+    return {
+        "data": await StreamingService.broadcast_cr_notice(
+            course_id,
+            payload,
+            user,
+            session,
+            dispatcher,
+        )
+    }
