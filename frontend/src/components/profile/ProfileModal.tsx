@@ -12,9 +12,12 @@ import {
   Phone,
   Hash,
   Pencil,
-  Save
+  Save,
+  BarChart3,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import api, { type BackendPoll } from '../../services/api';
+import { PollCard } from '../classroom/PollCard';
 import { StreamingConnectionsCard } from './StreamingConnectionsCard';
 
 interface Props {
@@ -30,6 +33,8 @@ export const ProfileModal: React.FC<Props> = ({ isOpen, onClose }) => {
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
   const [phone, setPhone] = useState('');
+  const [polls, setPolls] = useState<BackendPoll[]>([]);
+  const [loadingPolls, setLoadingPolls] = useState(false);
 
   useEffect(() => {
     if (!session) return;
@@ -37,6 +42,25 @@ export const ProfileModal: React.FC<Props> = ({ isOpen, onClose }) => {
     setUsername(session.username || session.email.split('@')[0]);
     setPhone(session.phone || '');
   }, [session, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || !session || (session.role !== 'student' && session.role !== 'cr')) return;
+    let active = true;
+    setLoadingPolls(true);
+    api.listMyPolls(true)
+      .then((rows) => {
+        if (active) setPolls(rows);
+      })
+      .catch(() => {
+        if (active) setPolls([]);
+      })
+      .finally(() => {
+        if (active) setLoadingPolls(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, session]);
 
   if (!isOpen || !session) return null;
 
@@ -286,7 +310,47 @@ export const ProfileModal: React.FC<Props> = ({ isOpen, onClose }) => {
         )}
 
         {(session.role === 'student' || session.role === 'cr') && (
-          <StreamingConnectionsCard />
+          <>
+            <StreamingConnectionsCard />
+
+            {/* Streamed Class Polls (1 vote per student) */}
+            <div style={{ marginBottom: '1.5rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '0.65rem' }}>
+                <h4 style={{ fontSize: '1.05rem', fontFamily: 'var(--font-heading)', margin: 0, display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                  <BarChart3 size={16} color="var(--color-accent-text)" />
+                  Class Polls
+                </h4>
+                <span style={{ fontSize: '0.74rem', fontFamily: 'var(--font-display)', color: 'var(--color-muted-foreground)' }}>
+                  {(() => {
+                    const unvoted = polls.filter((p) => p.is_open && p.my_vote === null).length;
+                    if (loadingPolls) return 'Loading…';
+                    if (unvoted > 0) return `${unvoted} awaiting your vote`;
+                    return polls.length > 0 ? `${polls.length} ${polls.length === 1 ? 'poll' : 'polls'}` : 'No active polls';
+                  })()}
+                </span>
+              </div>
+
+              {loadingPolls ? (
+                <p className="muted" style={{ fontSize: '0.84rem' }}>Loading class polls…</p>
+              ) : polls.length === 0 ? (
+                <p className="muted" style={{ fontSize: '0.84rem' }}>
+                  No polls have been streamed for your enrolled courses yet.
+                </p>
+              ) : (
+                <div className="stack" style={{ gap: '10px' }}>
+                  {polls.map((poll) => (
+                    <PollCard
+                      key={poll.poll_id}
+                      poll={poll}
+                      canVote
+                      showCourseTag
+                      onUpdated={(updated) => setPolls((current) => current.map((p) => (p.poll_id === updated.poll_id ? updated : p)))}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          </>
         )}
 
         {/* Authorized Features Section */}

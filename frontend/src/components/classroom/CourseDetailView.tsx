@@ -23,10 +23,12 @@ import api, {
   type BackendComment,
   type BackendGradebook,
   type BackendMark,
+  type BackendPoll,
   type BackendTopic,
 } from '../../services/api';
 import { formatDue } from '../../utils/assignmentFormat';
 import { AnnouncementCard } from './AnnouncementCard';
+import { PollCard } from './PollCard';
 import { ListRowsSkeleton } from '../ui/Skeleton';
 
 // Lazy-load heavy tabs and modals so opening a course only evaluates the active Stream tab.
@@ -102,8 +104,9 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
   const [hasMoreAnnouncements, setHasMoreAnnouncements] = useState(false);
   const [announcementsError, setAnnouncementsError] = useState<string | null>(null);
 
-  // Assignments & gradebook state
+  // Assignments, polls & gradebook state
   const [upcoming, setUpcoming] = useState<BackendAssignment[]>([]);
+  const [coursePolls, setCoursePolls] = useState<BackendPoll[]>([]);
   const [gradebook, setGradebook] = useState<BackendGradebook | null>(null);
   const [dataError, setDataError] = useState<string | null>(null);
 
@@ -269,7 +272,23 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
         setSyllabusError(error instanceof Error ? error.message : 'Unable to load syllabus topics');
       });
 
-    return () => { active = false; };
+    const refreshCoursePolls = (bypassCache = false) => {
+      api.listCoursePolls(courseId, bypassCache)
+        .then((rows) => {
+          if (active) setCoursePolls(rows);
+        })
+        .catch(() => {
+          if (active) setCoursePolls([]);
+        });
+    };
+    refreshCoursePolls(false);
+    const onPollsUpdated = () => refreshCoursePolls(true);
+    window.addEventListener('classoverflow:polls-updated', onPollsUpdated);
+
+    return () => {
+      active = false;
+      window.removeEventListener('classoverflow:polls-updated', onPollsUpdated);
+    };
   }, [course.courseId, loadAnnouncementsPage]);
 
   // Lazy-load marks distribution only when Attendance or Gradebook tab is opened.
@@ -828,6 +847,25 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
                 <Suspense fallback={<div className="panel muted" style={{ fontSize: '0.82rem' }}>Loading stream alerts…</div>}>
                   <CourseStreamingToggle courseId={course.courseId} />
                 </Suspense>
+              )}
+
+              {coursePolls.length > 0 && (
+                <aside className="panel" aria-labelledby="course-polls-title">
+                  <div className="panel-head" style={{ marginBottom: '8px' }}>
+                    <h2 id="course-polls-title" className="panel-title">Class polls</h2>
+                    <span className="panel-note num">{coursePolls.length}</span>
+                  </div>
+                  <div className="stack" style={{ gap: '10px' }}>
+                    {coursePolls.map((poll) => (
+                      <PollCard
+                        key={poll.poll_id}
+                        poll={poll}
+                        canVote={isLearner}
+                        onUpdated={(updated) => setCoursePolls((current) => current.map((p) => (p.poll_id === updated.poll_id ? updated : p)))}
+                      />
+                    ))}
+                  </div>
+                </aside>
               )}
             </div>
 

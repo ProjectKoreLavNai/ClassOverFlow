@@ -303,6 +303,30 @@ export interface CRBroadcastResponse {
   detail: string;
 }
 
+export interface BackendPollOption {
+  index: number;
+  label: string;
+  votes: number;
+  percentage: number;
+}
+
+export interface BackendPoll {
+  poll_id: number;
+  course_id: number;
+  course_code: string;
+  course_name: string;
+  created_by: number;
+  created_by_name: string;
+  question: string;
+  options: BackendPollOption[];
+  status: 'OPEN' | 'CLOSED';
+  is_open: boolean;
+  total_votes: number;
+  my_vote: number | null;
+  closes_at: string | null;
+  created_at: string | null;
+}
+
 export class ApiError extends Error {
   public status: number;
   public details: any;
@@ -564,6 +588,10 @@ class ApiClient {
     }
     if (endpoint.includes('/streaming')) {
       this.invalidateCache('/streaming');
+      return;
+    }
+    if (endpoint.includes('/polls')) {
+      this.invalidateCache('/polls');
       return;
     }
     if (endpoint.includes('/users')) {
@@ -1228,6 +1256,62 @@ class ApiClient {
         body: JSON.stringify(payload),
       }
     );
+    return res.data;
+  }
+
+  // --- CR Polls ---
+  private notifyPollsUpdated(): void {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('classoverflow:polls-updated'));
+    }
+  }
+
+  public async createCoursePoll(
+    courseId: number,
+    payload: {
+      question: string;
+      options: string[];
+      closes_at?: string | null;
+    }
+  ): Promise<BackendPoll> {
+    const res = await this.request<{ data: BackendPoll }>(`/api/v1/courses/${courseId}/polls`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    this.notifyPollsUpdated();
+    return res.data;
+  }
+
+  public async listCoursePolls(courseId: number, bypassCache = false): Promise<BackendPoll[]> {
+    const res = await this.request<{ data: BackendPoll[] }>(
+      `/api/v1/courses/${courseId}/polls`,
+      { bypassCache }
+    );
+    return res.data;
+  }
+
+  public async listMyPolls(bypassCache = false): Promise<BackendPoll[]> {
+    const res = await this.request<{ data: BackendPoll[] }>(
+      '/api/v1/polls/my',
+      { bypassCache }
+    );
+    return res.data;
+  }
+
+  public async votePoll(pollId: number, optionIndex: number): Promise<BackendPoll> {
+    const res = await this.request<{ data: BackendPoll }>(`/api/v1/polls/${pollId}/vote`, {
+      method: 'POST',
+      body: JSON.stringify({ option_index: optionIndex }),
+    });
+    this.notifyPollsUpdated();
+    return res.data;
+  }
+
+  public async closePoll(pollId: number): Promise<BackendPoll> {
+    const res = await this.request<{ data: BackendPoll }>(`/api/v1/polls/${pollId}/close`, {
+      method: 'POST',
+    });
+    this.notifyPollsUpdated();
     return res.data;
   }
 

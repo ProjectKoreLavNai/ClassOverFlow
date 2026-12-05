@@ -1,6 +1,7 @@
-import React, { Suspense, lazy, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { LogOut, Menu, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import api from '../../services/api';
 import { BrandMark } from './BrandMark';
 import { getPersonTint } from '../../utils/courseTheme';
 
@@ -15,6 +16,31 @@ interface Props {
 export const TopBar: React.FC<Props> = React.memo(({ onNavigateHome, isNavOpen, onToggleNav }) => {
   const { session, logout } = useAuth();
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [unvotedPollsCount, setUnvotedPollsCount] = useState(0);
+
+  const isLearner = session?.role === 'student' || session?.role === 'cr';
+
+  const refreshPollBadge = useCallback(() => {
+    if (!isLearner) {
+      setUnvotedPollsCount(0);
+      return;
+    }
+    api.listMyPolls(true)
+      .then((rows) => {
+        setUnvotedPollsCount(rows.filter((poll) => poll.is_open && poll.my_vote === null).length);
+      })
+      .catch(() => {
+        // Non-blocking badge fetch
+      });
+  }, [isLearner]);
+
+  useEffect(() => {
+    if (!session || !isLearner) return;
+    refreshPollBadge();
+    const handler = () => refreshPollBadge();
+    window.addEventListener('classoverflow:polls-updated', handler);
+    return () => window.removeEventListener('classoverflow:polls-updated', handler);
+  }, [session, isLearner, refreshPollBadge]);
 
   if (!session) return null;
 
@@ -47,7 +73,11 @@ export const TopBar: React.FC<Props> = React.memo(({ onNavigateHome, isNavOpen, 
             type="button"
             className="account-button"
             onClick={() => setIsProfileOpen(true)}
-            aria-label={`${session.name}, ${session.getRoleLabel()}. Open profile`}
+            aria-label={
+              unvotedPollsCount > 0
+                ? `${session.name}, ${session.getRoleLabel()}. ${unvotedPollsCount} open class ${unvotedPollsCount === 1 ? 'poll' : 'polls'} awaiting your vote. Open profile`
+                : `${session.name}, ${session.getRoleLabel()}. Open profile`
+            }
           >
             <span className="avatar" style={{ backgroundColor: getPersonTint(session.name) }} aria-hidden="true">
               {session.avatar}
@@ -56,6 +86,14 @@ export const TopBar: React.FC<Props> = React.memo(({ onNavigateHome, isNavOpen, 
               <span className="account-name">{session.name}</span>
               <span className="account-role">{session.getRoleLabel()}</span>
             </span>
+            {unvotedPollsCount > 0 && (
+              <span
+                className="poll-badge num"
+                title={`${unvotedPollsCount} open ${unvotedPollsCount === 1 ? 'poll' : 'polls'} awaiting your vote`}
+              >
+                {unvotedPollsCount}
+              </span>
+            )}
           </button>
 
           <button type="button" onClick={logout} className="btn btn-ghost btn-sm" aria-label="Sign out">

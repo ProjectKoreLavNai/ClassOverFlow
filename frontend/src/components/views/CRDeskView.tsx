@@ -1,11 +1,9 @@
-import React, { useEffect, useState } from 'react';
-import { Send } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { BarChart3, Plus, Send, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { SecurityBouncerProxy } from '../../patterns/proxy';
-import api, { type BackendCourse } from '../../services/api';
-
-// Sample reschedule poll; the share is computed from the votes.
-const POLL = { proposal: 'Move the CSE-3102 lab to Thursday, 2:00 PM', yes: 48, no: 4 };
+import api, { type BackendCourse, type BackendPoll } from '../../services/api';
+import { PollCard } from '../classroom/PollCard';
 
 type NoticeType = 'DEADLINE_ALERT' | 'SCHEDULE_UPDATE';
 
@@ -14,6 +12,8 @@ export const CRDeskView: React.FC = () => {
   const [courses, setCourses] = useState<BackendCourse[]>([]);
   const [loadingCourses, setLoadingCourses] = useState(true);
   const [coursesError, setCoursesError] = useState<string | null>(null);
+
+  // Part 1: Notice Broadcast state
   const [selectedCourseId, setSelectedCourseId] = useState<string>('');
   const [noticeType, setNoticeType] = useState<NoticeType>('DEADLINE_ALERT');
   const [noticeTitle, setNoticeTitle] = useState('');
@@ -21,16 +21,43 @@ export const CRDeskView: React.FC = () => {
   const [isSending, setIsSending] = useState(false);
   const [feedback, setFeedback] = useState<{ tone: 'positive' | 'negative' | 'neutral'; text: string } | null>(null);
 
+  // Part 3: Live CR Polls state
+  const [polls, setPolls] = useState<BackendPoll[]>([]);
+  const [loadingPolls, setLoadingPolls] = useState(true);
+  const [pollsError, setPollsError] = useState<string | null>(null);
+  const [isPollComposerOpen, setIsPollComposerOpen] = useState(false);
+  const [pollCourseId, setPollCourseId] = useState<string>('');
+  const [pollQuestion, setPollQuestion] = useState('');
+  const [pollOptions, setPollOptions] = useState<string[]>(['Yes', 'No']);
+  const [pollClosesAt, setPollClosesAt] = useState('');
+  const [isCreatingPoll, setIsCreatingPoll] = useState(false);
+  const [pollFeedback, setPollFeedback] = useState<{ tone: 'positive' | 'negative'; text: string } | null>(null);
+
+  const loadPolls = useCallback(async (bypassCache = false) => {
+    setLoadingPolls(true);
+    try {
+      const rows = await api.listMyPolls(bypassCache);
+      setPolls(rows);
+      setPollsError(null);
+    } catch (error) {
+      setPollsError(error instanceof Error ? error.message : 'Unable to load class polls');
+    } finally {
+      setLoadingPolls(false);
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
     api.listCourses()
       .then((rows) => {
         if (!active) return;
         setCourses(rows);
+        const defaultId = rows[0] ? String(rows[0].course_id) : '';
         setSelectedCourseId((current) => (
-          current && rows.some((course) => String(course.course_id) === current)
-            ? current
-            : rows[0] ? String(rows[0].course_id) : ''
+          current && rows.some((course) => String(course.course_id) === current) ? current : defaultId
+        ));
+        setPollCourseId((current) => (
+          current && rows.some((course) => String(course.course_id) === current) ? current : defaultId
         ));
         setCoursesError(null);
       })
@@ -41,14 +68,15 @@ export const CRDeskView: React.FC = () => {
       .finally(() => {
         if (active) setLoadingCourses(false);
       });
+
+    void loadPolls(false);
     return () => {
       active = false;
     };
-  }, []);
+  }, [loadPolls]);
 
   const handleBroadcast = async (event: React.FormEvent) => {
     event.preventDefault();
-    // Pattern 3: Proxy Check
     const check = SecurityBouncerProxy.inspectAction('broadcast_deadline', session);
     if (!check.allowed) {
       setViolation(check);
@@ -89,8 +117,77 @@ export const CRDeskView: React.FC = () => {
     }
   };
 
-  const votes = POLL.yes + POLL.no;
-  const yesShare = votes > 0 ? (POLL.yes / votes) * 100 : 0;
+  const resetPollForm = () => {
+    setPollQuestion('');
+    setPollOptions(['Yes', 'No']);
+    setPollClosesAt('');
+  };
+
+  const handleCreatePoll = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const courseId = Number(pollCourseId);
+    const cleanedOptions = pollOptions.map((opt) => opt.trim()).filter(Boolean);
+
+    if (!Number.isFinite(courseId) || courseId <= 0) {
+      setPollFeedback({ tone: 'negative', text: 'Select an enrolled course for this poll.' });
+      return;
+    }
+    if (!pollQuestion.trim()) {
+      setPollFeedback({ tone: 'negative', text: 'Enter a poll question or proposal.' });
+      return;
+    }
+    if (cleanedOptions.length < 2) {
+      setPollFeedback({ tone: 'negative', text: 'Provide at least two distinct options.' });
+      return;
+    }
+    if (new Set(cleanedOptions.map((o) => o.toLowerCase())).size !== cleanedOptions.length) {
+      setPollFeedback({ tone: 'negative', text: 'Poll options must be distinct.' });
+      return;
+    }
+    if (pollClosesAt && Date.parse(pollClosesAt) <= Date.now()) {
+      setPollFeedback({ tone: 'negative', text: 'Closing time must be in the future.' });
+      return;
+    }
+
+    setIsCreatingPoll(true);
+    setPollFeedback(null);
+    try {
+      const created = await api.createCoursePoll(courseId, {
+        question: pollQuestion.trim(),
+        options: cleanedOptions,
+        closes_at: pollClosesAt ? new Date(pollClosesAt).toISOString() : null,
+      });
+      setPolls((current) => [created, ...current]);
+      resetPollForm();
+      setIsPollComposerOpen(false);
+      setPollFeedback({
+        tone: 'positive',
+        text: `Poll streamed to ${created.course_code} students (Profile, Course Stream, Discord & Telegram).`,
+      });
+    } catch (error) {
+      setPollFeedback({
+        tone: 'negative',
+        text: error instanceof Error ? error.message : 'Unable to create poll.',
+      });
+    } finally {
+      setIsCreatingPoll(false);
+    }
+  };
+
+  const handlePollUpdated = (updated: BackendPoll) => {
+    setPolls((current) => current.map((item) => (item.poll_id === updated.poll_id ? updated : item)));
+  };
+
+  const handleForwardPollToTeacher = (poll: BackendPoll) => {
+    const sorted = [...poll.options].sort((a, b) => b.votes - a.votes);
+    const leader = sorted[0];
+    const summary = leader && poll.total_votes > 0
+      ? `Leading option: "${leader.label}" (${leader.votes}/${poll.total_votes} votes, ${leader.percentage.toFixed(0)}%)`
+      : 'No votes cast yet.';
+    alert(`[${poll.course_code}] Poll summary ready for teacher email:\n"${poll.question}"\n${summary}`);
+  };
+
+  const currentUserId = session?.id ? Number(session.id) : null;
 
   return (
     <div className="page">
@@ -98,7 +195,7 @@ export const CRDeskView: React.FC = () => {
         <div>
           <h1 className="page-title">CR desk</h1>
           <p className="page-sub">
-            {session?.name || 'Class representative'}{session?.roll ? `, roll ${session.roll}` : ''} · Discord &amp; Telegram notice broadcasts and class coordination
+            {session?.name || 'Class representative'}{session?.roll ? `, roll ${session.roll}` : ''} · Discord &amp; Telegram notice broadcasts and class polls
           </p>
         </div>
       </div>
@@ -223,33 +320,188 @@ export const CRDeskView: React.FC = () => {
           )}
         </section>
 
-        {/* Schedule Reschedule Coordination (Parts 2 & 3 — kept as preview) */}
-        <section className="panel" aria-labelledby="poll-title" style={{ display: 'flex', flexDirection: 'column' }}>
-          <h2 id="poll-title" className="panel-title" style={{ marginBottom: '4px' }}>Reschedule poll</h2>
-          <p className="panel-desc" style={{ marginTop: 0 }}>
-            Makeup classes and slot changes the class has voted on.
-          </p>
-
-          <div style={{ padding: '14px 16px', backgroundColor: 'var(--color-surface-sunken)', borderRadius: 'var(--radius-control)' }}>
-            <span className="row-title">{POLL.proposal}</span>
-            <div className="bar" style={{ marginTop: '12px', backgroundColor: '#dcdcda' }} role="img" aria-label={`${POLL.yes} yes, ${POLL.no} no`}>
-              <div className="bar-fill" style={{ width: `${yesShare}%`, backgroundColor: 'var(--text)' }} />
+        {/* Part 3: Live Class Polls (1 vote per student, streamed to students) */}
+        <section className="panel" aria-labelledby="poll-title" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div className="quiz-header">
+            <div>
+              <h2 id="poll-title" className="panel-title" style={{ marginBottom: '2px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <BarChart3 size={17} aria-hidden="true" />
+                Class polls
+              </h2>
+              <p className="panel-note">
+                Streamed to student profiles, Course Stream, Discord &amp; Telegram · 1 vote per student
+              </p>
             </div>
-            <div className="bar-ends num">
-              <span>{POLL.yes} yes</span>
-              <span>{POLL.no} no</span>
-            </div>
-            <p className="row-meta" style={{ marginTop: '8px' }}>Quorum reached · {votes} votes</p>
+            {!isPollComposerOpen && courses.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  setIsPollComposerOpen(true);
+                  setPollFeedback(null);
+                }}
+              >
+                <Plus size={14} aria-hidden="true" />
+                <span>New poll</span>
+              </button>
+            )}
           </div>
-          <div style={{ minHeight: '16px', flex: 'none' }} />
 
-          <button
-            className="btn btn-secondary btn-sm"
-            style={{ marginTop: 'auto', alignSelf: 'flex-start' }}
-            onClick={() => alert('Schedule proposal forwarded to Course Chair Gojo Satoru')}
-          >
-            Send request to teacher
-          </button>
+          {pollFeedback && (
+            <p
+              className={pollFeedback.tone === 'negative' ? 'notice notice-negative' : 'notice notice-positive'}
+              role={pollFeedback.tone === 'negative' ? 'alert' : 'status'}
+            >
+              {pollFeedback.text}
+            </p>
+          )}
+          {pollsError && <p className="notice notice-negative" role="alert">{pollsError}</p>}
+
+          {isPollComposerOpen && (
+            <form className="quiz-gen-box" onSubmit={(event) => void handleCreatePoll(event)}>
+              <div className="composer-head" style={{ marginBottom: 0 }}>
+                <h3 className="panel-title" style={{ fontSize: '1rem' }}>Create poll</h3>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm btn-icon"
+                  aria-label="Close poll composer"
+                  onClick={() => {
+                    resetPollForm();
+                    setIsPollComposerOpen(false);
+                  }}
+                >
+                  <X size={15} aria-hidden="true" />
+                </button>
+              </div>
+
+              <label className="field">
+                <span className="field-label">Course</span>
+                <select
+                  className="select input"
+                  value={pollCourseId}
+                  onChange={(event) => setPollCourseId(event.target.value)}
+                  disabled={isCreatingPoll}
+                  required
+                >
+                  {courses.map((course) => (
+                    <option key={course.course_id} value={String(course.course_id)}>
+                      {course.course_code}: {course.course_name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="field">
+                <span className="field-label">Question / proposal</span>
+                <input
+                  className="input"
+                  type="text"
+                  maxLength={300}
+                  value={pollQuestion}
+                  onChange={(event) => setPollQuestion(event.target.value)}
+                  placeholder="e.g. Move Thursday lab to 2:00 PM?"
+                  disabled={isCreatingPoll}
+                  required
+                />
+              </label>
+
+              <div className="stack" style={{ gap: '8px' }}>
+                <span className="field-label">Options (2–4)</span>
+                {pollOptions.map((opt, idx) => (
+                  <div key={idx} style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                    <input
+                      className="input"
+                      type="text"
+                      maxLength={120}
+                      value={opt}
+                      onChange={(event) => setPollOptions((current) => current.map((val, i) => (i === idx ? event.target.value : val)))}
+                      placeholder={`Option ${idx + 1}`}
+                      disabled={isCreatingPoll}
+                      required
+                    />
+                    {pollOptions.length > 2 && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm btn-icon"
+                        aria-label={`Remove option ${idx + 1}`}
+                        disabled={isCreatingPoll}
+                        onClick={() => setPollOptions((current) => current.filter((_, i) => i !== idx))}
+                      >
+                        <X size={14} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {pollOptions.length < 4 && (
+                  <button
+                    type="button"
+                    className="link-button"
+                    style={{ alignSelf: 'flex-start', fontSize: '0.8rem', fontFamily: 'var(--font-display)' }}
+                    disabled={isCreatingPoll}
+                    onClick={() => setPollOptions((current) => [...current, ''])}
+                  >
+                    + Add option
+                  </button>
+                )}
+              </div>
+
+              <label className="field">
+                <span className="field-label">Closes at <span className="field-optional">(optional)</span></span>
+                <input
+                  className="input num"
+                  type="datetime-local"
+                  value={pollClosesAt}
+                  onChange={(event) => setPollClosesAt(event.target.value)}
+                  disabled={isCreatingPoll}
+                />
+              </label>
+
+              <div className="composer-foot" style={{ marginTop: 0 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={isCreatingPoll}
+                  onClick={() => {
+                    resetPollForm();
+                    setIsPollComposerOpen(false);
+                  }}
+                >
+                  Discard
+                </button>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={isCreatingPoll}>
+                  <Send size={13} aria-hidden="true" />
+                  <span>{isCreatingPoll ? 'Streaming…' : 'Create & stream poll'}</span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {loadingPolls ? (
+            <p className="muted" style={{ fontSize: '0.86rem' }}>Loading polls…</p>
+          ) : polls.length === 0 ? (
+            <p className="muted" style={{ fontSize: '0.88rem' }}>
+              No class polls yet.{' '}
+              {courses.length > 0 && !isPollComposerOpen && (
+                <button type="button" className="link-button" onClick={() => setIsPollComposerOpen(true)}>
+                  Create the first poll
+                </button>
+              )}
+            </p>
+          ) : (
+            <div className="stack" style={{ gap: '10px' }}>
+              {polls.map((poll) => (
+                <PollCard
+                  key={poll.poll_id}
+                  poll={poll}
+                  canVote
+                  showCourseTag
+                  isCreator={currentUserId !== null && poll.created_by === currentUserId}
+                  onUpdated={handlePollUpdated}
+                  onForwardToTeacher={handleForwardPollToTeacher}
+                />
+              ))}
+            </div>
+          )}
         </section>
 
       </div>

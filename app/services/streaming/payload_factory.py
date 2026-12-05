@@ -11,7 +11,7 @@ class StreamingEvent:
     course_id: int
     course_code: str
     course_name: str
-    event_type: str  # "ANNOUNCEMENT" | "ASSIGNMENT_PUBLISHED" | "QUIZ_PUBLISHED" | "DEADLINE_ALERT" | "SCHEDULE_UPDATE" | "TEST_PING"
+    event_type: str  # "ANNOUNCEMENT" | "ASSIGNMENT_PUBLISHED" | "QUIZ_PUBLISHED" | "POLL_CREATED" | "DEADLINE_ALERT" | "SCHEDULE_UPDATE" | "TEST_PING"
     reference_id: int | None
     title: str
     content: str
@@ -35,12 +35,14 @@ class DiscordPayloadFactory(NotificationPayloadFactory):
     _CRIMSON_COLOR = 0x991B1B  # Library Crimson
     _ASSIGNMENT_COLOR = 0x1D4ED8
     _QUIZ_COLOR = 0x0F766E
+    _POLL_COLOR = 0x6D28D9
     _DEADLINE_COLOR = 0xB45309
     _SCHEDULE_COLOR = 0x4338CA
 
     def build_payload(self, event: StreamingEvent) -> dict:
         is_assignment = event.event_type == "ASSIGNMENT_PUBLISHED"
         is_quiz = event.event_type == "QUIZ_PUBLISHED"
+        is_poll = event.event_type == "POLL_CREATED"
         is_deadline = event.event_type == "DEADLINE_ALERT"
         is_schedule = event.event_type == "SCHEDULE_UPDATE"
         is_test = event.event_type == "TEST_PING"
@@ -51,6 +53,9 @@ class DiscordPayloadFactory(NotificationPayloadFactory):
         elif is_quiz:
             header = f"[{event.course_code}] New MCQ Quiz Classwork"
             color = self._QUIZ_COLOR
+        elif is_poll:
+            header = f"[{event.course_code}] New Class Poll"
+            color = self._POLL_COLOR
         elif is_assignment:
             header = f"[{event.course_code}] New Assignment Published"
             color = self._ASSIGNMENT_COLOR
@@ -77,7 +82,7 @@ class DiscordPayloadFactory(NotificationPayloadFactory):
             fields.append({"name": "Questions", "value": str(event.question_count), "inline": True})
         if is_quiz and event.duration_minutes is not None:
             fields.append({"name": "Duration", "value": f"{event.duration_minutes} min", "inline": True})
-        if (is_assignment or is_quiz) and event.deadline is not None:
+        if (is_assignment or is_quiz or is_poll) and event.deadline is not None:
             deadline_utc = (
                 event.deadline.replace(tzinfo=timezone.utc)
                 if event.deadline.tzinfo is None
@@ -85,7 +90,7 @@ class DiscordPayloadFactory(NotificationPayloadFactory):
             )
             fields.append(
                 {
-                    "name": "Available Until" if is_quiz else "Deadline",
+                    "name": "Closes" if is_poll else ("Available Until" if is_quiz else "Deadline"),
                     "value": deadline_utc.strftime("%b %d, %Y at %H:%M UTC"),
                     "inline": True,
                 }
@@ -172,6 +177,23 @@ class TelegramPayloadFactory(NotificationPayloadFactory):
                 lines.append(f"📝 <b>Total Marks:</b> {html.escape(str(event.total_marks))}")
             if raw_content:
                 clipped = raw_content[:1400] + ("..." if len(raw_content) > 1400 else "")
+                lines.extend(["", html.escape(clipped)])
+            text = "\n".join(lines)
+        elif event.event_type == "POLL_CREATED":
+            lines = [
+                f"📊 <b>[{course_code}] New Class Poll</b>",
+                f"<b>{title}</b>",
+                f"<i>{course_name} • Created by {author}</i>",
+            ]
+            if event.deadline is not None:
+                deadline_utc = (
+                    event.deadline.replace(tzinfo=timezone.utc)
+                    if event.deadline.tzinfo is None
+                    else event.deadline.astimezone(timezone.utc)
+                )
+                lines.append(f"⏰ <b>Closes:</b> {deadline_utc.strftime('%b %d, %Y at %H:%M UTC')}")
+            if raw_content:
+                clipped = raw_content[:1800] + ("..." if len(raw_content) > 1800 else "")
                 lines.extend(["", html.escape(clipped)])
             text = "\n".join(lines)
         elif event.event_type in ("DEADLINE_ALERT", "SCHEDULE_UPDATE"):
