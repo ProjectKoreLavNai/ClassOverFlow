@@ -23,6 +23,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from pypdf import PdfReader
 
+from app.core.background import spawn_background
 from app.config import settings
 from app.db.connection import AsyncSessionLocal
 from app.services.supabase_storage import ASSIGNMENT_STORAGE_BUCKET, SupabaseStorage
@@ -299,7 +300,7 @@ class AssignmentService:
             row = result.mappings().one()
             await session.commit()
             serialized = AssignmentService.serialize_assignment(dict(row), None)
-            asyncio.create_task(
+            spawn_background(
                 AssignmentService._stream_published_assignment_background(dict(row), dict(user))
             )
             return serialized
@@ -370,7 +371,7 @@ class AssignmentService:
         saved = updated.mappings().one()
         await session.commit()
         if row["status"] != "PUBLISHED" and saved["status"] == "PUBLISHED":
-            asyncio.create_task(
+            spawn_background(
                 AssignmentService._stream_published_assignment_background(dict(saved), dict(user))
             )
         return AssignmentService.serialize_assignment(dict(saved))
@@ -783,30 +784,49 @@ class AssignmentService:
         *,
         verify_contents: bool,
         require_stored_hash: bool = True,
+        content_sink: dict[int, bytes] | None = None,
     ) -> tuple[bytes, str | None]:
+        """Build the signed manifest for a submission's files.
+
+        With ``verify_contents`` every file is downloaded and re-hashed. Downloads run
+        concurrently (they used to run one after another, so 5 files cost 5 round trips).
+        When ``content_sink`` is given, the verified bytes are stored in it keyed by file_id
+        so callers that go on to serve the files do not download them a second time.
+        """
         if not files:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Submission has no attached files",
             )
+        sorted_files = sorted(files, key=lambda row: row["file_id"])
+        downloaded: dict[int, bytes] = {}
+        if verify_contents:
+            if any(not item.get("storage_url") for item in sorted_files):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Submission evidence is unavailable",
+                )
+            contents = await asyncio.gather(
+                *(
+                    SupabaseStorage.download_object(
+                        item.get("storage_bucket") or ASSIGNMENT_STORAGE_BUCKET,
+                        item["storage_url"],
+                        max_bytes=min(
+                            int(item.get("file_size") or settings.assignment_max_total_file_size_bytes),
+                            settings.assignment_max_total_file_size_bytes,
+                        ),
+                    )
+                    for item in sorted_files
+                )
+            )
+            downloaded = {
+                item["file_id"]: content for item, content in zip(sorted_files, contents)
+            }
         entries = []
-        for item in sorted(files, key=lambda row: row["file_id"]):
+        for item in sorted_files:
             stored_hash = str(item["sha256_hash"]).strip() if item.get("sha256_hash") else None
             if verify_contents:
-                storage_url = item.get("storage_url")
-                if not storage_url:
-                    raise HTTPException(
-                        status_code=status.HTTP_409_CONFLICT,
-                        detail="Submission evidence is unavailable",
-                    )
-                content = await SupabaseStorage.download_object(
-                    item.get("storage_bucket") or ASSIGNMENT_STORAGE_BUCKET,
-                    storage_url,
-                    max_bytes=min(
-                        int(item.get("file_size") or settings.assignment_max_total_file_size_bytes),
-                        settings.assignment_max_total_file_size_bytes,
-                    ),
-                )
+                content = downloaded[item["file_id"]]
                 if item.get("file_size") is not None and len(content) != item["file_size"]:
                     raise HTTPException(
                         status_code=status.HTTP_409_CONFLICT,
@@ -839,6 +859,8 @@ class AssignmentService:
             separators=(",", ":"),
             sort_keys=True,
         ).encode("utf-8")
+        if content_sink is not None:
+            content_sink.update(downloaded)
         return manifest, hashlib.sha256(manifest).hexdigest()
 
     @staticmethod
@@ -847,6 +869,7 @@ class AssignmentService:
         submitted_at: datetime | None,
         wax_seal_token: str | None,
         files: Sequence[dict],
+        content_sink: dict[int, bytes] | None = None,
     ) -> None:
         if not submitted_at or not wax_seal_token or not files:
             raise HTTPException(
@@ -856,6 +879,7 @@ class AssignmentService:
         _, manifest_hash = await AssignmentService.build_submission_manifest(
             files,
             verify_contents=True,
+            content_sink=content_sink,
         )
         if manifest_hash is None or not verify_wax_seal(
             wax_seal_token,
@@ -869,7 +893,10 @@ class AssignmentService:
             )
 
     @staticmethod
-    async def verify_legacy_submission_files(files: Sequence[dict]) -> None:
+    async def verify_legacy_submission_files(
+        files: Sequence[dict],
+        content_sink: dict[int, bytes] | None = None,
+    ) -> None:
         if not files:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -879,6 +906,7 @@ class AssignmentService:
             files,
             verify_contents=True,
             require_stored_hash=False,
+            content_sink=content_sink,
         )
 
     @staticmethod
@@ -1140,14 +1168,8 @@ class AssignmentService:
                     detail="Submission would exceed the 5-file or 10 MB combined limit",
                 )
 
+            await AssignmentService.upload_staged_objects(staged_files, uploaded_object_keys)
             for item in staged_files:
-                await SupabaseStorage.upload_object(
-                    ASSIGNMENT_STORAGE_BUCKET,
-                    item["object_key"],
-                    item["content"],
-                    item["mime_type"],
-                )
-                uploaded_object_keys.append(item["object_key"])
                 file_result = await session.execute(
                     text(
                         "INSERT INTO public.files "
@@ -1252,14 +1274,8 @@ class AssignmentService:
                 item["object_key"] = f"{uuid.uuid4().hex}{extension}"
                 staged_files.append(item)
 
+            await AssignmentService.upload_staged_objects(staged_files, uploaded_object_keys)
             for item in staged_files:
-                await SupabaseStorage.upload_object(
-                    ASSIGNMENT_STORAGE_BUCKET,
-                    item["object_key"],
-                    item["content"],
-                    item["mime_type"],
-                )
-                uploaded_object_keys.append(item["object_key"])
                 inserted = await session.execute(
                     text(
                         "INSERT INTO public.files "
@@ -1293,6 +1309,31 @@ class AssignmentService:
             raise
 
         return [AssignmentService.public_file_metadata(item) for item in staged_files]
+
+    @staticmethod
+    async def upload_staged_objects(staged_files: Sequence[dict], uploaded_object_keys: list[str]) -> None:
+        """Upload every staged file to Supabase Storage concurrently (previously one by one).
+
+        Each successful upload is recorded in ``uploaded_object_keys`` so the caller's
+        rollback path can still delete orphaned objects if anything fails.
+        """
+
+        async def upload(item: dict) -> None:
+            await SupabaseStorage.upload_object(
+                ASSIGNMENT_STORAGE_BUCKET,
+                item["object_key"],
+                item["content"],
+                item["mime_type"],
+            )
+            uploaded_object_keys.append(item["object_key"])
+
+        results = await asyncio.gather(
+            *(upload(item) for item in staged_files),
+            return_exceptions=True,
+        )
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
 
     @staticmethod
     async def read_private_file(file_row: dict) -> bytes:
@@ -1856,11 +1897,18 @@ class AssignmentService:
         files = files_by_submission.get(submission_id, [])
         if not files:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission files not found")
-        integrity_status = await AssignmentService.verify_submission_before_download(submission, files)
+        # Verification already downloads every file; keep those bytes instead of fetching twice.
+        verified_contents: dict[int, bytes] = {}
+        integrity_status = await AssignmentService.verify_submission_before_download(
+            submission, files, content_sink=verified_contents
+        )
         if len(files) == 1:
             file_row = files[0]
+            content = verified_contents.get(file_row["file_id"])
+            if content is None:
+                content = await AssignmentService.read_private_file(file_row)
             return Response(
-                content=await AssignmentService.read_private_file(file_row),
+                content=content,
                 media_type=file_row["mime_type"],
                 headers={
                     **AssignmentService.private_file_headers(file_row["file_name"]),
@@ -1871,7 +1919,9 @@ class AssignmentService:
         archive_buffer = io.BytesIO()
         with zipfile.ZipFile(archive_buffer, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
             for file_row in files:
-                content = await AssignmentService.read_private_file(file_row)
+                content = verified_contents.get(file_row["file_id"])
+                if content is None:
+                    content = await AssignmentService.read_private_file(file_row)
                 archive.writestr(
                     f"{file_row['file_id']}-{os.path.basename(file_row['file_name'])}",
                     content,
@@ -1900,9 +1950,15 @@ class AssignmentService:
         file_row = next((item for item in files if item["file_id"] == file_id), None)
         if file_row is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission file not found")
-        integrity_status = await AssignmentService.verify_submission_before_download(submission, files)
+        verified_contents: dict[int, bytes] = {}
+        integrity_status = await AssignmentService.verify_submission_before_download(
+            submission, files, content_sink=verified_contents
+        )
+        content = verified_contents.get(file_id)
+        if content is None:
+            content = await AssignmentService.read_private_file(file_row)
         return Response(
-            content=await AssignmentService.read_private_file(file_row),
+            content=content,
             media_type=file_row["mime_type"],
             headers={
                 **AssignmentService.private_file_headers(file_row["file_name"]),
@@ -1911,16 +1967,21 @@ class AssignmentService:
         )
 
     @staticmethod
-    async def verify_submission_before_download(submission: dict, files: Sequence[dict]) -> str:
+    async def verify_submission_before_download(
+        submission: dict,
+        files: Sequence[dict],
+        content_sink: dict[int, bytes] | None = None,
+    ) -> str:
         if submission["status"] in ("SUBMITTED", "GRADED") and submission.get("wax_seal_token"):
             await AssignmentService.verify_submission_evidence(
                 submission["submission_id"],
                 submission.get("submitted_at"),
                 submission["wax_seal_token"],
                 files,
+                content_sink=content_sink,
             )
             return "verified"
-        await AssignmentService.verify_legacy_submission_files(files)
+        await AssignmentService.verify_legacy_submission_files(files, content_sink=content_sink)
         if submission["status"] in ("SUBMITTED", "GRADED"):
             logger.warning(
                 "Submission %s has no stored integrity signature; file hashes were checked where available",

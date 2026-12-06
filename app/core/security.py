@@ -1,3 +1,4 @@
+import asyncio
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -19,6 +20,17 @@ def hash_password(password: str) -> str:
 
 def verify_password(password: str, hashed_password: str) -> bool:
     return bcrypt.checkpw(password.encode("utf-8"), hashed_password.encode("utf-8"))
+
+
+# bcrypt is deliberately slow (~250 ms of pure CPU per call). Calling it directly inside an
+# async route freezes the whole event loop, so every other user's request waits too. These
+# wrappers run it in a worker thread (bcrypt releases the GIL) so the server stays responsive.
+async def hash_password_async(password: str) -> str:
+    return await asyncio.to_thread(hash_password, password)
+
+
+async def verify_password_async(password: str, hashed_password: str) -> bool:
+    return await asyncio.to_thread(verify_password, password, hashed_password)
 
 
 def create_access_token(subject: str, role: str, user_id: int | None = None) -> str:

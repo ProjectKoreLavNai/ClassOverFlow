@@ -12,6 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.background import spawn_background
 from app.db.connection import AsyncSessionLocal
 from app.schemas.quiz import (
     AIQuestion,
@@ -350,6 +351,11 @@ class QuizService:
                 if len(cached_rows) == payload.question_count
                 else None
             )
+            if cached_questions is None:
+                # The AI call can take up to AI_TIMEOUT_SECONDS (120 s). End the read-only
+                # transaction first so this request does not hold a pooled database connection
+                # "idle in transaction" the whole time, starving every other user's request.
+                await session.commit()
             questions = await self.ai_proxy.generate(
                 cached_questions=cached_questions,
                 topic=payload.topic,
@@ -359,10 +365,29 @@ class QuizService:
                 excluded_questions=excluded_texts,
                 excluded_fingerprints=excluded_fingerprints,
             )
+            if cached_questions is None:
+                # New transaction after the AI wait: re-apply the row-level-security context.
+                await QuizService._restore_user_context(session, user)
             total_cents = int(Decimal(str(quiz["total_marks"])) * 100)
             base_marks = Decimal(total_cents // int(quiz["question_count"])) / 100
-            for question in questions:
-                fingerprint = question_fingerprint(question)
+            candidate_rows = [
+                {
+                    "generation_id": generation_id,
+                    "quiz_id": quiz_id,
+                    "question_text": question.question_text,
+                    "option_a": question.options["A"],
+                    "option_b": question.options["B"],
+                    "option_c": question.options["C"],
+                    "option_d": question.options["D"],
+                    "correct_option": question.correct_option,
+                    "marks": base_marks,
+                    "explanation": question.explanation,
+                    "question_fingerprint": question_fingerprint(question),
+                }
+                for question in questions
+            ]
+            if candidate_rows:
+                # One batched executemany instead of one INSERT round trip per question.
                 await session.execute(
                     text(
                         "INSERT INTO public.questions "
@@ -372,19 +397,7 @@ class QuizService:
                         ":option_b, :option_c, :option_d, :correct_option, :marks, :explanation, "
                         ":question_fingerprint)"
                     ),
-                    {
-                        "generation_id": generation_id,
-                        "quiz_id": quiz_id,
-                        "question_text": question.question_text,
-                        "option_a": question.options["A"],
-                        "option_b": question.options["B"],
-                        "option_c": question.options["C"],
-                        "option_d": question.options["D"],
-                        "correct_option": question.correct_option,
-                        "marks": base_marks,
-                        "explanation": question.explanation,
-                        "question_fingerprint": fingerprint,
-                    },
+                    candidate_rows,
                 )
             await session.execute(
                 text(
@@ -801,7 +814,7 @@ class QuizService:
         mcq_questions = [dict(row) for row in mcq_result.mappings().all()]
         await session.commit()
 
-        asyncio.create_task(
+        spawn_background(
             QuizService._stream_published_quiz_background(
                 dict(quiz),
                 mcq_questions,

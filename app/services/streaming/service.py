@@ -11,6 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.background import spawn_background
 from app.config import settings
 from app.db.connection import AsyncSessionLocal
 from app.repositories.in_memory_store import InMemoryStore
@@ -90,10 +91,27 @@ class NotificationDispatcher:
         *,
         rls_user_id: int | None = None,
         rls_user_role: str | None = None,
+        final_statuses: list[dict] | None = None,
     ) -> bool:
+        async def finish(new_status: str, retry_count: int) -> None:
+            # Inside dispatch_many, final statuses are collected and written in one batch.
+            if final_statuses is not None:
+                if target.notification_id is not None:
+                    final_statuses.append(
+                        {
+                            "notification_id": target.notification_id,
+                            "status": new_status,
+                            "retry_count": retry_count,
+                        }
+                    )
+                return
+            await self._persist_status(
+                target.notification_id, new_status, retry_count, None, rls_user_id, rls_user_role
+            )
+
         adapter = self.adapters.get(target.platform_name.upper())
         if adapter is None:
-            await self._persist_status(target.notification_id, "FAILED", 0, None, rls_user_id, rls_user_role)
+            await finish("FAILED", 0)
             return False
 
         for attempt in range(self.max_retries + 1):
@@ -106,17 +124,13 @@ class NotificationDispatcher:
                     )
                     await asyncio.sleep(self.retry_delay_seconds)
                     continue
-                await self._persist_status(
-                    target.notification_id, "FAILED", attempt, None, rls_user_id, rls_user_role
-                )
+                await finish("FAILED", attempt)
                 return False
 
             result = await adapter.send(target.destination_url, payload)
             if result.success:
                 self.circuit_breaker.record_success(target.platform_name)
-                await self._persist_status(
-                    target.notification_id, "SENT", attempt, None, rls_user_id, rls_user_role
-                )
+                await finish("SENT", attempt)
                 return True
 
             self.circuit_breaker.record_failure(target.platform_name)
@@ -127,9 +141,7 @@ class NotificationDispatcher:
                     target.platform_name,
                     result.error,
                 )
-                await self._persist_status(
-                    target.notification_id, "FAILED", attempt, None, rls_user_id, rls_user_role
-                )
+                await finish("FAILED", attempt)
                 return False
 
             next_retry = datetime.now(timezone.utc) + timedelta(seconds=self.retry_delay_seconds)
@@ -148,18 +160,47 @@ class NotificationDispatcher:
         rls_user_id: int | None = None,
         rls_user_role: str | None = None,
     ) -> None:
+        final_statuses: list[dict] = []
         tasks = [
             self.dispatch_single(
                 target,
                 payloads_by_platform[target.platform_name],
                 rls_user_id=rls_user_id,
                 rls_user_role=rls_user_role,
+                final_statuses=final_statuses,
             )
             for target in targets
             if target.platform_name in payloads_by_platform
         ]
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        # Previously every recipient opened its own database session to record "SENT", so a
+        # course with 60 subscribers grabbed up to 60 pooled connections at once (pool max is
+        # 20) and other users' requests queued behind them. Now: one session, one statement.
+        await self._persist_statuses_bulk(final_statuses, rls_user_id, rls_user_role)
+
+    @staticmethod
+    async def _persist_statuses_bulk(
+        updates: list[dict],
+        rls_user_id: int | None,
+        rls_user_role: str | None,
+    ) -> None:
+        if not updates or settings.storage_backend != "database":
+            return
+        try:
+            async with AsyncSessionLocal() as bg_session:
+                if rls_user_id is not None and rls_user_role:
+                    await bg_session.execute(
+                        text(
+                            "SELECT set_config('app.current_user_id', :uid, true), "
+                            "set_config('app.current_user_role', :role, true)"
+                        ),
+                        {"uid": str(rls_user_id), "role": rls_user_role.upper()},
+                    )
+                await StreamingRepository(bg_session).update_notification_statuses_bulk(updates)
+                await bg_session.commit()
+        except Exception as exc:
+            logger.warning("Failed to update %s notification_queue statuses: %s", len(updates), exc)
 
     @staticmethod
     async def _persist_status(
@@ -647,6 +688,7 @@ class StreamingService:
         if session is not None:
             repo = StreamingRepository(session)
             raw_targets = await repo.list_course_streaming_targets(event.course_id)
+            pending: list[tuple[str, str, str]] = []  # (platform, encrypted destination, plaintext)
             for row in raw_targets:
                 pname = row["platform_name"].upper()
                 if not _PLATFORM_META.get(pname, {}).get("supported"):
@@ -660,18 +702,28 @@ class StreamingService:
                     payloads_by_platform[pname] = get_payload_factory(pname).build_payload(event)
                 if pname not in active_platforms:
                     active_platforms.append(pname)
+                pending.append((pname, row["destination_id"], plaintext_url))
 
-                notification_id: int | None = None
+            # One multi-row INSERT for every recipient (was a SAVEPOINT + INSERT per student,
+            # i.e. ~3 database round trips per recipient while the CR waited).
+            notification_ids: dict[str, int] = {}
+            if pending:
+                serialized = {pname: json.dumps(payload) for pname, payload in payloads_by_platform.items()}
                 try:
                     async with session.begin_nested():
-                        notification_id = await repo.enqueue_notification(
+                        notification_ids = await repo.enqueue_notifications_bulk(
                             course_id=event.course_id,
                             triggered_by_user=event.triggered_by_user,
                             event_type=event.event_type,
                             reference_id=event.reference_id,
-                            message_payload=json.dumps(payloads_by_platform[pname]),
-                            target_platform=pname,
-                            destination_id=row["destination_id"],
+                            rows=[
+                                {
+                                    "message_payload": serialized[pname],
+                                    "target_platform": pname,
+                                    "destination_id": encrypted,
+                                }
+                                for pname, encrypted, _ in pending
+                            ],
                         )
                 except IntegrityError as exc:
                     logger.warning(
@@ -679,9 +731,10 @@ class StreamingService:
                         event.event_type,
                         exc,
                     )
+            for pname, encrypted, plaintext_url in pending:
                 targets.append(
                     DispatchTarget(
-                        notification_id=notification_id,
+                        notification_id=notification_ids.get(encrypted),
                         platform_name=pname,
                         destination_url=plaintext_url,
                     )
@@ -708,7 +761,7 @@ class StreamingService:
                 )
 
         if targets:
-            asyncio.create_task(
+            spawn_background(
                 active_dispatcher.dispatch_many(
                     targets,
                     payloads_by_platform,

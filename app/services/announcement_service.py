@@ -7,6 +7,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.background import spawn_background
 from app.db.connection import AsyncSessionLocal
 from app.repositories.announcement_comment_repository import AnnouncementCommentRepository
 from app.repositories.announcement_repository import AnnouncementRepository
@@ -37,7 +38,7 @@ class AnnouncementService:
                 content=payload.content,
             )
             await session.commit()
-            asyncio.create_task(
+            spawn_background(
                 AnnouncementService._stream_announcement_background(
                     dict(announcement),
                     dict(author),
