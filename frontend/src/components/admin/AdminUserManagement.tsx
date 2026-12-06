@@ -1,9 +1,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Search, ShieldCheck, UserX } from 'lucide-react';
+import { Clock, Search, ShieldCheck, UserX, X } from 'lucide-react';
 import api, { type BackendUser } from '../../services/api';
 import type { AcademicRole, AcademicUser } from '../../types/auth';
 import { getPersonTint } from '../../utils/courseTheme';
 import { ListRowsSkeleton } from '../ui/Skeleton';
+import {
+  ADMIN_UPDATED_EVENT,
+  DEFAULT_ADMIN_ACCOUNT_FILTER,
+  emitAdminDataChanged,
+  type AdminAccountFilter,
+  type AdminRoleFilter,
+} from './adminMetrics';
 
 const ROLE_LABELS: Record<AcademicRole, string> = {
   student: 'Student',
@@ -26,18 +33,38 @@ const mapUser = (user: BackendUser): AcademicUser => ({
   phone: user.phone || undefined,
 });
 
-export const AdminUserManagement: React.FC = () => {
+interface Props {
+  filter?: AdminAccountFilter;
+  onFilterChange?: (next: AdminAccountFilter) => void;
+}
+
+export const AdminUserManagement: React.FC<Props> = ({ filter, onFilterChange }) => {
+  const [internalFilter, setInternalFilter] = useState<AdminAccountFilter>(DEFAULT_ADMIN_ACCOUNT_FILTER);
+  const activeFilter = filter ?? internalFilter;
+  const roleFilter = activeFilter.role;
+  const verificationFilter = activeFilter.verification;
+
+  const updateFilter = useCallback((next: AdminAccountFilter) => {
+    if (onFilterChange) onFilterChange(next);
+    else setInternalFilter(next);
+    setPage(0);
+  }, [onFilterChange]);
+
   const [users, setUsers] = useState<AcademicUser[]>([]);
   const [totalUsers, setTotalUsers] = useState(0);
   const [pendingCount, setPendingCount] = useState(0);
   const [page, setPage] = useState(0);
   const [hasMore, setHasMore] = useState(false);
-  const [roleFilter, setRoleFilter] = useState<string>('');
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Reset to page 0 when sidebar quick filters change externally
+  useEffect(() => {
+    setPage(0);
+  }, [roleFilter, verificationFilter]);
 
   // Debounce server-side search so typing stays instant without firing a query per keystroke.
   useEffect(() => {
@@ -51,18 +78,43 @@ export const AdminUserManagement: React.FC = () => {
   const fetchPage = useCallback(async (bypassCache = false) => {
     setIsLoading(true);
     try {
-      const res = await api.listUsersPage({
-        role: roleFilter || undefined,
-        search: debouncedSearch || undefined,
-        limit: PAGE_SIZE,
-        offset: page * PAGE_SIZE,
-        bypassCache,
-      });
-      setUsers(res.data.map(mapUser));
-      setTotalUsers(res.meta.total ?? res.data.length);
-      setPendingCount(res.meta.pending_count ?? res.data.filter((u) => !u.is_verified).length);
-      setHasMore(Boolean(res.meta.has_more));
-      setLoadError(null);
+      if (verificationFilter === 'all') {
+        const res = await api.listUsersPage({
+          role: roleFilter || undefined,
+          search: debouncedSearch || undefined,
+          limit: PAGE_SIZE,
+          offset: page * PAGE_SIZE,
+          bypassCache,
+        });
+        setUsers(res.data.map(mapUser));
+        setTotalUsers(res.meta.total ?? res.data.length);
+        setPendingCount(res.meta.pending_count ?? res.data.filter((u) => !u.is_verified).length);
+        setHasMore(Boolean(res.meta.has_more));
+        setLoadError(null);
+      } else {
+        // Fetch matching role/search rows across pages so verification filters stay complete
+        const collected: BackendUser[] = [];
+        for (let offset = 0; ; offset += 100) {
+          const res = await api.listUsersPage({
+            role: roleFilter || undefined,
+            search: debouncedSearch || undefined,
+            limit: 100,
+            offset,
+            bypassCache,
+          });
+          collected.push(...res.data);
+          if (!res.meta.has_more || res.data.length < 100) break;
+        }
+        const wantVerified = verificationFilter === 'verified';
+        const matched = collected.filter((u) => Boolean(u.is_verified) === wantVerified);
+        const start = page * PAGE_SIZE;
+        const slice = matched.slice(start, start + PAGE_SIZE);
+        setUsers(slice.map(mapUser));
+        setTotalUsers(matched.length);
+        setPendingCount(collected.filter((u) => !u.is_verified).length);
+        setHasMore(start + slice.length < matched.length);
+        setLoadError(null);
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unable to load users';
       setLoadError(message);
@@ -70,10 +122,18 @@ export const AdminUserManagement: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [roleFilter, debouncedSearch, page]);
+  }, [roleFilter, verificationFilter, debouncedSearch, page]);
 
   useEffect(() => {
     void fetchPage(false);
+  }, [fetchPage]);
+
+  useEffect(() => {
+    const handleExternalUpdate = () => {
+      void fetchPage(true);
+    };
+    window.addEventListener(ADMIN_UPDATED_EVENT, handleExternalUpdate);
+    return () => window.removeEventListener(ADMIN_UPDATED_EVENT, handleExternalUpdate);
   }, [fetchPage]);
 
   const showToast = (msg: string) => {
@@ -84,7 +144,13 @@ export const AdminUserManagement: React.FC = () => {
   const handleRoleChange = async (user: AcademicUser, newRole: AcademicRole) => {
     try {
       const updated = await api.updateAdminUser(Number(user.id), { role: newRole });
-      setUsers((current) => current.map((entry) => (entry.id === user.id ? mapUser(updated) : entry)));
+      if (roleFilter && updated.role !== roleFilter) {
+        setUsers((current) => current.filter((entry) => entry.id !== user.id));
+        setTotalUsers((count) => Math.max(0, count - 1));
+      } else {
+        setUsers((current) => current.map((entry) => (entry.id === user.id ? mapUser(updated) : entry)));
+      }
+      emitAdminDataChanged();
       showToast(`${user.email} is now ${ROLE_LABELS[newRole].toLowerCase()}.`);
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Unable to update user role');
@@ -94,8 +160,14 @@ export const AdminUserManagement: React.FC = () => {
   const handleVerify = async (user: AcademicUser) => {
     try {
       const updated = await api.updateAdminUser(Number(user.id), { is_verified: true });
-      setUsers((current) => current.map((entry) => (entry.id === user.id ? mapUser(updated) : entry)));
+      if (verificationFilter === 'pending') {
+        setUsers((current) => current.filter((entry) => entry.id !== user.id));
+        setTotalUsers((count) => Math.max(0, count - 1));
+      } else {
+        setUsers((current) => current.map((entry) => (entry.id === user.id ? mapUser(updated) : entry)));
+      }
       setPendingCount((count) => Math.max(0, count - 1));
+      emitAdminDataChanged();
       showToast(`${user.email} verified.`);
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Unable to verify user');
@@ -109,6 +181,7 @@ export const AdminUserManagement: React.FC = () => {
         setUsers((current) => current.filter((entry) => entry.id !== user.id));
         setTotalUsers((count) => Math.max(0, count - 1));
         if (!user.isVerified) setPendingCount((count) => Math.max(0, count - 1));
+        emitAdminDataChanged();
         showToast(`Account for ${user.fullName} deleted.`);
       } catch (error) {
         showToast(error instanceof Error ? error.message : 'Unable to delete account');
@@ -117,64 +190,84 @@ export const AdminUserManagement: React.FC = () => {
   };
 
   const totalPages = Math.max(1, Math.ceil(totalUsers / PAGE_SIZE));
+  const accountNoun = totalUsers === 1 ? 'account' : 'accounts';
+  const summaryNote =
+    toastMessage
+    ?? loadError
+    ?? (verificationFilter === 'pending'
+      ? `${totalUsers} ${accountNoun} awaiting verification`
+      : `${totalUsers} ${accountNoun} · ${pendingCount === 0 ? 'all verified' : `${pendingCount} pending`}`);
 
   return (
-    <section className="panel" aria-labelledby="accounts-title">
-      <div className="panel-head" style={{ marginBottom: '12px' }}>
-        <h2 id="accounts-title" className="panel-title" style={{ fontSize: '1.4rem' }}>Accounts</h2>
-        <span className="panel-note num" aria-live="polite">
-          {toastMessage ?? loadError ?? `${totalUsers} accounts · ${pendingCount === 0 ? 'all verified' : `${pendingCount} waiting for verification`}`}
-        </span>
-      </div>
+    <section className="panel panel-compact" aria-label="Accounts directory">
+      <div className="admin-toolbar">
+        <div className="admin-toolbar-controls">
+          <label className="search-field admin-search">
+            <Search size={15} aria-hidden="true" className="search-icon" />
+            <input
+              className="input"
+              type="search"
+              name="admin-users-search"
+              autoComplete="off"
+              spellCheck={false}
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Search name, username or email…"
+              aria-label="Search accounts"
+            />
+          </label>
 
-      <div className="toolbar" style={{ marginBottom: '12px' }}>
-        <label className="search-field" style={{ flex: '1 1 240px', maxWidth: '340px' }}>
-          <Search size={15} aria-hidden="true" className="search-icon" />
-          <input
-            className="input"
-            type="search"
-            name="admin-users-search"
-            autoComplete="off"
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Search name, username or email…"
-            aria-label="Search accounts"
-          />
-        </label>
+          <div className="segmented" role="group" aria-label="Filter accounts by role">
+            {([
+              ['', 'All'],
+              ['student', 'Students'],
+              ['cr', 'CRs'],
+              ['teacher', 'Teachers'],
+              ['admin', 'Admins'],
+            ] as Array<[AdminRoleFilter, string]>).map(([value, label]) => (
+              <button
+                key={value || 'all'}
+                type="button"
+                aria-pressed={roleFilter === value}
+                onClick={() => updateFilter({ ...activeFilter, role: value })}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
 
-        <div className="segmented" role="group" aria-label="Filter accounts by role">
-          {[
-            ['', 'All'],
-            ['student', 'Students'],
-            ['cr', 'CRs'],
-            ['teacher', 'Teachers'],
-            ['admin', 'Admins'],
-          ].map(([value, label]) => (
-            <button
-              key={value || 'all'}
-              type="button"
-              aria-pressed={roleFilter === value}
-              onClick={() => {
-                setRoleFilter(value);
-                setPage(0);
-              }}
-            >
-              {label}
-            </button>
-          ))}
+          <button
+            type="button"
+            className={`btn btn-sm admin-filter-toggle${verificationFilter === 'pending' ? ' is-active' : ''}`}
+            aria-pressed={verificationFilter === 'pending'}
+            onClick={() =>
+              updateFilter({
+                ...activeFilter,
+                verification: verificationFilter === 'pending' ? 'all' : 'pending',
+              })
+            }
+          >
+            <Clock size={13} aria-hidden="true" />
+            <span>Pending only</span>
+            {verificationFilter === 'pending' && <X size={13} aria-hidden="true" />}
+          </button>
         </div>
+
+        <span className="panel-note num" aria-live="polite">
+          {summaryNote}
+        </span>
       </div>
 
       {isLoading && users.length === 0 ? (
         <ListRowsSkeleton rows={6} />
       ) : (
         <div className="table-wrap" style={{ opacity: isLoading ? 0.65 : 1, transition: 'opacity 0.15s ease' }}>
-          <table className="table table-stack" style={{ minWidth: '760px' }}>
+          <table className="table table-compact table-stack" style={{ minWidth: '720px' }}>
             <thead>
               <tr>
                 <th>Name</th>
                 <th>Email</th>
-                <th>Verification</th>
+                <th>Status</th>
                 <th>Role</th>
                 <th style={{ textAlign: 'right' }}>
                   <span className="visually-hidden">Actions</span>
@@ -185,8 +278,8 @@ export const AdminUserManagement: React.FC = () => {
               {users.map((user) => (
                 <tr key={user.id}>
                   <td>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      <span className="avatar" style={{ backgroundColor: getPersonTint(user.fullName) }} aria-hidden="true">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
+                      <span className="avatar avatar-sm" style={{ backgroundColor: getPersonTint(user.fullName) }} aria-hidden="true">
                         {user.avatar}
                       </span>
                       <div>
@@ -212,7 +305,7 @@ export const AdminUserManagement: React.FC = () => {
                       value={user.role}
                       onChange={(e) => void handleRoleChange(user, e.target.value as AcademicRole)}
                       aria-label={`Role for ${user.fullName}`}
-                      style={{ minHeight: '32px', height: '32px', padding: '0 8px', width: 'auto' }}
+                      style={{ minHeight: '30px', height: '30px', padding: '0 8px', width: 'auto' }}
                     >
                       <option value="student">Student</option>
                       <option value="cr">Class representative</option>
@@ -245,7 +338,11 @@ export const AdminUserManagement: React.FC = () => {
               ))}
               {users.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="muted">No accounts match your filter.</td>
+                  <td colSpan={5} className="muted">
+                    {verificationFilter === 'pending'
+                      ? 'No pending accounts waiting for verification.'
+                      : 'No accounts match your filter.'}
+                  </td>
                 </tr>
               )}
             </tbody>
@@ -254,7 +351,7 @@ export const AdminUserManagement: React.FC = () => {
       )}
 
       {(page > 0 || hasMore) && (
-        <div className="pagination-bar" style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px solid var(--rule)' }}>
+        <div className="pagination-bar admin-pagination">
           <span className="panel-note num">
             Page {page + 1} of {totalPages} · {totalUsers} total
           </span>
