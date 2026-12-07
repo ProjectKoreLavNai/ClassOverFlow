@@ -106,6 +106,25 @@ const MainApplication: React.FC = () => {
         <main className="app-main" id="main">
           <Suspense fallback={<PageSkeleton />}>
             {activeTab === 'classrooms' && <ClassroomsHome selectedCode={openCourseCode} onSelectCode={selectCourseCode} />}
+            {activeTab === 'calendar' && (
+              <div className="page page-teacher">
+                <div className="page-head page-head-compact">
+                  <div>
+                    <h1 className="page-title">Calendar</h1>
+                    <p className="page-sub">Upcoming classes and deadlines across your courses</p>
+                  </div>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => selectTab('classrooms')}>
+                    Back to Home
+                  </button>
+                </div>
+                <div className="panel panel-compact" style={{ maxWidth: '560px' }}>
+                  <h2 className="panel-title">Calendar view coming soon</h2>
+                  <p className="muted" style={{ marginTop: '6px', fontSize: '0.9rem' }}>
+                    Scheduled class sessions, assignment due dates, and quiz windows will appear here.
+                  </p>
+                </div>
+              </div>
+            )}
             {activeTab === 'todo' && <StudentTodoView onOpenCourse={openCourse} />}
             {activeTab === 'crdesk' && <CRDeskView />}
             {activeTab === 'admin-accounts' && (

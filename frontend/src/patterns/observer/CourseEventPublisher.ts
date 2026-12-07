@@ -154,7 +154,7 @@ export class DiscordWebhookObserver implements ICourseObserver {
       channel: channelName,
       courseCode: event.courseCode,
       embed: {
-        title: `📢 ${event.payload.title}`,
+        title: `Announcement: ${event.payload.title}`,
         description: event.payload.content,
         author: `${event.actor} (${event.actorRole})`,
         fields: [

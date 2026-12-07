@@ -694,20 +694,22 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
   }
 
   return (
-    <div className="page">
+    <div className="page page-course">
       {/* Back */}
-      <button onClick={onBack} className="btn btn-ghost btn-sm" style={{ marginLeft: '-10px', marginBottom: '12px' }}>
-        <ArrowLeft size={15} aria-hidden="true" />
-        <span>{isLearner ? 'My classrooms' : 'All classrooms'}</span>
+      <button onClick={onBack} className="btn btn-ghost btn-sm course-back-btn">
+        <ArrowLeft size={14} aria-hidden="true" />
+        <span>{isTeacher ? 'Teaching' : isLearner ? 'My classrooms' : 'All classrooms'}</span>
       </button>
 
-      {/* Course header: identity band, then one strip split by dividers */}
-      <section className="course-header" aria-labelledby="course-title">
+      {/* Course header: compact identity band, then one compact strip split by dividers */}
+      <section className="course-header course-header-compact" aria-labelledby="course-title">
         <div className="course-header-band" style={{ backgroundColor: theme.banner }}>
           <div style={{ minWidth: 0 }}>
-            <div className="course-code">{course.code}</div>
-            <h1 id="course-title" className="page-title" style={{ marginTop: '2px' }}>{cleanTitle}</h1>
-            <p className="course-meta" style={{ fontFamily: 'var(--font-body)', fontSize: '0.95rem' }}>
+            <div className="course-header-title-row">
+              <span className="course-code-badge" translate="no">{course.code}</span>
+              <h1 id="course-title" className="course-header-title">{cleanTitle}</h1>
+            </div>
+            <p className="course-meta course-header-meta">
               {course.instructor}{sectionLine ? ` · ${sectionLine}` : ''}
             </p>
           </div>
@@ -722,11 +724,13 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
                 >
                   {copiedCode ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
                   <span>Class code</span>
-                  {course.cohortCode && <span className="mono" translate="no">{course.cohortCode}</span>}
+                  {course.cohortCode && <span className="course-code-token num" translate="no">{course.cohortCode}</span>}
                 </button>
-                <span aria-live="polite" role={classCodeFeedback && !copiedCode ? 'alert' : 'status'}>
-                  {classCodeFeedback}
-                </span>
+                {classCodeFeedback && (
+                  <span className="course-code-status" aria-live="polite" role={!copiedCode ? 'alert' : 'status'}>
+                    {classCodeFeedback}
+                  </span>
+                )}
               </>
             ) : isLearner && isEnrolled ? (
               <span className="pill"><Check size={12} aria-hidden="true" /> Enrolled · {course.term}</span>
@@ -739,31 +743,31 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
           </div>
         </div>
 
-        <div className="stat-strip">
+        <div className="stat-strip stat-strip-compact">
           <div className="stat">
             <div className="stat-label">Syllabus covered</div>
-            <div className="stat-value">{progressPercent === null ? '–' : <>{progressPercent}<span className="stat-unit">%</span></>}</div>
-            <div className="bar" style={{ marginTop: '10px', maxWidth: '200px' }} aria-hidden="true">
+            <div className="stat-value num">{progressPercent === null ? '–' : <>{Math.round(progressPercent)}<span className="stat-unit">%</span></>}</div>
+            <div className="bar bar-sm" style={{ marginTop: '6px', maxWidth: '160px' }} aria-hidden="true">
               <div className="bar-fill" style={{ width: `${progressPercent ?? 0}%` }} />
             </div>
           </div>
           <div className="stat">
             <div className="stat-label">Students enrolled</div>
-            <div className="stat-value">{course.studentsCount}</div>
+            <div className="stat-value num">{course.studentsCount}</div>
             <div className="stat-note">{course.term}</div>
           </div>
           <div className="stat">
             <div className="stat-label">{isLearner ? 'Your attendance' : 'Average attendance'}</div>
-            <div className="stat-value">
+            <div className="stat-value num">
               {averageAttendance === null || averageAttendance === undefined
                 ? '–'
                 : <>{averageAttendance.toFixed(1)}<span className="stat-unit">%</span></>}
             </div>
-            <div className="stat-note">Over {gradebook?.classes_held ?? 0} classes held</div>
+            <div className="stat-note num">Over {gradebook?.classes_held ?? 0} classes held</div>
           </div>
           <div className="stat">
             <div className="stat-label">{isLearner ? 'Attendance status' : `Below ${ATTENDANCE_MINIMUM}% attendance`}</div>
-            <div className="stat-value" style={{ color: belowMinimum.length > 0 ? 'var(--negative)' : undefined }}>
+            <div className="stat-value num" style={{ color: belowMinimum.length > 0 ? 'var(--negative)' : undefined }}>
               {gradebook
                 ? (isLearner
                   ? gradebook.classes_held === 0
@@ -772,25 +776,25 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
                   : belowMinimum.length)
                 : '–'}
             </div>
-            <div className="stat-note">
+            <div className="stat-note truncate">
               {!gradebook
-                ? 'Loading attendance data…'
+                ? 'Loading attendance…'
                 : gradebook.classes_held === 0
                   ? 'No attendance recorded yet'
                   : belowMinimum.length > 0
                     ? isLearner
-                      ? `Your attendance is below ${ATTENDANCE_MINIMUM}%.`
+                      ? `Below ${ATTENDANCE_MINIMUM}% minimum`
                       : belowMinimum.map((student) => student.full_name).join(', ')
                     : isLearner
-                      ? `Your attendance is at least ${ATTENDANCE_MINIMUM}%.`
-                      : 'Everyone is above the minimum'}
+                      ? `At or above ${ATTENDANCE_MINIMUM}%`
+                      : 'Everyone above minimum'}
             </div>
           </div>
         </div>
       </section>
 
       {/* Course tabs */}
-      <div className="tabs" role="tablist" aria-label="Course sections" style={{ marginTop: '16px' }}>
+      <div className="tabs tabs-compact" role="tablist" aria-label="Course sections">
         {COURSE_TABS.map((tab) => (
           <button
             key={tab.id}
@@ -811,48 +815,50 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
 
         {/* TAB 1: STREAM */}
         {activeTab === 'stream' && (
-          <div className="stream">
-            <div className="stack">
-              <aside className="panel" aria-labelledby="upcoming-title">
-                <div className="panel-head" style={{ marginBottom: '4px' }}>
-                  <h2 id="upcoming-title" className="panel-title">Upcoming</h2>
-                  {upcoming.length > upcomingPreview.length && (
+          <div className="stream stream-compact">
+            <div className="stack stack-compact">
+              <aside className="panel panel-compact" aria-labelledby="upcoming-title">
+                <div className="rail-head">
+                  <h2 id="upcoming-title" className="rail-title">Upcoming</h2>
+                  {upcoming.length > 0 && (
                     <button
                       type="button"
-                      className="link-button"
-                      style={{ fontSize: '0.78rem', fontFamily: 'var(--font-display)' }}
+                      className="link-button rail-action-link"
                       onClick={() => startTabTransition(() => setActiveTab('classwork'))}
                     >
-                      View all ({upcoming.length})
+                      {upcoming.length > upcomingPreview.length ? `View all (${upcoming.length})` : 'Classwork'}
                     </button>
                   )}
                 </div>
                 {dataError && <p className="notice notice-negative" role="alert">{dataError}</p>}
-                <ul className="rows">
-                  {upcomingPreview.map((item) => (
-                    <li key={item.assignment_id} className="row" style={{ minHeight: '56px' }}>
-                      <div className="row-main">
-                        <span className="row-title">{item.title}</span>
-                        <span className="row-meta">
-                          Due {formatDue(item.deadline)} · {item.total_marks} points
-                        </span>
-                      </div>
-                    </li>
-                  ))}
-                  {upcomingPreview.length === 0 && <li className="row muted">No upcoming coursework.</li>}
-                </ul>
+                {upcomingPreview.length > 0 ? (
+                  <ul className="rows rows-compact">
+                    {upcomingPreview.map((item) => (
+                      <li key={item.assignment_id} className="row">
+                        <div className="row-main">
+                          <span className="row-title">{item.title}</span>
+                          <span className="row-meta">
+                            Due {formatDue(item.deadline)} · {item.total_marks} pts
+                          </span>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="rail-empty">No upcoming coursework due.</p>
+                )}
               </aside>
 
               {isLearner && course.courseId && (
-                <Suspense fallback={<div className="panel muted" style={{ fontSize: '0.82rem' }}>Loading stream alerts…</div>}>
+                <Suspense fallback={<div className="panel panel-compact muted" style={{ fontSize: '0.82rem' }}>Loading stream alerts…</div>}>
                   <CourseStreamingToggle courseId={course.courseId} />
                 </Suspense>
               )}
 
               {coursePolls.length > 0 && (
-                <aside className="panel" aria-labelledby="course-polls-title">
-                  <div className="panel-head" style={{ marginBottom: '8px' }}>
-                    <h2 id="course-polls-title" className="panel-title">Class polls</h2>
+                <aside className="panel panel-compact" aria-labelledby="course-polls-title">
+                  <div className="rail-head">
+                    <h2 id="course-polls-title" className="rail-title">Class polls</h2>
                     <span className="panel-note num">{coursePolls.length}</span>
                   </div>
                   <div className="stack" style={{ gap: '10px' }}>
@@ -869,7 +875,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
               )}
             </div>
 
-            <div className="stack">
+            <div className="stack stack-compact" style={{ minWidth: 0 }}>
               {announcementsError && (
                 <p className="notice notice-negative" role="alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
                   <span>{announcementsError}</span>
@@ -878,7 +884,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
               )}
 
               {canPostAnnouncement && (
-                <div className="panel" style={{ padding: isComposerExpanded ? undefined : '12px 16px' }}>
+                <div className="panel panel-compact" style={{ padding: isComposerExpanded ? undefined : '10px 14px' }}>
                   {!isComposerExpanded ? (
                     <button type="button" className="composer-open" onClick={() => setIsComposerExpanded(true)}>
                       {session && (
@@ -1006,54 +1012,42 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
 
         {/* TAB 3: SYLLABUS COVERAGE */}
         {activeTab === 'syllabus' && (
-          <div className="stack">
-            <section className="panel" aria-labelledby="coverage-title">
-              <div className="panel-head" style={{ alignItems: 'flex-end' }}>
+          <div className="stack stack-compact">
+            <section className="panel panel-compact" aria-labelledby="topics-title">
+              <div className="panel-head" style={{ alignItems: 'center', marginBottom: '12px' }}>
                 <div>
-                  <h2 id="coverage-title" className="panel-title" style={{ fontSize: '2.2rem' }}>Syllabus coverage</h2>
+                  <h2 id="topics-title" className="section-title-compact">Syllabus topics</h2>
                   <p className="panel-note num">
                     {totalTopicsCount === 0
                       ? 'No topics added yet'
-                      : `${completedTopicsCount} of ${totalTopicsCount} topics · ${completedWeightage}% of ${totalWeightage}% weighted`}
+                      : `${completedTopicsCount} of ${totalTopicsCount} covered · ${completedWeightage}% of ${totalWeightage}% weighted${isCourseTeacher ? ' · Click a topic to mark covered' : ''}`}
                   </p>
                 </div>
-                <span className="stat-value" style={{ marginTop: 0 }}>
-                  {progressPercent === null ? '–' : <>{Math.round(progressPercent)}<span className="stat-unit">%</span></>}
-                </span>
+                <div className="page-actions">
+                  {progressPercent !== null && (
+                    <span className="pill pill-data num">{Math.round(progressPercent)}% covered</span>
+                  )}
+                  {isCourseTeacher && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => setIsAddTopicOpen(true)}
+                    >
+                      <Plus size={15} aria-hidden="true" />
+                      <span>Add topic</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {totalTopicsCount > 0 && (
-                <div className="bar" aria-hidden="true" style={{ marginTop: '8px' }}>
+                <div className="bar bar-sm" aria-hidden="true" style={{ marginBottom: '12px' }}>
                   <div
                     className="bar-fill"
                     style={{ width: `${progressPercent ?? 0}%` }}
                   />
                 </div>
               )}
-            </section>
-
-            {/* Topic-by-Topic Checklist */}
-            <section className="panel" aria-labelledby="topics-title">
-              <div className="panel-head">
-                <div>
-                  <h2 id="topics-title" className="panel-title" style={{ fontSize: '1.4rem' }}>Topics</h2>
-                  {isCourseTeacher && (
-                    <span className="panel-note">
-                      Check a topic once it&apos;s been taught · Total weightage: {totalWeightage}%
-                    </span>
-                  )}
-                </div>
-                {isCourseTeacher && (
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => setIsAddTopicOpen(true)}
-                  >
-                    <Plus size={15} aria-hidden="true" />
-                    <span>Add topic</span>
-                  </button>
-                )}
-              </div>
 
               {syllabusError && (
                 <p className="notice notice-negative" role="alert" style={{ marginBottom: '12px' }}>
@@ -1062,9 +1056,9 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
               )}
 
               {topics.length === 0 ? (
-                <p className="muted">This course has no syllabus topics yet.</p>
+                <p className="rail-empty">This course has no syllabus topics yet.</p>
               ) : (
-                <ul className="rows">
+                <ul className="rows rows-compact">
                   {topics.map((topic) => (
                     <li key={topic.topic_id} className="row">
                       <div className="row-main">
@@ -1131,9 +1125,9 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
 
               return (
                 <>
-                  <div className="page-head" style={{ marginBottom: 0 }}>
+                  <div className="page-head page-head-compact" style={{ marginBottom: 0 }}>
                     <div>
-                      <h2 className="section-title" style={{ marginBottom: 0 }}>Daily attendance</h2>
+                      <h2 className="section-title-compact">Daily attendance</h2>
                       <p className="page-sub">
                         {!gradebook || classesHeld === 0
                           ? 'No attendance has been recorded yet.'
@@ -1251,9 +1245,9 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
                     </div>
                   )}
 
-                  <div className="panel" style={{ paddingTop: '8px', paddingBottom: '8px' }}>
+                  <div className="panel panel-compact" style={{ paddingTop: '8px', paddingBottom: '8px' }}>
                     <div className="table-wrap">
-                      <table className="table" style={{ minWidth: '680px' }}>
+                      <table className="table table-compact" style={{ minWidth: '640px' }}>
                         <thead>
                           <tr>
                             <th style={{ width: '48px' }}>Roll</th>
@@ -1392,10 +1386,10 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
 
         {/* TAB 5: GRADEBOOK */}
         {activeTab === 'grades' && (
-          <div className="stack">
-            <div className="page-head" style={{ marginBottom: 0 }}>
+          <div className="stack stack-compact">
+            <div className="page-head page-head-compact" style={{ marginBottom: 0 }}>
               <div>
-                <h2 className="section-title" style={{ marginBottom: 0 }}>Gradebook</h2>
+                <h2 className="section-title-compact">Gradebook</h2>
                 <p className="page-sub">Course assessment marks and grading breakdown</p>
               </div>
               <div className="page-actions">
@@ -1478,13 +1472,13 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
 
               return (
                 <>
-                  <div className="panel" style={{ paddingTop: '8px', paddingBottom: '8px' }}>
+                  <div className="panel panel-compact" style={{ paddingTop: '8px', paddingBottom: '8px' }}>
                     <div className="table-wrap">
-                      <table className="table" style={{ minWidth: '720px' }}>
+                      <table className="table table-compact table-gradebook" style={{ minWidth: '660px' }}>
                         <thead>
                           <tr>
                             <th style={{ width: '48px' }}>Roll</th>
-                            <th>Student</th>
+                            <th style={{ minWidth: '170px' }}>Student</th>
                             {attDist && (
                               <th className="num">
                                 {attDist.name}{' '}
@@ -1540,9 +1534,9 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
                                   return (
                                     <td className="num" key={item.name}>
                                       {session?.canEditGrades() ? (
-                                        <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end' }}>
+                                        <div className="grade-cell-input">
                                           <input
-                                            className="input"
+                                            className="input grade-input num"
                                             type="number"
                                             step="any"
                                             value={rawVal}
@@ -1605,19 +1599,19 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
 
         {/* TAB 6: PEOPLE (LAZY-LOADED ROSTER) */}
         {activeTab === 'people' && (
-          <div className="stack">
-            <section className="panel" aria-labelledby="teachers-title">
-              <div className="panel-head" style={{ marginBottom: '4px' }}>
-                <h2 id="teachers-title" className="panel-title" style={{ fontSize: '1.85rem' }}>Teacher</h2>
+          <div className="people-layout">
+            <section className="panel panel-compact" aria-labelledby="teachers-title">
+              <div className="rail-head">
+                <h2 id="teachers-title" className="rail-title">Teacher</h2>
               </div>
-              <ul className="rows">
+              <ul className="rows rows-compact">
                 <li className="row">
                   <div className="post-author">
-                    <span className="avatar avatar-lg" style={{ backgroundColor: getPersonTint(course.instructor) }} aria-hidden="true">
+                    <span className="avatar" style={{ backgroundColor: getPersonTint(course.instructor) }} aria-hidden="true">
                       {getInitials(course.instructor)}
                     </span>
-                    <div>
-                      <span className="row-title">{course.instructor}</span>
+                    <div style={{ minWidth: 0 }}>
+                      <span className="row-title truncate">{course.instructor}</span>
                       <span className="row-meta">Course teacher</span>
                     </div>
                   </div>
@@ -1628,9 +1622,9 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
               </ul>
             </section>
 
-            <section className="panel" aria-labelledby="students-title">
-              <div className="panel-head" style={{ marginBottom: '4px' }}>
-                <h2 id="students-title" className="panel-title" style={{ fontSize: '1.85rem' }}>Students</h2>
+            <section className="panel panel-compact" aria-labelledby="students-title">
+              <div className="rail-head">
+                <h2 id="students-title" className="rail-title">Students</h2>
                 <span className="panel-note num">
                   {isLoadingMembers
                     ? 'Loading roster…'
@@ -1669,14 +1663,14 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
                 </div>
               ) : filteredPeople.length > 0 ? (
                 <>
-                  <ul className="rows">
+                  <ul className="rows rows-compact">
                     {filteredPeople.slice(0, peopleVisibleCount).map((stud) => {
                       const isCurrentUser = session?.email.toLowerCase() === stud.email.toLowerCase();
                       const isCR = stud.email.includes('.cr@');
                       return (
                         <li key={stud.email} className="row">
                           <div className="post-author">
-                            <span className="avatar avatar-lg" style={{ backgroundColor: getPersonTint(stud.name) }} aria-hidden="true">
+                            <span className="avatar" style={{ backgroundColor: getPersonTint(stud.name) }} aria-hidden="true">
                               {stud.avatar || getInitials(stud.name)}
                             </span>
                             <div style={{ minWidth: 0 }}>
@@ -1711,7 +1705,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
                   )}
                 </>
               ) : (
-                <p className="muted">
+                <p className="rail-empty">
                   {peopleSearch ? 'No students match your search.' : 'No students have joined yet. Share the class code to let them in.'}
                 </p>
               )}

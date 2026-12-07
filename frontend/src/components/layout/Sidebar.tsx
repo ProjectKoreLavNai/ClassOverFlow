@@ -1,9 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
+  Calendar,
   CheckSquare,
+  ChevronDown,
+  ChevronUp,
   Clock,
   GraduationCap,
+  Home,
   Library,
   Megaphone,
   ShieldCheck,
@@ -41,11 +45,14 @@ export const Sidebar: React.FC<Props> = React.memo(({
 }) => {
   const { session, setViolation } = useAuth();
   const isAdmin = session?.role === 'admin';
+  const isTeacher = session?.role === 'teacher';
   const isLearner = session?.role === 'student' || session?.role === 'cr';
   const showCourses = !!session && !isAdmin;
   const facade = ClassroomAcademicFacade.getInstance();
   const [courses, setCourses] = useState<CourseBlueprint[]>(() => facade.getCourses());
   const [courseLoadError, setCourseLoadError] = useState<string | null>(null);
+  const [isTeachingExpanded, setIsTeachingExpanded] = useState(true);
+  const [isEnrolledExpanded, setIsEnrolledExpanded] = useState(false);
   const adminOverview = useAdminOverview(isAdmin);
 
   useEffect(() => {
@@ -100,9 +107,15 @@ export const Sidebar: React.FC<Props> = React.memo(({
     const allNavItems = [
       {
         id: 'classrooms',
-        label: isLearner ? 'My classrooms' : 'All classrooms',
-        icon: BookOpen,
+        label: isTeacher ? 'Home' : isLearner ? 'My classrooms' : 'All classrooms',
+        icon: isTeacher ? Home : BookOpen,
         allowed: session ? session.role !== 'admin' : true
+      },
+      {
+        id: 'calendar',
+        label: 'Calendar',
+        icon: Calendar,
+        allowed: isTeacher
       },
       {
         id: 'todo',
@@ -130,7 +143,7 @@ export const Sidebar: React.FC<Props> = React.memo(({
       },
     ];
     return allNavItems.filter((item) => item.allowed);
-  }, [isLearner, session]);
+  }, [isLearner, isTeacher, session]);
 
   const adminQuickFilters = useMemo(() => ([
     {
@@ -184,8 +197,16 @@ export const Sidebar: React.FC<Props> = React.memo(({
     ? Math.round((adminOverview.verifiedCount / adminOverview.totalUsers) * 100)
     : 100;
 
-  // Like Google Classroom: the classes you teach or are enrolled in, one click away
+  // Like Google Classroom: split teacher courses into Teaching (created) vs Enrolled (joined)
   const visibleCourses = !session || !showCourses ? [] : courses;
+  const teachingCourses = useMemo(
+    () => (isTeacher && session ? visibleCourses.filter((c) => facade.isTeacherCreator(c, session)) : []),
+    [facade, isTeacher, session, visibleCourses]
+  );
+  const enrolledCourses = useMemo(
+    () => (isTeacher && session ? visibleCourses.filter((c) => !facade.isTeacherCreator(c, session)) : visibleCourses),
+    [facade, isTeacher, session, visibleCourses]
+  );
 
   const isPrimaryAccountsActive =
     activeTab === 'admin-accounts'
@@ -193,7 +214,10 @@ export const Sidebar: React.FC<Props> = React.memo(({
     && adminAccountFilter.verification === 'all';
 
   return (
-    <aside className={`app-side${isAdmin ? ' app-side-admin' : ''}${isOpen ? ' is-open' : ''}`} id="app-nav">
+    <aside
+      className={`app-side${isAdmin ? ' app-side-admin' : ''}${isTeacher ? ' app-side-teacher' : ''}${isOpen ? ' is-open' : ''}`}
+      id="app-nav"
+    >
       <nav aria-label="Main" className="nav-list">
         {isAdmin && <div className="nav-group-label">Administration</div>}
         {visibleNavItems.map((item) => {
@@ -298,12 +322,112 @@ export const Sidebar: React.FC<Props> = React.memo(({
         </>
       )}
 
-      {showCourses && courses.length > 0 && (
+      {isTeacher && showCourses && (
+        <>
+          <nav aria-label="Teaching courses" className="nav-courses">
+            <button
+              type="button"
+              className="nav-group-toggle"
+              aria-expanded={isTeachingExpanded}
+              onClick={() => setIsTeachingExpanded((open) => !open)}
+            >
+              <span className="nav-group-toggle-main">
+                <Users size={15} strokeWidth={1.75} aria-hidden="true" />
+                <span>Teaching</span>
+              </span>
+              {isTeachingExpanded
+                ? <ChevronUp size={15} aria-hidden="true" />
+                : <ChevronDown size={15} aria-hidden="true" />}
+            </button>
+            {isTeachingExpanded && (
+              teachingCourses.length > 0 ? teachingCourses.map((course) => {
+                const theme = getCourseTheme(course);
+                const title = course.title.replace(/^[A-Z]{2,4}[\s-]\d{3,4}:\s*/i, '');
+                return (
+                  <button
+                    key={course.code}
+                    type="button"
+                    className="nav-item nav-course nav-course-compact"
+                    onClick={() => onSelectCourse(course.code)}
+                    aria-current={activeCourseCode === course.code ? 'page' : undefined}
+                  >
+                    <span className="nav-course-dot" style={{ backgroundColor: theme.banner }} aria-hidden="true">
+                      {title.charAt(0)}
+                    </span>
+                    <span className="nav-course-text">
+                      <span className="truncate">{title}</span>
+                      <span className="nav-course-code">{course.code}</span>
+                    </span>
+                  </button>
+                );
+              }) : (
+                <p className="nav-empty-note">No courses created yet</p>
+              )
+            )}
+          </nav>
+
+          <nav aria-label="Enrolled courses" className="nav-courses">
+            <button
+              type="button"
+              className="nav-group-toggle"
+              aria-expanded={isEnrolledExpanded}
+              onClick={() => setIsEnrolledExpanded((open) => !open)}
+            >
+              <span className="nav-group-toggle-main">
+                <GraduationCap size={15} strokeWidth={1.75} aria-hidden="true" />
+                <span>Enrolled</span>
+              </span>
+              {isEnrolledExpanded
+                ? <ChevronUp size={15} aria-hidden="true" />
+                : <ChevronDown size={15} aria-hidden="true" />}
+            </button>
+            {isEnrolledExpanded && (
+              enrolledCourses.length > 0 ? enrolledCourses.map((course) => {
+                const theme = getCourseTheme(course);
+                const title = course.title.replace(/^[A-Z]{2,4}[\s-]\d{3,4}:\s*/i, '');
+                return (
+                  <button
+                    key={course.code}
+                    type="button"
+                    className="nav-item nav-course nav-course-compact"
+                    onClick={() => onSelectCourse(course.code)}
+                    aria-current={activeCourseCode === course.code ? 'page' : undefined}
+                  >
+                    <span className="nav-course-dot" style={{ backgroundColor: theme.banner }} aria-hidden="true">
+                      {title.charAt(0)}
+                    </span>
+                    <span className="nav-course-text">
+                      <span className="truncate">{title}</span>
+                      <span className="nav-course-code">{course.code}</span>
+                    </span>
+                  </button>
+                );
+              }) : (
+                <p className="nav-empty-note">No enrolled courses</p>
+              )
+            )}
+          </nav>
+        </>
+      )}
+
+      {!isTeacher && showCourses && courses.length > 0 && (
         <nav aria-label={isLearner ? 'Enrolled courses' : 'Courses'} className="nav-courses">
-          <div className="nav-group-label">{session?.role === 'teacher' ? 'Teaching' : isLearner ? 'Enrolled' : 'Courses'}</div>
-          {visibleCourses.map((course) => {
+          <button
+            type="button"
+            className="nav-group-toggle"
+            aria-expanded={isTeachingExpanded}
+            onClick={() => setIsTeachingExpanded((open) => !open)}
+          >
+            <span className="nav-group-toggle-main">
+              <span>{isLearner ? 'Enrolled' : 'Courses'}</span>
+            </span>
+            {isTeachingExpanded
+              ? <ChevronUp size={15} aria-hidden="true" />
+              : <ChevronDown size={15} aria-hidden="true" />}
+          </button>
+          {isTeachingExpanded && visibleCourses.map((course) => {
             const theme = getCourseTheme(course);
-            const title = course.title.replace(/^[A-Z]{2,4}-\d{3,4}:\s*/, '');
+            const title = course.title.replace(/^[A-Z]{2,4}[\s-]\d{3,4}:\s*/i, '');
             return (
               <button
                 key={course.code}
