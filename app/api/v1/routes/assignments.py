@@ -3,7 +3,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user
 from app.db.database import get_db_with_user_context
-from app.schemas.assignment import AssignmentCreate, AssignmentUpdate, SubmissionUpdate
+from app.schemas.assignment import (
+    AssignmentCreate,
+    AssignmentUpdate,
+    SubmissionUpdate,
+)
 from app.services.assignment_service import AssignmentService
 
 course_assignments_router = APIRouter(prefix="/api/v1/courses", tags=["Assignments"])

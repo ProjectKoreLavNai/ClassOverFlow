@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -6,6 +6,7 @@ from app.core.deps import get_current_user, require_roles
 from app.db.database import get_db, get_db_with_user_context
 from app.schemas.auth import (
     AdminUserUpdate,
+    EmailOtpRequest,
     RefreshRequest,
     ResetPasswordRequest,
     UserLogin,
@@ -14,14 +15,58 @@ from app.schemas.auth import (
     VerifyResetEmailRequest,
 )
 from app.services.auth_service import AuthService
+from app.services.email_otp_service import EmailOtpService
+from app.services.request_rate_limiter import RequestRateLimiter
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"])
 users_router = APIRouter(prefix="/api/v1/users", tags=["Users"])
 security_scheme = HTTPBearer()
 
 
+async def _enforce_email_rate_limit(
+    request: Request,
+    *,
+    action: str,
+    email: str,
+    email_max_requests: int,
+    ip_max_requests: int,
+    email_cooldown_seconds: int | None = None,
+) -> None:
+    ip_address = request.client.host if request.client else "unknown"
+    if email_cooldown_seconds is not None:
+        await RequestRateLimiter.enforce(
+            action=f"{action}_cooldown",
+            principal=email.strip().casefold(),
+            max_requests=1,
+            window_seconds=email_cooldown_seconds,
+        )
+    await RequestRateLimiter.enforce(
+        action=f"{action}_ip",
+        principal=ip_address,
+        max_requests=ip_max_requests,
+        window_seconds=60,
+    )
+    await RequestRateLimiter.enforce(
+        action=action,
+        principal=email.strip().casefold(),
+        max_requests=email_max_requests,
+        window_seconds=60,
+    )
+
+
 @router.post("/register", status_code=201)
-async def register(payload: UserRegister, session: AsyncSession | None = Depends(get_db)):
+async def register(
+    payload: UserRegister,
+    request: Request,
+    session: AsyncSession | None = Depends(get_db),
+):
+    await _enforce_email_rate_limit(
+        request,
+        action="registration",
+        email=str(payload.email),
+        email_max_requests=3,
+        ip_max_requests=8,
+    )
     user = await AuthService.register(payload, session)
     return {"data": user}
 
@@ -34,16 +79,77 @@ async def login(payload: UserLogin, session: AsyncSession | None = Depends(get_d
 
 @router.post("/forgot-password/verify")
 async def verify_reset_email(
-    payload: VerifyResetEmailRequest, session: AsyncSession | None = Depends(get_db)
+    payload: VerifyResetEmailRequest,
+    request: Request,
+    session: AsyncSession | None = Depends(get_db),
 ):
+    await _enforce_email_rate_limit(
+        request,
+        action="password_reset_request",
+        email=str(payload.email),
+        email_max_requests=3,
+        ip_max_requests=8,
+        email_cooldown_seconds=60,
+    )
     return {"data": await AuthService.verify_reset_email(payload.email, session)}
 
 
 @router.post("/forgot-password/reset")
 async def reset_password(
-    payload: ResetPasswordRequest, session: AsyncSession | None = Depends(get_db)
+    payload: ResetPasswordRequest,
+    request: Request,
+    session: AsyncSession | None = Depends(get_db),
 ):
+    await _enforce_email_rate_limit(
+        request,
+        action="password_reset_submit",
+        email=str(payload.email),
+        email_max_requests=10,
+        ip_max_requests=20,
+    )
     return {"data": await AuthService.reset_password(payload, session)}
+
+
+@router.post("/email-verification/send", status_code=202)
+async def send_email_verification(
+    payload: VerifyResetEmailRequest,
+    request: Request,
+    session: AsyncSession | None = Depends(get_db),
+):
+    await _enforce_email_rate_limit(
+        request,
+        action="registration_verification_send",
+        email=str(payload.email),
+        email_max_requests=3,
+        ip_max_requests=8,
+    )
+    sent = await EmailOtpService.issue(str(payload.email), "registration", session)
+    if not sent:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unable to send a verification code to that address. Check the email and try again.",
+        )
+    return {"data": {"message": "A verification code has been sent to your email."}}
+
+
+@router.post("/email-verification/verify")
+async def verify_email(
+    payload: EmailOtpRequest,
+    request: Request,
+    session: AsyncSession | None = Depends(get_db),
+):
+    await _enforce_email_rate_limit(
+        request,
+        action="registration_verification_verify",
+        email=str(payload.email),
+        email_max_requests=10,
+        ip_max_requests=20,
+    )
+    return {
+        "data": await AuthService.verify_registration_email(
+            str(payload.email), payload.otp, session
+        )
+    }
 
 
 @router.post("/refresh")

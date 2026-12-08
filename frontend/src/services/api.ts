@@ -72,6 +72,8 @@ export interface BackendCourse {
   course_code: string;
   description: string;
   syllabus: string;
+  email_domain_restriction_enabled?: boolean;
+  allowed_email_domains?: string[];
   class_code?: string;
   teacher_email?: string;
   teacher_name?: string;
@@ -661,6 +663,28 @@ class ApiClient {
     return res.data;
   }
 
+  public async sendEmailVerification(email: string): Promise<{ message: string }> {
+    const res = await this.request<{ data: { message: string } }>(
+      '/api/v1/auth/email-verification/send',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email: email.trim().toLowerCase() }),
+      }
+    );
+    return res.data;
+  }
+
+  public async verifyRegistrationEmail(email: string, otp: string): Promise<{ message: string }> {
+    const res = await this.request<{ data: { message: string } }>(
+      '/api/v1/auth/email-verification/verify',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email: email.trim().toLowerCase(), otp }),
+      }
+    );
+    return res.data;
+  }
+
   public async logout(): Promise<void> {
     const refreshToken = this.getRefreshToken();
     try {
@@ -682,8 +706,8 @@ class ApiClient {
     return res.data;
   }
 
-  public async verifyResetEmail(email: string): Promise<{ email: string; full_name: string; role: string; exists: boolean }> {
-    const res = await this.request<{ data: { email: string; full_name: string; role: string; exists: boolean } }>(
+  public async verifyResetEmail(email: string): Promise<{ message: string }> {
+    const res = await this.request<{ data: { message: string } }>(
       '/api/v1/auth/forgot-password/verify',
       {
         method: 'POST',
@@ -695,6 +719,7 @@ class ApiClient {
 
   public async resetPassword(payload: {
     email: string;
+    otp: string;
     new_password: string;
     confirm_password: string;
   }): Promise<{ email: string; message: string }> {
@@ -704,6 +729,7 @@ class ApiClient {
         method: 'POST',
         body: JSON.stringify({
           email: payload.email.trim().toLowerCase(),
+          otp: payload.otp,
           new_password: payload.new_password,
           confirm_password: payload.confirm_password,
         }),

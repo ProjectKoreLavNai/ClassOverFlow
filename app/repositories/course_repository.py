@@ -6,7 +6,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 _COURSE_FIELDS = """
     c.course_id, c.teacher_id, c.course_name, c.course_code,
-    c.description, c.syllabus, c.created_at, t.email AS teacher_email, t.full_name AS teacher_name,
+    c.description, c.syllabus, c.email_domain_restriction_enabled, c.allowed_email_domains,
+    c.created_at, t.email AS teacher_email, t.full_name AS teacher_name,
     (SELECT COUNT(*) FROM public.enrollments e WHERE e.course_id = c.course_id) AS students_count,
     (SELECT COUNT(*) FROM public.topics tp WHERE tp.course_id = c.course_id) AS topics_count,
     (SELECT COUNT(*) FROM public.topics tp WHERE tp.course_id = c.course_id AND tp.is_completed) AS completed_topics_count,
@@ -41,12 +42,16 @@ class CourseRepository:
         syllabus: str | None,
         class_code_hash: str,
         teacher_id: int,
+        email_domain_restriction_enabled: bool,
+        allowed_email_domains: list[str],
     ) -> dict:
         result = await self.session.execute(
             text(
                 "INSERT INTO public.courses "
-                "(course_name, course_code, description, syllabus, class_code_hash, teacher_id) "
-                "VALUES (:course_name, :course_code, :description, :syllabus, :class_code_hash, :teacher_id) "
+                "(course_name, course_code, description, syllabus, class_code_hash, teacher_id, "
+                "email_domain_restriction_enabled, allowed_email_domains) "
+                "VALUES (:course_name, :course_code, :description, :syllabus, :class_code_hash, :teacher_id, "
+                ":email_domain_restriction_enabled, :allowed_email_domains) "
                 "RETURNING course_id"
             ),
             {
@@ -56,6 +61,8 @@ class CourseRepository:
                 "syllabus": syllabus,
                 "class_code_hash": class_code_hash,
                 "teacher_id": teacher_id,
+                "email_domain_restriction_enabled": email_domain_restriction_enabled,
+                "allowed_email_domains": allowed_email_domains,
             },
         )
         course = await self.get_by_id(result.scalar_one())

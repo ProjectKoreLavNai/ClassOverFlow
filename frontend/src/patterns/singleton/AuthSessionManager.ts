@@ -223,10 +223,7 @@ export class AuthSessionManager {
     }
   }
 
-  /**
-   * Registration Pipeline:
-   * Enforces the security filters, registers with FastAPI, then signs in.
-   */
+  /** Registers a pending account; login remains unavailable until email verification. */
   public async register(data: {
     fullName: string;
     username: string;
@@ -250,22 +247,9 @@ export class AuthSessionManager {
         phone: data.phone,
         role: data.role,
       });
-      const authData = await api.login({ email: cleanEmail, password: data.password });
-      const user = this.toAcademicUser(authData.user, {
-        email: cleanEmail,
-        fullName: data.fullName,
-        username: data.username,
-        phone: data.phone,
-        role: data.role,
-      });
-      const session = this.startSession(user, authData.access_token);
-      this.notify('register');
       return {
         success: true,
-        session,
-        message: session.isVerified
-          ? 'Account registered successfully! Welcome to ClassOverflow.'
-          : 'Account registered! Non-institutional domain accounts require administrative verification.',
+        message: 'Account created. Verify your email before signing in.',
       };
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
@@ -316,10 +300,25 @@ export class AuthSessionManager {
     return session;
   }
 
-  /**
-   * Password recovery, step 1: check that the email belongs to an account.
-   * The account's name is deliberately not returned to the UI.
-   */
+  /** Requests a password-reset code without revealing whether the email is registered. */
+  public async sendRegistrationVerification(email: string): Promise<FilterResult> {
+    try {
+      const result = await api.sendEmailVerification(email);
+      return { success: true, message: result.message };
+    } catch (err) {
+      return this.describeError(err, 'Unable to send a verification code. Please try again.');
+    }
+  }
+
+  public async verifyRegistrationEmail(email: string, otp: string): Promise<FilterResult> {
+    try {
+      const result = await api.verifyRegistrationEmail(email, otp);
+      return { success: true, message: result.message };
+    } catch (err) {
+      return this.describeError(err, 'The verification code is invalid or expired.');
+    }
+  }
+
   public async verifyResetEmail(email: string): Promise<{ success: boolean; message?: string; retryAfter?: number }> {
     const cleanEmail = (email || '').trim().toLowerCase();
     if (!cleanEmail) {
@@ -328,8 +327,7 @@ export class AuthSessionManager {
 
     try {
       const data = await api.verifyResetEmail(cleanEmail);
-      if (data?.exists) return { success: true };
-      return { success: false, message: 'We could not start a reset for that email. Check the address and try again.' };
+      return { success: true, message: data.message };
     } catch (err) {
       const res = this.describeError(err, 'We could not start a reset for that email. Check the address and try again.');
       return { success: false, message: res.message, retryAfter: res.retryAfter };
@@ -342,6 +340,7 @@ export class AuthSessionManager {
    */
   public async resetPassword(
     email: string,
+    otp: string,
     newPassword: string,
     confirmPassword: string
   ): Promise<{ success: boolean; message: string; retryAfter?: number }> {
@@ -351,6 +350,7 @@ export class AuthSessionManager {
     try {
       await api.resetPassword({
         email: cleanEmail,
+        otp,
         new_password: newPassword,
         confirm_password: confirmPassword,
       });

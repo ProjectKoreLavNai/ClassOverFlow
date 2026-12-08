@@ -1012,21 +1012,18 @@ class AssignmentService:
         return item["content"], item["page_count"], item["processing_time"]
 
     @staticmethod
-    async def upload_submission(
+    async def assert_submission_access(
         assignment_id: int,
-        files: Sequence[UploadFile],
         user: dict,
         session: AsyncSession | None,
-    ) -> dict:
+    ) -> None:
         AssignmentService._require_database(session)
         if user["role"] not in ("student", "cr"):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Student access required")
-
         assignment = await session.execute(
             text(
                 "SELECT assignment_id, course_id, deadline, status, clock_timestamp() AS db_now "
-                "FROM public.assignments "
-                "WHERE assignment_id = :assignment_id"
+                "FROM public.assignments WHERE assignment_id = :assignment_id"
             ),
             {"assignment_id": assignment_id},
         )
@@ -1044,12 +1041,20 @@ class AssignmentService:
         )
         if enrollment.scalar_one_or_none() is None:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Course enrollment required")
-
         deadline = assignment_row["deadline"]
         if deadline is None:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment deadline is not configured")
         if assignment_row["db_now"] > deadline:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment deadline has passed")
+
+    @staticmethod
+    async def upload_submission(
+        assignment_id: int,
+        files: Sequence[UploadFile],
+        user: dict,
+        session: AsyncSession | None,
+    ) -> dict:
+        await AssignmentService.assert_submission_access(assignment_id, user, session)
 
         validated_files = await AssignmentService.validate_assignment_uploads(files)
 

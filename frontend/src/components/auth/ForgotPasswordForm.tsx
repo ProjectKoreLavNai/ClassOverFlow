@@ -24,6 +24,7 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
 }) => {
   const { verifyResetEmail, resetPassword } = useAuth();
   const retry = useRetryCountdown();
+  const resendCooldown = useRetryCountdown();
 
   const [step, setStep] = useState<Step>('email');
 
@@ -31,7 +32,8 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
   const [email, setEmail] = useState<string>(initialEmail);
   const [emailError, setEmailError] = useState<string | null>(null);
 
-  // Step 2: new password
+  // Step 2: OTP and new password
+  const [otp, setOtp] = useState<string>('');
   const [newPassword, setNewPassword] = useState<string>('');
   const [confirmPassword, setConfirmPassword] = useState<string>('');
   const [showNewPassword, setShowNewPassword] = useState<boolean>(false);
@@ -85,8 +87,25 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
     setIsSubmitting(true);
     try {
       const res = await verifyResetEmail(cleanEmail);
-      if (res.success) setStep('new_password');
-      else handleFailure(res, 'We could not start a reset for that email.');
+      if (res.success) {
+        setStep('new_password');
+        resendCooldown.start(60);
+      } else {
+        handleFailure(res, 'We could not start a reset for that email.');
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleResendResetCode = async () => {
+    if (retry.isWaiting || resendCooldown.isWaiting || isSubmitting) return;
+    setError(null);
+    setIsSubmitting(true);
+    try {
+      const res = await verifyResetEmail(cleanEmail);
+      if (res.success) resendCooldown.start(60);
+      else handleFailure(res, 'Unable to send another reset code.');
     } finally {
       setIsSubmitting(false);
     }
@@ -102,11 +121,12 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
     // Length, character mix and the confirm match are validated by the backend.
     setIsSubmitting(true);
     try {
-      const res = await resetPassword(cleanEmail, newPassword, confirmPassword);
+      const res = await resetPassword(cleanEmail, otp, newPassword, confirmPassword);
       if (res.success) {
         // Drop the password from memory as soon as it has been sent.
         setNewPassword('');
         setConfirmPassword('');
+        setOtp('');
         setStep('success');
       } else {
         handleFailure(res, 'Unable to update the password. Please try again.');
@@ -125,7 +145,7 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
         <h1 className="page-title" style={{ fontSize: '1.45rem', margin: 0 }}>{TITLES[step]}</h1>
         <p className="page-sub" style={{ fontSize: '0.82rem', marginTop: '4px' }}>
           {step === 'email' && 'Enter the university email you sign in with.'}
-          {step === 'new_password' && <>Set a new password for <strong translate="no">{cleanEmail}</strong>.</>}
+          {step === 'new_password' && <>If the account exists, a code was sent to <strong translate="no">{cleanEmail}</strong>.</>}
           {step === 'success' && 'Your password has been changed on the server.'}
         </p>
       </div>
@@ -224,6 +244,33 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
       {step === 'new_password' && (
         <form onSubmit={handleResetPassword} noValidate style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           <div className="field">
+            <label className="field-label" htmlFor="reset-otp">Six-digit email code</label>
+            <input
+              id="reset-otp"
+              className="input"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              pattern="[0-9]{6}"
+              maxLength={6}
+              value={otp}
+              onChange={(event) => setOtp(event.target.value.replace(/\D/g, '').slice(0, 6))}
+              required
+            />
+          </div>
+          <button
+            type="button"
+            className="link-button"
+            disabled={isSubmitting || retry.isWaiting || resendCooldown.isWaiting}
+            onClick={() => void handleResendResetCode()}
+          >
+            {resendCooldown.isWaiting
+              ? `Resend reset code in ${resendCooldown.secondsLeft}s`
+              : retry.isWaiting
+                ? `Try again in ${retry.secondsLeft}s`
+                : 'Resend reset code'}
+          </button>
+          <div className="field">
             <label className="field-label" htmlFor="reset-new-password">New password</label>
             <div className="input-wrap">
               <input
@@ -288,30 +335,16 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
             At least 8 characters, with upper-case, lower-case and a number
           </p>
 
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              style={{ height: '40px' }}
-              onClick={() => {
-                setStep('email');
-                setError(null);
-                setPasswordError(null);
-              }}
-            >
-              Use another email
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting || retry.isWaiting}
-              className="btn btn-primary"
-              style={{ flex: 1, height: '40px' }}
-              aria-busy={isSubmitting}
-            >
-              {isSubmitting && <Loader2 size={15} className="spinner" aria-hidden="true" />}
-              <span>{submitLabel('Reset password', 'Updating password…')}</span>
-            </button>
-          </div>
+          <button
+            type="submit"
+            disabled={isSubmitting || retry.isWaiting}
+            className="btn btn-primary"
+            style={{ width: '100%', height: '40px' }}
+            aria-busy={isSubmitting}
+          >
+            {isSubmitting && <Loader2 size={15} className="spinner" aria-hidden="true" />}
+            <span>{submitLabel('Reset password', 'Updating password…')}</span>
+          </button>
         </form>
       )}
 

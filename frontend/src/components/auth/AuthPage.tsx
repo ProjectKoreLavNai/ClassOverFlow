@@ -22,8 +22,14 @@ const RECOVERY_FEATURES = [
 ];
 
 export const AuthPage: React.FC = () => {
-  const { login, register, switchPersona } = useAuth();
-  const [mode, setMode] = useState<'signin' | 'register' | 'forgot'>('signin');
+  const {
+    login,
+    register,
+    sendRegistrationVerification,
+    verifyRegistrationEmail,
+    switchPersona,
+  } = useAuth();
+  const [mode, setMode] = useState<'signin' | 'register' | 'forgot' | 'verify'>('signin');
 
   // Sign In State. Development builds start on the demo teacher; production starts empty.
   const firstDemo = DEMO_ACCOUNTS[0];
@@ -41,6 +47,8 @@ export const AuthPage: React.FC = () => {
   const [regRole, setRegRole] = useState<AcademicRole>('student');
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
+  const [verificationEmail, setVerificationEmail] = useState('');
+  const [verificationOtp, setVerificationOtp] = useState('');
   const [showRegPassword, setShowRegPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -82,18 +90,66 @@ export const AuthPage: React.FC = () => {
     if (retry.isWaiting) return;
     setIsSubmitting(true);
     try {
-      showFailure(await register({
+      const result = await register({
         fullName: regFullName,
         username: regUsername,
         email: regEmail,
         phone: regPhone,
         role: regRole,
         password: regPassword
-      }));
+      });
+      if (result.success) {
+        setVerificationEmail(regEmail.trim().toLowerCase());
+        setVerificationOtp('');
+        setMode('verify');
+        const delivery = await sendRegistrationVerification(regEmail.trim().toLowerCase());
+        if (delivery.success) {
+          setFeedback({ type: 'success', message: delivery.message });
+        } else {
+          showFailure(delivery);
+        }
+      } else {
+        showFailure(result);
+      }
     } finally {
       setIsSubmitting(false);
     }
   };
+
+  const handleVerifyRegistration = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (retry.isWaiting) return;
+    setFeedback(null);
+    setIsSubmitting(true);
+    try {
+      const result = await verifyRegistrationEmail(verificationEmail, verificationOtp);
+      if (result.success) {
+        setSignInEmail(verificationEmail);
+        setSelectedDemoRole(null);
+        setMode('signin');
+        setFeedback({ type: 'success', message: result.message });
+      } else {
+        showFailure(result);
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const requestEmailVerification = async (email: string) => {
+    if (retry.isWaiting || isSubmitting) return;
+    setFeedback(null);
+    setIsSubmitting(true);
+    try {
+      const result = await sendRegistrationVerification(email);
+      if (result.success) setFeedback({ type: 'success', message: result.message });
+      else showFailure(result);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleResendVerification = () => requestEmailVerification(verificationEmail);
 
   const handleSelectQuickDemo = (item: { role: AcademicRole; email: string }) => {
     setSelectedDemoRole(item.role);
@@ -131,7 +187,7 @@ export const AuthPage: React.FC = () => {
               <span translate="no">ClassOverflow</span>
             </div>
 
-            {mode === 'forgot' ? (
+            {mode === 'forgot' || mode === 'verify' ? (
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
@@ -174,6 +230,41 @@ export const AuthPage: React.FC = () => {
                 setMode('signin');
               }}
             />
+          ) : mode === 'verify' ? (
+            <form onSubmit={handleVerifyRegistration} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div>
+                <h1 className="page-title" style={{ fontSize: '1.45rem' }}>Verify your email</h1>
+                <p className="page-sub" style={{ fontSize: '0.82rem' }}>
+                  Enter the six-digit code sent to <strong translate="no">{verificationEmail}</strong>.
+                </p>
+              </div>
+              {feedback && (
+                <p className={`notice ${feedback.type === 'error' ? 'notice-negative' : 'notice-positive'}`} role={feedback.type === 'error' ? 'alert' : undefined}>
+                  {feedback.message}
+                </p>
+              )}
+              <label className="field">
+                <span className="field-label">Verification code</span>
+                <input
+                  className="input"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  pattern="[0-9]{6}"
+                  maxLength={6}
+                  value={verificationOtp}
+                  onChange={(event) => setVerificationOtp(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                  required
+                />
+              </label>
+              <button type="submit" disabled={isSubmitting || retry.isWaiting} className="btn btn-primary" style={{ width: '100%', height: '40px' }}>
+                <span>{retry.isWaiting ? waitLabel : isSubmitting ? 'Verifying…' : 'Verify email'}</span>
+                {!isSubmitting && !retry.isWaiting && <ArrowRight size={15} aria-hidden="true" />}
+              </button>
+              <button type="button" className="link-button" disabled={isSubmitting || retry.isWaiting} onClick={() => void handleResendVerification()}>
+                Resend verification code
+              </button>
+            </form>
           ) : (
             <>
               <div>
@@ -273,7 +364,25 @@ export const AuthPage: React.FC = () => {
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '12px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="link-button"
+                      style={{ fontFamily: 'var(--font-display)', fontSize: '0.78rem' }}
+                      onClick={() => {
+                        const email = signInEmail.trim().toLowerCase();
+                        if (!email) {
+                          setFeedback({ type: 'error', message: 'Enter your email first.' });
+                          return;
+                        }
+                        setVerificationEmail(email);
+                        setVerificationOtp('');
+                        setMode('verify');
+                        void requestEmailVerification(email);
+                      }}
+                    >
+                      Verify email
+                    </button>
                     <button
                       type="button"
                       className="link-button"

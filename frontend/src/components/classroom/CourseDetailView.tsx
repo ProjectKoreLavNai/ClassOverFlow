@@ -30,6 +30,7 @@ import { formatDue } from '../../utils/assignmentFormat';
 import { AnnouncementCard } from './AnnouncementCard';
 import { PollCard } from './PollCard';
 import { ListRowsSkeleton } from '../ui/Skeleton';
+import { CourseEmailDomainSettings } from './CourseEmailDomainSettings';
 
 // Lazy-load heavy tabs and modals so opening a course only evaluates the active Stream tab.
 const ClassworkTab = lazy(() => import('./ClassworkTab').then((m) => ({ default: m.ClassworkTab })));
@@ -813,6 +814,9 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
         {activeTab === 'stream' && (
           <div className="stream">
             <div className="stack">
+              {(isCourseTeacher || session?.role === 'admin') && course.courseId && (
+                <CourseEmailDomainSettings courseId={course.courseId} />
+              )}
               <aside className="panel" aria-labelledby="upcoming-title">
                 <div className="panel-head" style={{ marginBottom: '4px' }}>
                   <h2 id="upcoming-title" className="panel-title">Upcoming</h2>

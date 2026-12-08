@@ -42,6 +42,49 @@ class UserRepository:
         row = result.mappings().one_or_none()
         return dict(row) if row is not None else None
 
+    async def email_is_verified(self, email: str) -> bool:
+        result = await self.session.execute(
+            text("SELECT public.app_email_is_verified(:email)"),
+            {"email": email},
+        )
+        return bool(result.scalar_one())
+
+    async def email_verification_for_user(self, user_id: int) -> dict | None:
+        result = await self.session.execute(
+            text("SELECT * FROM public.app_email_verification_for_user(:user_id)"),
+            {"user_id": user_id},
+        )
+        row = result.mappings().one_or_none()
+        return dict(row) if row is not None else None
+
+    async def issue_email_challenge(self, email: str, purpose: str, code_digest: str) -> dict | None:
+        result = await self.session.execute(
+            text(
+                "SELECT * FROM public.app_issue_email_challenge("
+                ":email, :purpose, :code_digest)"
+            ),
+            {"email": email, "purpose": purpose, "code_digest": code_digest},
+        )
+        row = result.mappings().one_or_none()
+        return dict(row) if row is not None else None
+
+    async def consume_email_challenge(self, email: str, purpose: str, code_digest: str) -> bool:
+        result = await self.session.execute(
+            text(
+                "SELECT public.app_consume_email_challenge("
+                ":email, :purpose, :code_digest)"
+            ),
+            {"email": email, "purpose": purpose, "code_digest": code_digest},
+        )
+        return bool(result.scalar_one())
+
+    async def verify_email_otp(self, email: str, code_digest: str) -> bool:
+        result = await self.session.execute(
+            text("SELECT public.app_verify_email_otp(:email, :code_digest)"),
+            {"email": email, "code_digest": code_digest},
+        )
+        return bool(result.scalar_one())
+
     async def get_profile(self, user_id: int) -> dict | None:
         result = await self.session.execute(
             text("SELECT * FROM public.app_get_user_profile(:user_id)"),
@@ -370,6 +413,5 @@ class UserRepository:
                 text("UPDATE public.admins SET password_hash = :hash WHERE admin_id = :user_id"),
                 {"hash": new_password_hash, "user_id": user_id},
             )
-        await self.session.commit()
         return True
 

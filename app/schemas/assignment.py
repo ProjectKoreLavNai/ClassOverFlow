@@ -66,3 +66,5 @@ class SubmissionUpdate(BaseModel):
         if not self.legacy_override and self.legacy_override_reason is not None:
             raise ValueError("legacy_override_reason requires legacy_override")
         return self
+
+

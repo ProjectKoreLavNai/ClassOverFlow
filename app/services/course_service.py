@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import verify_password
 from app.repositories.course_repository import CourseRepository
 from app.repositories.in_memory_store import InMemoryStore
+from app.repositories.user_repository import UserRepository
 from app.schemas.course import CourseCreate, CourseUpdate
 
 SEEDED_CLASS_CODES: dict[str, str] = {
@@ -119,6 +120,11 @@ class CourseService:
             elif payload.teacher_id is not None and payload.teacher_id != teacher_id:
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Teachers can only create their own courses")
 
+            if not isinstance(teacher_id, int) or teacher_id <= 0:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="A valid course teacher is required.",
+                )
             repository = CourseRepository(session)
             if not await repository.teacher_exists(teacher_id):
                 raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Course teacher does not exist")
@@ -135,6 +141,8 @@ class CourseService:
                     syllabus=payload.syllabus,
                     class_code_hash=placeholder_hash,
                     teacher_id=teacher_id,
+                    email_domain_restriction_enabled=payload.email_domain_restriction_enabled,
+                    allowed_email_domains=payload.allowed_email_domains,
                 )
                 class_code = CourseService.get_course_class_code(course)
                 class_code_hash = await repository.hash_class_code(class_code)
@@ -191,6 +199,8 @@ class CourseService:
             "syllabus": payload.syllabus,
             "class_code": class_code,
             "teacher_email": teacher_email,
+            "email_domain_restriction_enabled": payload.email_domain_restriction_enabled,
+            "allowed_email_domains": payload.allowed_email_domains,
         }
         InMemoryStore.courses[course_id] = course
         return course
@@ -314,6 +324,10 @@ class CourseService:
             matched_id = await repository.find_by_class_code(class_code)
             if matched_id != course_id:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid class code")
+            course = await repository.get_by_id(course_id)
+            if course is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
+            await CourseService._assert_email_domain_allowed(course, user, session)
             await repository.enroll(course_id, user["user_id"])
             await session.commit()
             return {"course_id": course_id, "role": user["role"]}
@@ -321,6 +335,7 @@ class CourseService:
         course = CourseService._get_course(course_id)
         if not secrets.compare_digest(course["class_code"], class_code):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid class code")
+        await CourseService._assert_email_domain_allowed(course, user, None)
         InMemoryStore.memberships.add((course_id, user["email"]))
         return {"course_id": course_id, "role": user["role"]}
 
@@ -334,10 +349,15 @@ class CourseService:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only students and class representatives can join courses")
 
         if session is not None:
-            course_id = await CourseRepository(session).find_by_class_code(class_code)
+            repository = CourseRepository(session)
+            course_id = await repository.find_by_class_code(class_code)
             if course_id is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
-            await CourseRepository(session).enroll(course_id, user["user_id"])
+            course = await repository.get_by_id(course_id)
+            if course is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
+            await CourseService._assert_email_domain_allowed(course, user, session)
+            await repository.enroll(course_id, user["user_id"])
             await session.commit()
             return {"course_id": course_id, "role": user["role"]}
 
@@ -350,8 +370,43 @@ class CourseService:
         )
         if course is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
+        await CourseService._assert_email_domain_allowed(course, user, None)
         InMemoryStore.memberships.add((course["course_id"], user["email"]))
         return {"course_id": course["course_id"], "role": user["role"]}
+
+    @staticmethod
+    async def _assert_email_domain_allowed(
+        course: dict,
+        user: dict,
+        session: AsyncSession | None,
+    ) -> None:
+        if not course.get("email_domain_restriction_enabled", False):
+            return
+
+        if session is not None:
+            identity = await UserRepository(session).email_verification_for_user(user["user_id"])
+        else:
+            identity = next(
+                (
+                    {"email": profile["email"], "email_verified": profile.get("email_verified", True)}
+                    for profile in InMemoryStore.users.values()
+                    if profile["user_id"] == user["user_id"]
+                ),
+                None,
+            )
+        if identity is None or not identity["email_verified"]:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Verify your email address before joining this course.",
+            )
+
+        email_parts = str(identity["email"]).casefold().rsplit("@", 1)
+        allowed_domains = course.get("allowed_email_domains") or []
+        if len(email_parts) != 2 or email_parts[1] not in allowed_domains:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your verified email domain is not allowed in this course.",
+            )
 
     @staticmethod
     async def list_members(

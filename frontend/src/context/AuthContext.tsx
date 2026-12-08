@@ -22,12 +22,14 @@ interface AuthContextValue {
     phone?: string;
     role: AcademicRole;
   }) => Promise<AuthResult>;
+  sendRegistrationVerification: (email: string) => Promise<FilterResult>;
+  verifyRegistrationEmail: (email: string, otp: string) => Promise<FilterResult>;
   updateProfile: (data: { fullName: string; username: string; phone?: string }) => Promise<IUserSession>;
   logout: () => Promise<void>;
   /** Development only: signs in as a seeded demo account. Fails in production builds. */
   switchPersona: (role: AcademicRole) => Promise<AuthResult>;
   verifyResetEmail: (email: string) => Promise<{ success: boolean; message?: string; retryAfter?: number }>;
-  resetPassword: (email: string, newPassword: string, confirmPassword: string) => Promise<{ success: boolean; message: string; retryAfter?: number }>;
+  resetPassword: (email: string, otp: string, newPassword: string, confirmPassword: string) => Promise<{ success: boolean; message: string; retryAfter?: number }>;
   setViolation: (check: SecurityCheckResult) => void;
   clearViolation: () => void;
 }
@@ -85,6 +87,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return res;
   }, [authManager]);
 
+  const sendRegistrationVerification = useCallback(
+    (email: string) => authManager.sendRegistrationVerification(email),
+    [authManager]
+  );
+  const verifyRegistrationEmail = useCallback(
+    (email: string, otp: string) => authManager.verifyRegistrationEmail(email, otp),
+    [authManager]
+  );
+
   const updateProfile = useCallback(async (data: { fullName: string; username: string; phone?: string }) => {
     return authManager.updateProfile(data);
   }, [authManager]);
@@ -113,8 +124,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const verifyResetEmail = useCallback((email: string) => authManager.verifyResetEmail(email), [authManager]);
   const resetPassword = useCallback(
-    (email: string, newPassword: string, confirmPassword: string) =>
-      authManager.resetPassword(email, newPassword, confirmPassword),
+    (email: string, otp: string, newPassword: string, confirmPassword: string) =>
+      authManager.resetPassword(email, otp, newPassword, confirmPassword),
     [authManager]
   );
 
@@ -125,6 +136,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       isBackendConnected,
       login,
       register,
+      sendRegistrationVerification,
+      verifyRegistrationEmail,
       updateProfile,
       logout,
       switchPersona,
@@ -139,6 +152,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       isBackendConnected,
       login,
       register,
+      sendRegistrationVerification,
+      verifyRegistrationEmail,
       updateProfile,
       logout,
       switchPersona,

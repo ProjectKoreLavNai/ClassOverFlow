@@ -20,8 +20,8 @@ from app.schemas.auth import (
     ResetPasswordRequest,
     UserLogin,
     UserRegister,
-    VerifyResetEmailRequest,
 )
+from app.services.email_otp_service import EmailOtpService
 
 
 class AuthService:
@@ -70,6 +70,8 @@ class AuthService:
             "password": hash_password(payload.password),
             "role": payload.role,
             "phone": payload.phone,
+            "email_verified": False,
+            "is_verified": False,
         }
 
         return {
@@ -91,6 +93,11 @@ class AuthService:
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Invalid email or password",
                 )
+            if not await UserRepository(session).email_is_verified(email):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Verify your email address before signing in.",
+                )
             role = user["role"].lower()
             return {
                 "access_token": create_access_token(email, role, user["user_id"]),
@@ -110,6 +117,11 @@ class AuthService:
 
         if not verify_password(payload.password, user["password"]):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
+        if not user.get("email_verified", True) or not user.get("is_verified", True):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Verify your email address before signing in.",
+            )
 
         token = create_access_token(user["email"], user["role"], user["user_id"])
         refresh_token = create_refresh_token(user["email"], user["role"], user["user_id"])
@@ -370,32 +382,24 @@ class AuthService:
     @staticmethod
     async def verify_reset_email(email: str, session: AsyncSession | None = None) -> dict:
         clean_email = str(email).strip().casefold()
-        if session is not None:
-            user = await UserRepository(session).authenticate(clean_email)
-            if not user:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="No account found with this email address.",
-                )
-            return {
-                "email": clean_email,
-                "full_name": user.get("full_name") or user.get("username", ""),
-                "role": user.get("role", "").lower(),
-                "exists": True,
-            }
-
-        user = InMemoryStore.users.get(clean_email)
-        if not user:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="No account found with this email address.",
-            )
+        await EmailOtpService.issue(clean_email, "password_reset", session)
         return {
-            "email": clean_email,
-            "full_name": user.get("full_name") or user.get("username", ""),
-            "role": user.get("role", "").lower(),
-            "exists": True,
+            "message": "If an eligible account exists, a verification code has been sent.",
         }
+
+    @staticmethod
+    async def verify_registration_email(
+        email: str,
+        otp: str,
+        session: AsyncSession | None = None,
+    ) -> dict:
+        verified = await EmailOtpService.verify_registration(email, otp, session)
+        if not verified:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="The verification code is invalid or expired.",
+            )
+        return {"message": "Email verified. You can now sign in."}
 
     @staticmethod
     async def reset_password(
@@ -405,26 +409,34 @@ class AuthService:
         hashed = hash_password(payload.new_password)
 
         if session is not None:
-            user = await UserRepository(session).authenticate(clean_email)
-            if not user:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="No account found with this email address.",
-                )
-            await UserRepository(session).reset_password(clean_email, hashed)
-            if clean_email in InMemoryStore.users:
-                InMemoryStore.users[clean_email]["password"] = hashed
-            return {
-                "email": clean_email,
-                "message": "Password reset successfully. You can now log in.",
-            }
-
-        if clean_email not in InMemoryStore.users:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="No account found with this email address.",
+            repository = UserRepository(session)
+            valid_otp = await EmailOtpService.consume(
+                clean_email, "password_reset", payload.otp, session
             )
-        InMemoryStore.users[clean_email]["password"] = hashed
+            if not valid_otp:
+                await session.commit()
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="The verification code is invalid or expired.",
+                )
+            if not await repository.reset_password(clean_email, hashed):
+                await session.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="The verification code is invalid or expired.",
+                )
+            await session.commit()
+        else:
+            user = InMemoryStore.users.get(clean_email)
+            if user is None or not await EmailOtpService.consume(
+                clean_email, "password_reset", payload.otp, None
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="The verification code is invalid or expired.",
+                )
+            user["password"] = hashed
+
         return {
             "email": clean_email,
             "message": "Password reset successfully. You can now log in.",
