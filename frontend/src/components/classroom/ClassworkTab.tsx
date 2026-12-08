@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Download, FileText, Paperclip, Pencil, Plus, X } from 'lucide-react';
+import { ChevronDown, Download, Eye, FileText, Paperclip, Pencil, Plus, X } from 'lucide-react';
 import api, {
   type BackendAssignment,
   type BackendAssignmentFile,
   type BackendSubmission,
+  type BackendSubmissionHistoryEvent,
 } from '../../services/api';
 import { getInitials, getPersonTint } from '../../utils/courseTheme';
 import {
@@ -75,24 +76,345 @@ const TurnInBar: React.FC<{ graded: number; toGrade: number; missing: number }> 
   );
 });
 
-const FileLink: React.FC<{ file: BackendAssignmentFile; onOpen: () => void; disabled?: boolean }> = React.memo(({
+const FileLink: React.FC<{
+  file: BackendAssignmentFile;
+  onPreview: () => void;
+  onDownload: () => void;
+  disabled?: boolean;
+}> = React.memo(({
   file,
-  onOpen,
+  onPreview,
+  onDownload,
   disabled,
 }) => (
-  <button
-    className="file-row file-link"
-    type="button"
-    onClick={onOpen}
-    disabled={disabled}
-    aria-label={`Download ${file.file_name}, ${formatBytes(file.file_size)}`}
-  >
-    <FileText size={16} aria-hidden="true" className="file-row-icon" />
-    <span className="file-row-name truncate">{file.file_name}</span>
-    <span className="file-row-meta num">{formatBytes(file.file_size)}</span>
-    <Download size={16} aria-hidden="true" className="file-row-icon" />
-  </button>
+  <div className="file-link-actions">
+    <button
+      className="file-row file-link"
+      type="button"
+      onClick={onPreview}
+      disabled={disabled}
+      aria-label={`Preview ${file.file_name}, ${formatBytes(file.file_size)}`}
+      title={`Preview ${file.file_name}`}
+    >
+      <FileText size={16} aria-hidden="true" className="file-row-icon" />
+      <span className="file-row-name truncate">{file.file_name}</span>
+      <span className="file-row-meta num">{formatBytes(file.file_size)}</span>
+      <Eye size={16} aria-hidden="true" className="file-row-icon" />
+    </button>
+    <button
+      className="btn btn-ghost btn-sm btn-icon"
+      type="button"
+      onClick={onDownload}
+      disabled={disabled}
+      aria-label={`Download ${file.file_name}`}
+      title={`Download ${file.file_name}`}
+    >
+      <Download size={16} aria-hidden="true" />
+    </button>
+  </div>
 ));
+
+const getPreviewType = (fileName: string, blob?: Blob) => {
+  const extension = fileName.split('.').pop()?.toLowerCase();
+  if (blob?.type.startsWith('image/')) return 'image';
+  if (blob?.type === 'application/pdf' || extension === 'pdf') return 'pdf';
+  if (['jpg', 'jpeg', 'png'].includes(extension ?? '')) return 'image';
+  return null;
+};
+
+type PreviewResizeDirection = 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'nw';
+interface PreviewBounds { left: number; top: number; width: number; height: number }
+interface PreviewResizeStart extends PreviewBounds {
+  direction: PreviewResizeDirection;
+  pointerX: number;
+  pointerY: number;
+}
+
+const FilePreview: React.FC<{
+  fileName: string;
+  blob?: Blob;
+  sourceUrl?: string;
+  onDownload?: () => void;
+  onClose: () => void;
+}> = ({
+  fileName,
+  blob,
+  sourceUrl,
+  onDownload,
+  onClose,
+}) => {
+  const [url, setUrl] = useState('');
+  const [bounds, setBounds] = useState<PreviewBounds | null>(null);
+  const resizeStart = useRef<PreviewResizeStart | null>(null);
+  const previewType = getPreviewType(fileName, blob);
+
+  useEffect(() => {
+    if (!blob) {
+      setUrl(sourceUrl ?? '');
+      return;
+    }
+    const type = blob.type || (previewType === 'pdf' ? 'application/pdf' : 'image/jpeg');
+    const objectUrl = URL.createObjectURL(blob.type ? blob : new Blob([blob], { type }));
+    setUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [blob, previewType, sourceUrl]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  const beginResize = (direction: PreviewResizeDirection, event: React.PointerEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    const rect = event.currentTarget.parentElement?.getBoundingClientRect();
+    if (!rect) return;
+    resizeStart.current = {
+      direction,
+      pointerX: event.clientX,
+      pointerY: event.clientY,
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setBounds({ left: rect.left, top: rect.top, width: rect.width, height: rect.height });
+  };
+
+  const resize = (event: React.PointerEvent<HTMLButtonElement>) => {
+    const start = resizeStart.current;
+    if (!start) return;
+    const dx = event.clientX - start.pointerX;
+    const dy = event.clientY - start.pointerY;
+    const maxWidth = Math.max(0, window.innerWidth - 32);
+    const maxHeight = Math.max(0, window.innerHeight - 32);
+    const minWidth = Math.min(480, maxWidth);
+    const minHeight = Math.min(360, maxHeight);
+    let { left, top, width, height } = start;
+
+    if (start.direction.includes('w')) {
+      width = Math.min(Math.max(start.width - dx, minWidth), Math.min(maxWidth, start.left + start.width - 16));
+      left = start.left + start.width - width;
+    } else if (start.direction.includes('e')) {
+      width = Math.min(Math.max(start.width + dx, minWidth), Math.min(maxWidth, window.innerWidth - 16 - start.left));
+    }
+
+    if (start.direction.includes('n')) {
+      height = Math.min(Math.max(start.height - dy, minHeight), Math.min(maxHeight, start.top + start.height - 16));
+      top = start.top + start.height - height;
+    } else if (start.direction.includes('s')) {
+      height = Math.min(Math.max(start.height + dy, minHeight), Math.min(maxHeight, window.innerHeight - 16 - start.top));
+    }
+
+    setBounds({ left, top, width, height });
+  };
+
+  const endResize = () => {
+    resizeStart.current = null;
+  };
+
+  const resizeHandles: Array<{ direction: PreviewResizeDirection; label: string }> = [
+    { direction: 'n', label: 'Resize preview from top' },
+    { direction: 'ne', label: 'Resize preview from top right' },
+    { direction: 'e', label: 'Resize preview from right' },
+    { direction: 'se', label: 'Resize preview from bottom right' },
+    { direction: 's', label: 'Resize preview from bottom' },
+    { direction: 'sw', label: 'Resize preview from bottom left' },
+    { direction: 'w', label: 'Resize preview from left' },
+    { direction: 'nw', label: 'Resize preview from top left' },
+  ];
+
+  return (
+    <div className="modal-overlay file-preview-overlay" onClick={onClose}>
+      <section
+        className="modal file-preview-modal"
+        style={bounds ? { position: 'fixed', left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height } : undefined}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="file-preview-title"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm btn-icon modal-close"
+          aria-label="Close preview"
+          onClick={onClose}
+        >
+          <X size={18} aria-hidden="true" />
+        </button>
+        <h2 className="modal-title" id="file-preview-title">{fileName}</h2>
+        <div className="file-preview-content">
+          {!url ? (
+            <p role="status">Preparing preview…</p>
+          ) : previewType === 'image' ? (
+            <img src={url} alt={`Preview of ${fileName}`} />
+          ) : previewType === 'pdf' ? (
+            <iframe src={url} title={`Preview of ${fileName}`} />
+          ) : (
+            <p>This file type can’t be previewed in the browser. Download the file to open it.</p>
+          )}
+        </div>
+        <div className="modal-actions">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => {
+              if (blob) saveDownload(blob, fileName);
+              else onDownload?.();
+            }}
+          >
+            <Download size={15} aria-hidden="true" /> Download
+          </button>
+          <button type="button" className="btn btn-primary" onClick={onClose}>Close</button>
+        </div>
+        {resizeHandles.map(({ direction, label }) => (
+          <button
+            key={direction}
+            type="button"
+            className={`file-preview-resize-handle file-preview-resize-${direction}`}
+            aria-label={label}
+            onPointerDown={(event) => beginResize(direction, event)}
+            onPointerMove={resize}
+            onPointerUp={endResize}
+            onPointerCancel={endResize}
+            onLostPointerCapture={endResize}
+          />
+        ))}
+      </section>
+    </div>
+  );
+};
+
+interface SubmissionHistoryDialogProps {
+  studentName: string;
+  totalMarks: number;
+  events: BackendSubmissionHistoryEvent[];
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
+  onPreviewFile: (version: number, fileIndex: number, fileName: string) => void;
+  onDownloadFile: (version: number, fileIndex: number, fileName: string) => void;
+  onClose: () => void;
+}
+
+const SubmissionHistoryDialog: React.FC<SubmissionHistoryDialogProps> = ({
+  studentName,
+  totalMarks,
+  events,
+  loading,
+  error,
+  onRetry,
+  onPreviewFile,
+  onDownloadFile,
+  onClose,
+}) => {
+  const submissionsCount = events.filter((event) => event.event_type === 'SUBMITTED').length;
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <section
+        className="modal submission-history-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="submission-history-title"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm btn-icon modal-close"
+          aria-label="Close submission history"
+          onClick={onClose}
+        >
+          <X size={18} aria-hidden="true" />
+        </button>
+        <h2 className="modal-title" id="submission-history-title">Submission history</h2>
+        <p className="modal-desc">{studentName} · {submissionsCount} {submissionsCount === 1 ? 'submission' : 'submissions'}</p>
+        {loading ? (
+          <p role="status">Loading submission history…</p>
+        ) : error ? (
+          <p className="notice notice-negative" role="alert">
+            {error}{' '}
+            <button type="button" className="link-button" onClick={onRetry}>Retry</button>
+          </p>
+        ) : events.length === 0 ? (
+          <p className="block-empty">No submission history is available.</p>
+        ) : (
+          <ol className="submission-history-list">
+            {events.map((event, index) => {
+              const previousGrade = event.event_type === 'GRADED'
+                ? events.slice(0, index).reverse().find((item) => item.event_type === 'GRADED')
+                : undefined;
+              return (
+                <li
+                  className="submission-history-event"
+                  key={`${event.version}-${event.event_type}-${event.event_at}`}
+                >
+                  <div className="submission-history-event-head">
+                    <strong>
+                      {event.event_type === 'SUBMITTED' ? `Submission ${event.version}` : 'Grade recorded'}
+                    </strong>
+                    {event.is_current && <span className="pill pill-positive">Current</span>}
+                    {event.event_at && (
+                      <time className="num" dateTime={event.event_at}>{formatDue(event.event_at)}</time>
+                    )}
+                  </div>
+                  {event.event_type === 'SUBMITTED' ? (
+                    event.files.length > 0 ? (
+                      <ul className="submission-history-files">
+                        {event.files.map((file, fileIndex) => (
+                          <li key={`${file.file_name}-${fileIndex}`}>
+                            <FileText size={14} aria-hidden="true" />
+                            <span>{file.file_name}</span>
+                            <span className="num">{formatBytes(file.file_size)}</span>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm btn-icon"
+                              aria-label={`Preview ${file.file_name}`}
+                              title={`Preview ${file.file_name}`}
+                              onClick={() => onPreviewFile(event.version, file.file_index, file.file_name)}
+                            >
+                              <Eye size={15} aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm btn-icon"
+                              aria-label={`Download ${file.file_name}`}
+                              title={`Download ${file.file_name}`}
+                              onClick={() => onDownloadFile(event.version, file.file_index, file.file_name)}
+                            >
+                              <Download size={15} aria-hidden="true" />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="submission-history-note">No files recorded.</p>
+                    )
+                  ) : (
+                    <>
+                      <p className="submission-history-grade num">
+                        {previousGrade
+                          ? `Grade changed from ${previousGrade.marks_obtained} to ${event.marks_obtained}`
+                          : `Grade recorded: ${event.marks_obtained}`}
+                        <span> / {totalMarks}</span>
+                      </p>
+                      {event.feedback && <p className="submission-history-note">{event.feedback}</p>}
+                    </>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        )}
+        <div className="modal-actions">
+          <button type="button" className="btn btn-primary" onClick={onClose}>Close</button>
+        </div>
+      </section>
+    </div>
+  );
+};
 
 export const ClassworkTab: React.FC<Props> = ({
   courseId,
@@ -125,6 +447,22 @@ export const ClassworkTab: React.FC<Props> = ({
   // Messages live beside the thing they are about: key -1 is the new-assignment form.
   const [feedback, setFeedback] = useState<Record<number, Feedback>>({});
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [preview, setPreview] = useState<{
+    fileName: string;
+    blob?: Blob;
+    sourceUrl?: string;
+    onDownload?: () => void;
+  } | null>(null);
+  const [submissionHistory, setSubmissionHistory] = useState<{
+    submissionId: number;
+    assignmentId: number;
+    studentName: string;
+    totalMarks: number;
+    events: BackendSubmissionHistoryEvent[];
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
+  const historyRequestId = useRef(0);
 
   // Student work (teacher) — lazy-loaded per assignment when expanded, rather than N+1 upfront.
   const [submissionsById, setSubmissionsById] = useState<Record<number, BackendSubmission[]>>({});
@@ -435,6 +773,108 @@ export const ClassworkTab: React.FC<Props> = ({
     }
   };
 
+  const openPreview = async (load: () => Promise<Blob>, fileName: string, assignmentId: number) => {
+    try {
+      setPreview({ fileName, blob: await load() });
+    } catch (error) {
+      say(assignmentId, errorText(error, `Unable to preview ${fileName}. Try again.`), 'negative');
+    }
+  };
+
+  const downloadHistoryFile = async (
+    submissionId: number,
+    assignmentId: number,
+    version: number,
+    fileIndex: number,
+    fileName: string,
+  ) => {
+    try {
+      const { url } = await api.getSubmissionHistoryFileUrl(
+        submissionId,
+        version,
+        fileIndex,
+        true,
+      );
+      window.location.assign(url);
+    } catch (error) {
+      say(assignmentId, errorText(error, `Unable to download ${fileName}. Try again.`), 'negative');
+    }
+  };
+
+  const openHistoryFilePreview = async (
+    submissionId: number,
+    assignmentId: number,
+    version: number,
+    fileIndex: number,
+    fileName: string,
+  ) => {
+    try {
+      const { url } = await api.getSubmissionHistoryFileUrl(
+        submissionId,
+        version,
+        fileIndex,
+      );
+      setPreview({
+        fileName,
+        sourceUrl: url,
+        onDownload: () => void downloadHistoryFile(
+          submissionId,
+          assignmentId,
+          version,
+          fileIndex,
+          fileName,
+        ),
+      });
+    } catch (error) {
+      say(assignmentId, errorText(error, `Unable to preview ${fileName}. Try again.`), 'negative');
+    }
+  };
+
+  const loadSubmissionHistory = async (
+    submissionId: number,
+    assignmentId: number,
+    name: string,
+    totalMarks: number,
+  ) => {
+    const requestId = ++historyRequestId.current;
+    setSubmissionHistory({
+      submissionId,
+      assignmentId,
+      studentName: name,
+      totalMarks,
+      events: [],
+      loading: true,
+      error: null,
+    });
+    try {
+      const events = await api.getSubmissionHistory(submissionId);
+      if (requestId === historyRequestId.current) {
+        setSubmissionHistory({
+          submissionId,
+          assignmentId,
+          studentName: name,
+          totalMarks,
+          events,
+          loading: false,
+          error: null,
+        });
+      }
+    } catch (error) {
+      if (requestId === historyRequestId.current) {
+        setSubmissionHistory((current) => current && ({
+          ...current,
+          loading: false,
+          error: errorText(error, 'Unable to load submission history.'),
+        }));
+      }
+    }
+  };
+
+  const closeSubmissionHistory = () => {
+    historyRequestId.current += 1;
+    setSubmissionHistory(null);
+  };
+
   /* ------------------------------------------------------------- the title */
 
   const { summary, visibleAssignments } = useMemo(() => {
@@ -602,6 +1042,7 @@ export const ClassworkTab: React.FC<Props> = ({
               <AttachmentPicker
                 files={newFiles}
                 onChange={setNewFiles}
+                onPreview={(file) => setPreview({ fileName: file.name, blob: file })}
                 disabled={busyId === CREATE_KEY}
                 inputTestId="create"
               />
@@ -798,6 +1239,12 @@ export const ClassworkTab: React.FC<Props> = ({
                             files={editFiles}
                             onChange={setEditFiles}
                             existing={item.attachments ?? []}
+                            onPreview={(file) => setPreview({ fileName: file.name, blob: file })}
+                            onPreviewExisting={(file) => void openPreview(
+                              () => api.downloadAssignmentAttachment(id, file.file_id),
+                              file.file_name,
+                              id,
+                            )}
                             disabled={busyId === id}
                           />
                         </div>
@@ -834,7 +1281,12 @@ export const ClassworkTab: React.FC<Props> = ({
                               <FileLink
                                 key={file.file_id}
                                 file={file}
-                                onOpen={() => void download(
+                                onPreview={() => void openPreview(
+                                  () => api.downloadAssignmentAttachment(id, file.file_id),
+                                  file.file_name,
+                                  id,
+                                )}
+                                onDownload={() => void download(
                                   () => api.downloadAssignmentAttachment(id, file.file_id),
                                   file.file_name,
                                   id,
@@ -881,7 +1333,12 @@ export const ClassworkTab: React.FC<Props> = ({
                               <FileLink
                                 file={file}
                                 disabled={typeof submissionId !== 'number'}
-                                onOpen={() => {
+                                onPreview={() => {
+                                  if (typeof submissionId === 'number') {
+                                    void openPreview(() => api.downloadSubmissionFile(submissionId, file.file_id), file.file_name, id);
+                                  }
+                                }}
+                                onDownload={() => {
                                   if (typeof submissionId === 'number') {
                                     void download(() => api.downloadSubmissionFile(submissionId, file.file_id), file.file_name, id);
                                   }
@@ -1045,6 +1502,23 @@ export const ClassworkTab: React.FC<Props> = ({
 
                                 {submission.status !== 'UNSUBMITTED' && (
                                   <div className="roster-detail">
+                                    {typeof sid === 'number' && (
+                                      <div className="submission-history-action">
+                                        <button
+                                          type="button"
+                                          className="btn btn-ghost btn-sm"
+                                          aria-haspopup="dialog"
+                                          onClick={() => void loadSubmissionHistory(
+                                            sid,
+                                            id,
+                                            name,
+                                            item.total_marks,
+                                          )}
+                                        >
+                                          See history
+                                        </button>
+                                      </div>
+                                    )}
                                     {files.length === 0 ? (
                                       <p className="block-empty">Turned in with no files.</p>
                                     ) : (
@@ -1054,7 +1528,12 @@ export const ClassworkTab: React.FC<Props> = ({
                                             key={file.file_id}
                                             file={file}
                                             disabled={typeof sid !== 'number'}
-                                            onOpen={() => {
+                                            onPreview={() => {
+                                              if (typeof sid === 'number') {
+                                                void openPreview(() => api.downloadSubmissionFile(sid, file.file_id), file.file_name, id);
+                                              }
+                                            }}
+                                            onDownload={() => {
                                               if (typeof sid === 'number') {
                                                 void download(() => api.downloadSubmissionFile(sid, file.file_id), file.file_name, id);
                                               }
@@ -1203,6 +1682,39 @@ export const ClassworkTab: React.FC<Props> = ({
 
       {courseId && (isLearner || canManage) && (
         <QuizPanel courseId={courseId} canManage={canManage} isLearner={isLearner} mode="classwork" />
+      )}
+      {submissionHistory && (
+        <SubmissionHistoryDialog
+          studentName={submissionHistory.studentName}
+          totalMarks={submissionHistory.totalMarks}
+          events={submissionHistory.events}
+          loading={submissionHistory.loading}
+          error={submissionHistory.error}
+          onRetry={() => void loadSubmissionHistory(
+            submissionHistory.submissionId,
+            submissionHistory.assignmentId,
+            submissionHistory.studentName,
+            submissionHistory.totalMarks,
+          )}
+          onPreviewFile={(version, fileIndex, fileName) => void openHistoryFilePreview(
+              submissionHistory.submissionId,
+              submissionHistory.assignmentId,
+              version,
+              fileIndex,
+              fileName,
+          )}
+          onDownloadFile={(version, fileIndex, fileName) => void downloadHistoryFile(
+            submissionHistory.submissionId,
+            submissionHistory.assignmentId,
+            version,
+            fileIndex,
+            fileName,
+          )}
+          onClose={closeSubmissionHistory}
+        />
+      )}
+      {preview && (
+        <FilePreview {...preview} onClose={() => setPreview(null)} />
       )}
     </div>
   );

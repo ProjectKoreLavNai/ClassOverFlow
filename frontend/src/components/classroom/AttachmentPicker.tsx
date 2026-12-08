@@ -1,5 +1,5 @@
 import React, { useId, useState } from 'react';
-import { FileText, Paperclip, X } from 'lucide-react';
+import { Eye, FileText, Paperclip, X } from 'lucide-react';
 import type { BackendAssignmentFile } from '../../services/api';
 import {
   ATTACHMENT_ACCEPT,
@@ -16,6 +16,8 @@ interface Props {
   onChange: (files: File[]) => void;
   /** Files already on the assignment; they count against the limits and are listed read-only. */
   existing?: BackendAssignmentFile[];
+  onPreview?: (file: File) => void;
+  onPreviewExisting?: (file: BackendAssignmentFile) => void;
   disabled?: boolean;
   label?: string;
   /** Marks the input so tests and scripts can find it. */
@@ -30,6 +32,8 @@ export const AttachmentPicker: React.FC<Props> = ({
   files,
   onChange,
   existing = [],
+  onPreview,
+  onPreviewExisting,
   disabled = false,
   label = 'Attachments',
   inputTestId,
@@ -73,6 +77,16 @@ export const AttachmentPicker: React.FC<Props> = ({
               <FileText size={16} aria-hidden="true" className="file-row-icon" />
               <span className="file-row-name truncate">{file.file_name}</span>
               <span className="file-row-meta num">{formatBytes(file.file_size)}</span>
+              {onPreviewExisting && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm btn-icon"
+                  aria-label={`Preview ${file.file_name}`}
+                  onClick={() => onPreviewExisting(file)}
+                >
+                  <Eye size={16} aria-hidden="true" />
+                </button>
+              )}
               <span className="file-row-note">Attached</span>
             </li>
           ))}
@@ -81,6 +95,16 @@ export const AttachmentPicker: React.FC<Props> = ({
               <FileText size={16} aria-hidden="true" className="file-row-icon" />
               <span className="file-row-name truncate">{file.name}</span>
               <span className="file-row-meta num">{formatBytes(file.size)}</span>
+              {onPreview && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm btn-icon"
+                  aria-label={`Preview ${file.name}`}
+                  onClick={() => onPreview(file)}
+                >
+                  <Eye size={16} aria-hidden="true" />
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-ghost btn-sm btn-icon"

@@ -360,6 +360,8 @@ CREATE TABLE deadline_notices (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Assignment submission versions and grades are append-only SUBMISSION_HISTORY
+-- audit records; migration 020 provides role-scoped reads without new tables.
 CREATE TABLE audit_logs (
     audit_id BIGSERIAL PRIMARY KEY,
     actor_user_id INT REFERENCES users(user_id) ON DELETE SET NULL,
@@ -371,7 +373,8 @@ CREATE TABLE audit_logs (
             'MARKS_INSERT',
             'MARKS_UPDATE',
             'MARKS_DELETE',
-            'COURSE_DELETE'
+            'COURSE_DELETE',
+            'SUBMISSION_HISTORY'
         )
     ),
     target_table VARCHAR(50) NOT NULL,
@@ -396,3 +399,6 @@ CREATE INDEX idx_files_material ON files(material_id) WHERE material_id IS NOT N
 CREATE INDEX idx_marks_course_student ON marks(course_id, student_id);
 CREATE INDEX idx_attendance_session_student ON attendance_records(session_id, student_id);
 CREATE INDEX idx_notification_queue_polling ON notification_queue(status, next_retry_at) WHERE status IN ('PENDING', 'RETRYING');
+CREATE INDEX audit_logs_submission_history_idx
+    ON audit_logs (target_record_id, created_at, audit_id)
+    WHERE action_type = 'SUBMISSION_HISTORY' AND target_table = 'submissions';

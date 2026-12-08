@@ -267,6 +267,27 @@ export interface BackendSubmission {
   feedback?: string | null;
 }
 
+export interface BackendSubmissionHistoryEvent {
+  version: number;
+  event_type: 'SUBMITTED' | 'GRADED';
+  event_at: string | null;
+  submitted_at?: string | null;
+  marks_obtained?: number | null;
+  feedback?: string | null;
+  is_current: boolean;
+  files: Array<{
+    file_index: number;
+    file_name: string;
+    file_size: number;
+    mime_type: string;
+  }>;
+}
+
+export interface BackendSignedFileUrl {
+  url: string;
+  expires_in: number;
+}
+
 export interface BackendCourseMember {
   student_id: number;
   full_name: string;
@@ -982,6 +1003,28 @@ class ApiClient {
   public async listAssignmentSubmissions(assignmentId: number): Promise<BackendSubmission[]> {
     const res = await this.request<{ data: BackendSubmission[] }>(
       `/api/v1/assignments/${assignmentId}/submissions`
+    );
+    return res.data;
+  }
+
+  public async getSubmissionHistory(submissionId: number): Promise<BackendSubmissionHistoryEvent[]> {
+    const res = await this.request<{ data: BackendSubmissionHistoryEvent[] }>(
+      `/api/v1/submissions/${submissionId}/history`,
+      { bypassCache: true },
+    );
+    return res.data;
+  }
+
+  public async getSubmissionHistoryFileUrl(
+    submissionId: number,
+    version: number,
+    fileIndex: number,
+    download = false,
+  ): Promise<BackendSignedFileUrl> {
+    const query = download ? '?download=true' : '';
+    const res = await this.request<{ data: BackendSignedFileUrl }>(
+      `/api/v1/submissions/${submissionId}/history/${version}/files/${fileIndex}${query}`,
+      { bypassCache: true },
     );
     return res.data;
   }

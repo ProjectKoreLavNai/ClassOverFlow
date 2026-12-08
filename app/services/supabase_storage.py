@@ -1,5 +1,5 @@
 import logging
-from urllib.parse import quote, urlsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 import httpx
 from fastapi import HTTPException, status
@@ -118,6 +118,92 @@ class SupabaseStorage:
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail="Supabase Storage is temporarily unavailable.",
             ) from exc
+
+    @staticmethod
+    async def create_signed_url(
+        bucket: str,
+        object_key: str,
+        *,
+        expires_in: int = 60,
+        download_name: str | None = None,
+    ) -> str:
+        if not 1 <= expires_in <= 600:
+            raise ValueError("Signed URL lifetime must be between 1 and 600 seconds")
+
+        object_url = SupabaseStorage._object_url(bucket, object_key)
+        sign_url = object_url.replace(
+            "/storage/v1/object/",
+            "/storage/v1/object/sign/",
+            1,
+        )
+        supabase_url, service_role_key = SupabaseStorage._configuration()
+        try:
+            async with SupabaseStorage._client() as client:
+                response = await client.post(
+                    sign_url,
+                    headers=SupabaseStorage._headers(service_role_key, "application/json"),
+                    json={"expiresIn": expires_in},
+                )
+        except httpx.TimeoutException as exc:
+            logger.warning("Supabase Storage signed URL creation timed out")
+            raise HTTPException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                detail="Supabase Storage did not respond in time.",
+            ) from exc
+        except httpx.RequestError as exc:
+            logger.exception("Supabase Storage signed URL creation failed")
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Supabase Storage is temporarily unavailable.",
+            ) from exc
+
+        if not response.is_success:
+            SupabaseStorage._raise_response_error("signed URL creation", response.status_code)
+        try:
+            signed_path = response.json().get("signedURL")
+        except (ValueError, AttributeError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Supabase Storage returned an invalid signed URL.",
+            ) from exc
+        if not isinstance(signed_path, str) or not signed_path:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Supabase Storage returned an invalid signed URL.",
+            )
+
+        configured_origin = urlsplit(supabase_url)
+        if signed_path.startswith("/"):
+            storage_path = (
+                signed_path
+                if signed_path.startswith("/storage/v1/")
+                else f"/storage/v1{signed_path}"
+            )
+            signed_url = f"{supabase_url}{storage_path}"
+        else:
+            signed_url = signed_path
+        signed_parts = urlsplit(signed_url)
+        if (
+            signed_parts.scheme != configured_origin.scheme
+            or signed_parts.netloc != configured_origin.netloc
+            or signed_parts.path != urlsplit(sign_url).path
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Supabase Storage returned an invalid signed URL.",
+            )
+
+        if download_name is not None:
+            query = [
+                (key, value)
+                for key, value in parse_qsl(signed_parts.query, keep_blank_values=True)
+                if key != "download"
+            ]
+            query.append(("download", download_name))
+            signed_url = urlunsplit(
+                signed_parts._replace(query=urlencode(query))
+            )
+        return signed_url
 
     @staticmethod
     async def delete_object(bucket: str, object_key: str) -> None:

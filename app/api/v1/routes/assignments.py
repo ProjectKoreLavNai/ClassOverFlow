@@ -154,6 +154,42 @@ async def get_submission(
     return {"data": await AssignmentService.get_submission(submission_id, user, session)}
 
 
+@submission_router.get("/{submission_id}/history")
+async def get_submission_history(
+    submission_id: int,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession | None = Depends(get_db_with_user_context),
+):
+    return {
+        "data": await AssignmentService.get_submission_history(
+            submission_id,
+            user,
+            session,
+        )
+    }
+
+
+@submission_router.get("/{submission_id}/history/{version}/files/{file_index}")
+async def get_submission_history_file_url(
+    submission_id: int,
+    version: int,
+    file_index: int,
+    download: bool = False,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession | None = Depends(get_db_with_user_context),
+):
+    return {
+        "data": await AssignmentService.get_submission_history_file_url(
+            submission_id,
+            version,
+            file_index,
+            user,
+            session,
+            download=download,
+        )
+    }
+
+
 @submission_router.patch("/{submission_id}")
 async def update_submission(
     submission_id: int,

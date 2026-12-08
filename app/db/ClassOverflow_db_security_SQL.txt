@@ -908,6 +908,8 @@ CREATE POLICY deadline_notices_write_policy ON deadline_notices FOR ALL
 -- ----------------------------------------------------------------------------
 -- I. AUDIT LOGS
 -- ACM: Read-only access strictly for ADMIN (No access for Student, Teacher, or CR)
+-- Scoped submission-history reads are exposed by sanitized SECURITY DEFINER
+-- functions in migration 020; this policy does not grant direct audit-log reads.
 -- ----------------------------------------------------------------------------
 
 DROP POLICY IF EXISTS audit_logs_admin_select_policy ON audit_logs;

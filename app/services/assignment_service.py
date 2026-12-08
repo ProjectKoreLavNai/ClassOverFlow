@@ -1468,22 +1468,30 @@ class AssignmentService:
         file_row = file_result.mappings().one_or_none()
         if file_row is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission file not found")
+        history_reference = await session.execute(
+            text(
+                "SELECT public.app_submission_file_is_historical(:file_id)"
+            ),
+            {"file_id": file_id},
+        )
+        keep_for_history = history_reference.scalar_one()
         await session.execute(
             text("DELETE FROM public.files WHERE file_id = :file_id"),
             {"file_id": file_id},
         )
         await session.commit()
-        try:
-            await SupabaseStorage.delete_object(
-                file_row["storage_bucket"] or ASSIGNMENT_STORAGE_BUCKET,
-                file_row["storage_url"],
-            )
-        except HTTPException as exc:
-            logger.exception("Could not remove deleted submission file %s from Supabase Storage", file_id)
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="The file record was removed, but its Supabase object could not be deleted.",
-            ) from exc
+        if not keep_for_history:
+            try:
+                await SupabaseStorage.delete_object(
+                    file_row["storage_bucket"] or ASSIGNMENT_STORAGE_BUCKET,
+                    file_row["storage_url"],
+                )
+            except HTTPException as exc:
+                logger.exception("Could not remove deleted submission file %s from Supabase Storage", file_id)
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="The file record was removed, but its Supabase object could not be deleted.",
+                ) from exc
         return {"deleted": True, "file_id": file_id}
 
     @staticmethod
@@ -1607,6 +1615,13 @@ class AssignmentService:
             if updated_id is None:
                 await session.rollback()
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Submission is no longer active")
+            await session.execute(
+                text(
+                    "SELECT public.app_record_assignment_submission_history("
+                    ":submission_id, 'SUBMITTED')"
+                ),
+                {"submission_id": submission_id},
+            )
             await session.commit()
         except Exception:
             await session.rollback()
@@ -1851,6 +1866,13 @@ class AssignmentService:
                             "reason": payload.legacy_override_reason,
                         },
                     )
+                await session.execute(
+                    text(
+                        "SELECT public.app_record_assignment_submission_history("
+                        ":submission_id, 'GRADED')"
+                    ),
+                    {"submission_id": submission_id},
+                )
                 await session.commit()
             except Exception:
                 await session.rollback()
@@ -1892,6 +1914,48 @@ class AssignmentService:
             data["marks_obtained"] = float(data["marks_obtained"])
         submissions = await AssignmentService.attach_submission_files([data], session)
         return submissions[0]
+
+    @staticmethod
+    async def get_submission_history(
+        submission_id: int,
+        user: dict,
+        session: AsyncSession | None,
+    ) -> list[dict]:
+        AssignmentService._require_database(session)
+        if user["role"] not in ("teacher", "student", "cr"):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Submission history access required")
+
+        identity_result = await session.execute(
+            text(
+                "SELECT submission.assignment_id, submission.student_id, submission.status, "
+                "assignment.course_id "
+                "FROM public.submissions submission "
+                "JOIN public.assignments assignment "
+                "ON assignment.assignment_id = submission.assignment_id "
+                "WHERE submission.submission_id = :submission_id"
+            ),
+            {"submission_id": submission_id},
+        )
+        identity = identity_result.mappings().one_or_none()
+        if identity is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found")
+        if user["role"] == "teacher":
+            await AssignmentService.require_course_teacher(identity["course_id"], user, session)
+        elif identity["student_id"] != user["user_id"]:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found")
+        if user["role"] == "teacher" and identity["status"] not in ("SUBMITTED", "GRADED"):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission history not found")
+
+        result = await session.execute(
+            text(
+                "SELECT public.app_get_assignment_submission_history(:submission_id)"
+            ),
+            {"submission_id": submission_id},
+        )
+        history = result.scalar_one()
+        if not isinstance(history, list):
+            raise RuntimeError("Submission history function returned an invalid response")
+        return history
 
     @staticmethod
     async def download_submission(submission_id: int, user: dict, session: AsyncSession | None):
@@ -1970,6 +2034,58 @@ class AssignmentService:
                 "X-Submission-Integrity": integrity_status,
             },
         )
+
+    @staticmethod
+    async def get_submission_history_file_url(
+        submission_id: int,
+        version: int,
+        file_index: int,
+        user: dict,
+        session: AsyncSession | None,
+        *,
+        download: bool = False,
+    ):
+        AssignmentService._require_database(session)
+        if user["role"] not in ("teacher", "student", "cr"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Submission history access required",
+            )
+        result = await session.execute(
+            text(
+                "SELECT public.app_get_assignment_submission_history_file("
+                ":submission_id, :version, :file_index)"
+            ),
+            {
+                "submission_id": submission_id,
+                "version": version,
+                "file_index": file_index,
+            },
+        )
+        file_row = result.scalar_one_or_none()
+        if not isinstance(file_row, dict):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Historical file not found")
+        object_path = file_row.get("object_path")
+        if not object_path:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Historical file not found")
+        file_row["storage_url"] = object_path
+
+        content = await AssignmentService.read_private_file(file_row)
+        expected_hash = str(file_row.get("sha256_hash") or "").strip().lower()
+        actual_hash = hashlib.sha256(content).hexdigest()
+        if len(expected_hash) != 64 or not hmac.compare_digest(actual_hash, expected_hash):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Historical file failed integrity verification",
+            )
+        expires_in = 300
+        signed_url = await SupabaseStorage.create_signed_url(
+            file_row["storage_bucket"],
+            object_path,
+            expires_in=expires_in,
+            download_name=file_row["file_name"] if download else None,
+        )
+        return {"url": signed_url, "expires_in": expires_in}
 
     @staticmethod
     async def verify_submission_before_download(

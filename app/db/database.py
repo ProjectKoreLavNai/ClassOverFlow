@@ -35,6 +35,21 @@ async def get_db_with_user_context(
 
 async def check_database_connection() -> None:
     async with engine.connect() as connection:
+        history_schema = await connection.execute(
+            text(
+                "SELECT "
+                "to_regprocedure('public.app_record_assignment_submission_history(integer,text)') IS NOT NULL "
+                "AND to_regprocedure('public.app_get_assignment_submission_history(integer)') IS NOT NULL "
+                "AND to_regprocedure('public.app_get_assignment_submission_history_file(integer,integer,integer)') IS NOT NULL "
+                "AND to_regprocedure('public.app_submission_file_is_historical(integer)') IS NOT NULL"
+            )
+        )
+        if not history_schema.scalar_one():
+            raise RuntimeError(
+                "Submission-history migration 020 is missing; apply "
+                "app/db/migrations/020_assignment_submission_history.sql"
+            )
+
         result = await connection.execute(
             text(
                 "SELECT "
