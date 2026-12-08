@@ -491,15 +491,15 @@ export const ClassworkTab: React.FC<Props> = ({
   /* ------------------------------------------------------------------ view */
 
   return (
-    <div className="stack classwork">
-      <div className="page-head classwork-head">
+    <div className="stack stack-compact classwork">
+      <div className="page-head page-head-compact classwork-head">
         <div>
-          <h2 className="section-title" style={{ marginBottom: 0 }}>Classwork</h2>
+          <h2 className="section-title-compact">Classwork</h2>
           <p className="page-sub">{summary}</p>
         </div>
         {canManage && !isComposerOpen && (
           <button
-            className="btn btn-primary"
+            className="btn btn-primary btn-sm"
             type="button"
             aria-expanded={false}
             aria-controls="new-assignment"
@@ -509,7 +509,7 @@ export const ClassworkTab: React.FC<Props> = ({
               window.requestAnimationFrame(() => titleInputRef.current?.focus());
             }}
           >
-            <Plus size={16} aria-hidden="true" />
+            <Plus size={15} aria-hidden="true" />
             New assignment
           </button>
         )}

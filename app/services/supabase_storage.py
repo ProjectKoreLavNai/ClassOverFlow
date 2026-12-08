@@ -5,6 +5,7 @@ import httpx
 from fastapi import HTTPException, status
 
 from app.config import settings
+from app.core.http_clients import storage_http
 
 logger = logging.getLogger(__name__)
 
@@ -30,8 +31,9 @@ class SupabaseStorage:
         return supabase_url.rstrip("/"), service_role_key
 
     @staticmethod
-    def _client() -> httpx.AsyncClient:
-        return httpx.AsyncClient(timeout=60.0)
+    def _client():
+        # Reuses one keep-alive connection pool instead of a new TLS handshake per file.
+        return storage_http.borrow()
 
     @staticmethod
     def _object_url(bucket: str, object_key: str) -> str:

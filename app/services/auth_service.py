@@ -10,9 +10,9 @@ from app.core.security import (
     create_refresh_token,
     decode_access_token,
     ensure_token_not_revoked,
-    hash_password,
+    hash_password_async,
     revoke_token,
-    verify_password,
+    verify_password_async,
 )
 from app.repositories.in_memory_store import InMemoryStore
 from app.repositories.user_repository import UserRepository
@@ -35,7 +35,7 @@ class AuthService:
                     full_name=payload.full_name,
                     username=payload.username,
                     email=email,
-                    password_hash=hash_password(payload.password),
+                    password_hash=await hash_password_async(payload.password),
                     role=payload.role.upper(),
                     phone=payload.phone,
                 )
@@ -67,7 +67,7 @@ class AuthService:
             "full_name": payload.full_name,
             "username": payload.username,
             "email": email,
-            "password": hash_password(payload.password),
+            "password": await hash_password_async(payload.password),
             "role": payload.role,
             "phone": payload.phone,
             "email_verified": False,
@@ -88,7 +88,7 @@ class AuthService:
         if session is not None:
             user = await UserRepository(session).authenticate(email)
             password_hash = user["password_hash"] if user else ""
-            if not user or not verify_password(payload.password, password_hash):
+            if not user or not await verify_password_async(payload.password, password_hash):
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Invalid email or password",
@@ -115,7 +115,7 @@ class AuthService:
         if not user:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
 
-        if not verify_password(payload.password, user["password"]):
+        if not await verify_password_async(payload.password, user["password"]):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
         if not user.get("email_verified", True) or not user.get("is_verified", True):
             raise HTTPException(
@@ -406,7 +406,7 @@ class AuthService:
         payload: ResetPasswordRequest, session: AsyncSession | None = None
     ) -> dict:
         clean_email = str(payload.email).strip().casefold()
-        hashed = hash_password(payload.new_password)
+        hashed = await hash_password_async(payload.new_password)
 
         if session is not None:
             repository = UserRepository(session)

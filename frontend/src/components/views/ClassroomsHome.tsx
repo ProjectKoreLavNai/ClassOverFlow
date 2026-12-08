@@ -1,9 +1,10 @@
-import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
-import { Plus, UserPlus } from 'lucide-react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { ArrowRight, Check, Copy, GraduationCap, Plus, Search, UserPlus, Users } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { SecurityBouncerProxy } from '../../patterns/proxy';
 import { ClassroomAcademicFacade } from '../../patterns/facade/ClassroomAcademicFacade';
 import { CourseBlueprint } from '../../patterns/prototype/CoursePrototype';
+import api from '../../services/api';
 import { getCourseTheme } from '../../utils/courseTheme';
 import { CourseGridSkeleton, PageSkeleton } from '../ui/Skeleton';
 
@@ -18,26 +19,50 @@ const JoinCourseModal = lazy(() =>
 );
 
 const COURSES_PAGE_SIZE = 12;
+type TeacherCourseFilter = 'teaching' | 'enrolled';
 
-// A thin ring in the course's colour; the track is the whole syllabus, the arc the covered share.
+// Compact helper to copy text with clipboard fallback
+const copyText = async (text: string): Promise<boolean> => {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const input = document.createElement('textarea');
+    input.value = text;
+    input.setAttribute('readonly', '');
+    input.style.position = 'fixed';
+    input.style.opacity = '0';
+    document.body.appendChild(input);
+    let copied = false;
+    try {
+      input.select();
+      copied = document.execCommand('copy');
+    } finally {
+      input.remove();
+    }
+    return copied;
+  }
+};
+
+// A thin ring in the course's colour; used on student/CR cards.
 const CoverageRing: React.FC<{ pct: number | null; color: string }> = React.memo(({ pct, color }) => {
-  const r = 28;
+  const r = 24;
   const circumference = 2 * Math.PI * r;
   return (
     <div className="ring" role="img" aria-label={pct === null ? 'No syllabus topics yet' : `${pct}% of the syllabus covered`}>
-      <svg width="68" height="68" viewBox="0 0 68 68" aria-hidden="true">
-        <circle cx="34" cy="34" r={r} fill="none" stroke="var(--track)" strokeWidth="6" />
+      <svg width="58" height="58" viewBox="0 0 58 58" aria-hidden="true">
+        <circle cx="29" cy="29" r={r} fill="none" stroke="var(--track)" strokeWidth="5" />
         {(pct ?? 0) > 0 && (
           <circle
-            cx="34"
-            cy="34"
+            cx="29"
+            cy="29"
             r={r}
             fill="none"
             stroke={color}
-            strokeWidth="6"
+            strokeWidth="5"
             strokeLinecap="round"
             strokeDasharray={`${(circumference * (pct ?? 0)) / 100} ${circumference}`}
-            transform="rotate(-90 34 34)"
+            transform="rotate(-90 29 29)"
           />
         )}
       </svg>
@@ -68,6 +93,12 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isJoinOpen, setIsJoinOpen] = useState(false);
   const [joinPrefillCode, setJoinPrefillCode] = useState('');
+
+  // Teacher workspace filter, search, and quick class-code copy
+  const [teacherFilter, setTeacherFilter] = useState<TeacherCourseFilter>('teaching');
+  const [teacherSearch, setTeacherSearch] = useState('');
+  const [copiedCourseCode, setCopiedCourseCode] = useState<string | null>(null);
+  const [copyAnnouncement, setCopyAnnouncement] = useState<string>('');
 
   useEffect(() => {
     let active = true;
@@ -117,17 +148,62 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
     setIsJoinOpen(true);
   };
 
+  const handleQuickCopyCode = useCallback(async (course: CourseBlueprint) => {
+    let classCode = course.cohortCode;
+    if (!classCode && course.courseId) {
+      try {
+        const res = await api.generateCourseClassCode(course.courseId);
+        classCode = res.class_code;
+        course.cohortCode = classCode;
+      } catch {
+        setCopyAnnouncement(`Unable to fetch class code for ${course.code}.`);
+        return;
+      }
+    }
+    if (!classCode) return;
+    const ok = await copyText(classCode);
+    if (ok) {
+      setCopiedCourseCode(course.code);
+      setCopyAnnouncement(`Copied class code ${classCode} for ${course.code}.`);
+      window.setTimeout(() => {
+        setCopiedCourseCode((current) => (current === course.code ? null : current));
+      }, 2400);
+    }
+  }, []);
+
+  const isTeacher = session?.role === 'teacher';
   const isStudent = session?.role === 'student' || session?.role === 'cr';
-  // The backend course list is already scoped to courses this user can access.
   const displayedCourses = courses;
+
+  const teachingCourses = useMemo(
+    () => (isTeacher && session ? displayedCourses.filter((c) => facade.isTeacherCreator(c, session)) : []),
+    [displayedCourses, facade, isTeacher, session]
+  );
+
+  const enrolledCourses = useMemo(
+    () => (isTeacher && session ? displayedCourses.filter((c) => !facade.isTeacherCreator(c, session)) : []),
+    [displayedCourses, facade, isTeacher, session]
+  );
+
+  const filteredTeacherCourses = useMemo(() => {
+    if (!isTeacher) return displayedCourses;
+    const base = teacherFilter === 'teaching' ? teachingCourses : enrolledCourses;
+    const term = teacherSearch.trim().toLowerCase();
+    if (!term) return base;
+    return base.filter((c) => (
+      c.code.toLowerCase().includes(term)
+      || c.title.toLowerCase().includes(term)
+      || (c.cohortCode || '').toLowerCase().includes(term)
+    ));
+  }, [displayedCourses, enrolledCourses, isTeacher, teacherFilter, teacherSearch, teachingCourses]);
+
   const paginatedCourses = useMemo(
-    () => displayedCourses.slice(0, visibleCount),
-    [displayedCourses, visibleCount]
+    () => (isTeacher ? filteredTeacherCourses : displayedCourses).slice(0, visibleCount),
+    [displayedCourses, filteredTeacherCourses, isTeacher, visibleCount]
   );
 
   // If a course is selected, render the Course Detail Workspace
   const selectedCourse = selectedCode ? facade.getCourseByCode(selectedCode) ?? null : null;
-  // For students, ONLY enrolled courses can be opened
   const isBlocked = !!selectedCourse && !displayedCourses.some((item) => item.courseId === selectedCourse.courseId);
   useEffect(() => {
     if (!isLoadingCourses && (isBlocked || (selectedCode && !selectedCourse))) onSelectCode(null);
@@ -153,12 +229,311 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
 
   const courseCount = displayedCourses.length;
 
+  // ============================================================================
+  // TEACHER HOME WORKSPACE (simple, clean Google Classroom–inspired grid)
+  // ============================================================================
+  if (isTeacher) {
+    const activeGroupCourses = teacherFilter === 'teaching' ? teachingCourses : enrolledCourses;
+    const activeGroupCount = activeGroupCourses.length;
+    const subtitleLine = isLoadingCourses
+      ? 'Loading classrooms…'
+      : teacherFilter === 'teaching'
+        ? activeGroupCount === 1
+          ? '1 course you created'
+          : `${activeGroupCount} courses you created`
+        : activeGroupCount === 1
+          ? '1 course you joined'
+          : `${activeGroupCount} courses you joined`;
+
+    return (
+      <div className="page page-teacher">
+        <div className="page-head page-head-compact">
+          <div>
+            <h1 className="page-title">{teacherFilter === 'teaching' ? 'Teaching' : 'Enrolled'}</h1>
+            <p className="page-sub num">{subtitleLine}</p>
+          </div>
+
+          <div className="page-actions">
+            {session?.canJoinCourse() && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleJoinCourseClick}
+                id="btn-join-course-home"
+              >
+                <UserPlus size={15} aria-hidden="true" />
+                <span>Join course</span>
+              </button>
+            )}
+            {session?.canCreateCourse() && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={handleCreateCourseClick}
+              >
+                <Plus size={15} aria-hidden="true" />
+                <span>Create course</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <span className="visually-hidden" aria-live="polite">{copyAnnouncement}</span>
+
+        <div className="stack stack-compact">
+          {/* Google Classroom–inspired Teaching / Enrolled switcher + search */}
+          <div className="teacher-toolbar">
+            <div className="teacher-segment" role="group" aria-label="Course membership view">
+              <button
+                type="button"
+                className={`teacher-segment-btn${teacherFilter === 'teaching' ? ' is-selected' : ''}`}
+                aria-pressed={teacherFilter === 'teaching'}
+                onClick={() => {
+                  setTeacherFilter('teaching');
+                  setVisibleCount(COURSES_PAGE_SIZE);
+                }}
+              >
+                {teacherFilter === 'teaching'
+                  ? <Check size={14} strokeWidth={2.2} aria-hidden="true" />
+                  : <Users size={14} strokeWidth={1.75} aria-hidden="true" />}
+                <span>Teaching</span>
+              </button>
+
+              <button
+                type="button"
+                className={`teacher-segment-btn${teacherFilter === 'enrolled' ? ' is-selected' : ''}`}
+                aria-pressed={teacherFilter === 'enrolled'}
+                onClick={() => {
+                  setTeacherFilter('enrolled');
+                  setVisibleCount(COURSES_PAGE_SIZE);
+                }}
+              >
+                {teacherFilter === 'enrolled'
+                  ? <Check size={14} strokeWidth={2.2} aria-hidden="true" />
+                  : <GraduationCap size={14} strokeWidth={1.75} aria-hidden="true" />}
+                <span>Enrolled</span>
+              </button>
+            </div>
+
+            {activeGroupCount > 3 && (
+              <label className="search-field teacher-search">
+                <Search size={14} aria-hidden="true" className="search-icon" />
+                <input
+                  className="input"
+                  type="search"
+                  name="teacher-course-search"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={teacherSearch}
+                  onChange={(e) => {
+                    setTeacherSearch(e.target.value);
+                    setVisibleCount(COURSES_PAGE_SIZE);
+                  }}
+                  placeholder="Search courses…"
+                  aria-label="Search your courses"
+                />
+              </label>
+            )}
+          </div>
+
+          {isLoadingCourses && displayedCourses.length === 0 ? (
+            <CourseGridSkeleton count={6} />
+          ) : activeGroupCount === 0 ? (
+            <div className="panel panel-compact" style={{ maxWidth: '520px' }}>
+              <h2 className="panel-title">
+                {courseLoadError
+                  ? 'Courses could not be loaded'
+                  : teacherFilter === 'teaching'
+                    ? 'No courses created yet'
+                    : 'No enrolled courses yet'}
+              </h2>
+              <p className="muted" style={{ margin: '6px 0 14px', fontSize: '0.9rem' }}>
+                {courseLoadError
+                  || (teacherFilter === 'teaching'
+                    ? 'Create a course to share its class code and manage classwork, attendance, and grades.'
+                    : 'Courses you join with a class code appear here.')}
+              </p>
+              {teacherFilter === 'teaching' ? (
+                <button type="button" className="btn btn-primary btn-sm" onClick={handleCreateCourseClick}>
+                  <Plus size={15} aria-hidden="true" />
+                  <span>Create course</span>
+                </button>
+              ) : session?.canJoinCourse() ? (
+                <button type="button" className="btn btn-primary btn-sm" onClick={handleJoinCourseClick}>
+                  <UserPlus size={15} aria-hidden="true" />
+                  <span>Join course</span>
+                </button>
+              ) : null}
+            </div>
+          ) : paginatedCourses.length === 0 ? (
+            <div className="panel panel-compact">
+              <p className="muted" style={{ fontSize: '0.9rem' }}>
+                No courses match your search.{' '}
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => setTeacherSearch('')}
+                >
+                  Clear search
+                </button>
+              </p>
+            </div>
+          ) : (
+            <>
+              <ul className="course-grid course-grid-compact" style={{ listStyle: 'none' }}>
+                {paginatedCourses.map((course) => {
+                  const totalTopics = course.topicsCount ?? course.units.flatMap((u) => u.topics).length;
+                  const coveredTopics = course.completedTopicsCount ?? course.units.flatMap((u) => u.topics).filter((t) => t.isCompleted).length;
+                  const pct = totalTopics > 0
+                    ? Math.round(course.syllabusCoveragePct ?? ((coveredTopics / totalTopics) * 100))
+                    : null;
+
+                  const theme = getCourseTheme(course);
+                  const cleanTitle = course.title.replace(/^[A-Z]{2,4}[\s-]\d{3,4}:\s*/i, '');
+                  const sectionParts = course.sectionInfo
+                    .split('•')
+                    .map((s) => s.trim())
+                    .filter((s) => s && !/credit/i.test(s));
+                  const subtitle = sectionParts.slice(0, 2).join(' · ') || course.term;
+                  const upcomingText = (course.duePreview || '')
+                    .replace(/^Due\s+/i, '')
+                    .replace(/^Upcoming:\s*/i, '');
+                  const isCopied = copiedCourseCode === course.code;
+
+                  return (
+                    <li
+                      key={course.code}
+                      className="course-card course-card-compact"
+                      data-course-card
+                      onClick={() => onSelectCode(course.code)}
+                    >
+                      <div className="course-banner course-banner-compact" style={{ backgroundColor: theme.banner }}>
+                        <div className="course-banner-top">
+                          <span className="course-code truncate">{course.code}</span>
+                          {course.cohortCode && (
+                            <button
+                              type="button"
+                              className="course-code-copy"
+                              aria-label={`Copy class code ${course.cohortCode} for ${cleanTitle}`}
+                              title={`Copy class code: ${course.cohortCode}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleQuickCopyCode(course);
+                              }}
+                            >
+                              {isCopied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                              <span>{isCopied ? 'Copied' : 'Code'}</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <h2 className="course-title course-title-compact">
+                          <button
+                            type="button"
+                            className="course-open"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectCode(course.code);
+                            }}
+                          >
+                            {cleanTitle}
+                          </button>
+                        </h2>
+                        <div className="course-meta truncate" title={subtitle}>{subtitle}</div>
+                      </div>
+
+                      <div className="course-body course-body-compact">
+                        <div className="course-progress-row">
+                          <span className="course-progress-label">Syllabus</span>
+                          <span className="course-progress-val num">
+                            {pct === null ? 'No topics yet' : `${pct}% · ${coveredTopics}/${totalTopics}`}
+                          </span>
+                        </div>
+                        <div className="bar bar-sm" aria-hidden="true">
+                          {(pct ?? 0) > 0 && (
+                            <div
+                              className="bar-fill"
+                              style={{ width: `${pct ?? 0}%`, backgroundColor: theme.accent }}
+                            />
+                          )}
+                        </div>
+
+                        {upcomingText && (
+                          <p className="course-due-line truncate" title={upcomingText}>
+                            <strong>Due:</strong> {upcomingText}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="course-foot course-foot-compact">
+                        <span className="num">
+                          {course.studentsCount === 1 ? '1 student' : `${course.studentsCount} students`}
+                        </span>
+                        <span className="course-foot-open" aria-hidden="true">
+                          <span>Open</span>
+                          <ArrowRight size={13} />
+                        </span>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+
+              {filteredTeacherCourses.length > visibleCount && (
+                <div className="pagination-bar" style={{ justifyContent: 'center' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setVisibleCount((count) => count + COURSES_PAGE_SIZE)}
+                  >
+                    Show more courses ({filteredTeacherCourses.length - visibleCount} remaining)
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Create Course Modal */}
+        {isCreateOpen && (
+          <Suspense fallback={null}>
+            <CreateCourseModal
+              isOpen={isCreateOpen}
+              onClose={() => setIsCreateOpen(false)}
+              onCreated={(newCourse) => {
+                refreshCourses();
+                onSelectCode(newCourse.code);
+              }}
+            />
+          </Suspense>
+        )}
+
+        {/* Join Course Modal */}
+        {isJoinOpen && (
+          <Suspense fallback={null}>
+            <JoinCourseModal
+              isOpen={isJoinOpen}
+              initialCode={joinPrefillCode}
+              onClose={() => setIsJoinOpen(false)}
+              onJoined={(joinedCourse) => {
+                refreshCourses();
+                onSelectCode(joinedCourse.code);
+              }}
+            />
+          </Suspense>
+        )}
+      </div>
+    );
+  }
+
+  // ============================================================================
+  // STUDENT & CR CLASSROOMS HOME (clean, compact)
+  // ============================================================================
   return (
     <div className="page">
-      {/* Title & Action Bar */}
-      <div className="page-head">
+      <div className="page-head page-head-compact">
         <div>
-          <h1 className="page-title">{isStudent || session?.role === 'teacher' ? 'My classrooms' : 'All classrooms'}</h1>
+          <h1 className="page-title">{isStudent ? 'My classrooms' : 'All classrooms'}</h1>
           <p className="page-sub">
             {isLoadingCourses
               ? 'Loading classrooms…'
@@ -169,18 +544,15 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
         </div>
 
         <div className="page-actions">
-          {/* Join Course for students, CRs, and teachers */}
           {session?.canJoinCourse() && (
-            <button className="btn btn-primary" onClick={handleJoinCourseClick} id="btn-join-course-home">
-              <UserPlus size={16} aria-hidden="true" />
+            <button className="btn btn-primary btn-sm" onClick={handleJoinCourseClick} id="btn-join-course-home">
+              <UserPlus size={15} aria-hidden="true" />
               <span>Join course</span>
             </button>
           )}
-
-          {/* Feature only visible if user has course creation authority */}
           {session?.canCreateCourse() && (
-            <button className="btn btn-primary" onClick={handleCreateCourseClick}>
-              <Plus size={16} aria-hidden="true" />
+            <button className="btn btn-primary btn-sm" onClick={handleCreateCourseClick}>
+              <Plus size={15} aria-hidden="true" />
               <span>Create course</span>
             </button>
           )}
@@ -195,10 +567,12 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
           <p className="muted" style={{ margin: '6px 0 16px' }}>
             {courseLoadError || 'Ask your teacher or CR for the class code, then join with it here.'}
           </p>
-          {isStudent && <button className="btn btn-primary" onClick={handleJoinCourseClick}>
-            <UserPlus size={16} aria-hidden="true" />
-            <span>Join with a class code</span>
-          </button>}
+          {isStudent && (
+            <button className="btn btn-primary" onClick={handleJoinCourseClick}>
+              <UserPlus size={16} aria-hidden="true" />
+              <span>Join with a class code</span>
+            </button>
+          )}
         </div>
       ) : (
         <>
@@ -215,11 +589,9 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
                 ? true
                 : session ? facade.isStudentEnrolled(course.code, session.email) : false;
 
-              // Title without its code prefix; section and room without the credits
-              const cleanTitle = course.title.replace(/^[A-Z]{2,4}-\d{3,4}:\s*/, '');
+              const cleanTitle = course.title.replace(/^[A-Z]{2,4}[\s-]\d{3,4}:\s*/i, '');
               const sectionParts = course.sectionInfo.split('•').map((s) => s.trim()).filter((s) => !/credit/i.test(s));
               const subtitle = [...sectionParts.slice(0, 2), course.instructor].join(' · ');
-
               const upcomingText = (course.duePreview || '').replace(/^Due\s+/i, '').replace(/^Upcoming:\s*/i, '');
 
               return (
@@ -252,10 +624,12 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
                       <CoverageRing pct={pct} color={theme.accent} />
                     </div>
 
-                    <p className="upcoming" title={upcomingText || undefined}>
-                      <strong>Upcoming:</strong>
-                      <span className="truncate">{upcomingText || 'Nothing due'}</span>
-                    </p>
+                    {upcomingText && (
+                      <p className="upcoming" title={upcomingText}>
+                        <strong>Upcoming:</strong>
+                        <span className="truncate">{upcomingText}</span>
+                      </p>
+                    )}
                   </div>
 
                   <div className="course-foot">
@@ -299,7 +673,6 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
         </>
       )}
 
-      {/* Create Course Modal — mounted & downloaded only when opened */}
       {isCreateOpen && (
         <Suspense fallback={null}>
           <CreateCourseModal
@@ -313,7 +686,6 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
         </Suspense>
       )}
 
-      {/* Join Course Modal — mounted & downloaded only when opened */}
       {isJoinOpen && (
         <Suspense fallback={null}>
           <JoinCourseModal

@@ -13,6 +13,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.v1.api import api_router
 from app.config import settings
+from app.core.http_clients import close_shared_clients
 from app.db.database import check_database_connection, engine
 from app.repositories.in_memory_store import InMemoryStore
 
@@ -63,6 +64,7 @@ async def lifespan(_: FastAPI):
                 await expiration_task
             except asyncio.CancelledError:
                 pass
+        await close_shared_clients()
         if settings.storage_backend == "database":
             await engine.dispose()
 

@@ -192,6 +192,80 @@ class StreamingRepository:
         )
         return result.scalar_one_or_none()
 
+    async def enqueue_notifications_bulk(
+        self,
+        *,
+        course_id: int,
+        triggered_by_user: int | None,
+        event_type: str,
+        reference_id: int | None,
+        rows: list[dict],
+        chunk_size: int = 500,
+    ) -> dict[str, int]:
+        """Insert many queue rows with one multi-row INSERT per chunk.
+
+        ``rows`` items carry ``message_payload``, ``target_platform`` and ``destination_id``.
+        Returns {destination_id: notification_id} for rows that were inserted (rows skipped by
+        the ON CONFLICT rule are absent). Replaces one SAVEPOINT + INSERT round trip per
+        student, which made CR broadcasts slow in large courses.
+        """
+        inserted: dict[str, int] = {}
+        for start in range(0, len(rows), chunk_size):
+            chunk = rows[start : start + chunk_size]
+            params: dict[str, object] = {
+                "course_id": course_id,
+                "triggered_by_user": triggered_by_user,
+                "event_type": event_type,
+                "reference_id": reference_id,
+            }
+            values_sql = []
+            for index, row in enumerate(chunk):
+                params[f"payload_{index}"] = row["message_payload"]
+                params[f"platform_{index}"] = row["target_platform"].upper()
+                params[f"destination_{index}"] = row["destination_id"]
+                values_sql.append(
+                    f"(:course_id, :triggered_by_user, :event_type, :reference_id, "
+                    f":payload_{index}, :platform_{index}, :destination_{index}, 'PENDING')"
+                )
+            result = await self.session.execute(
+                text(
+                    "INSERT INTO public.notification_queue "
+                    "(course_id, triggered_by_user, event_type, reference_id, message_payload, "
+                    "target_platform, destination_id, status) VALUES "
+                    + ", ".join(values_sql)
+                    + " ON CONFLICT (event_type, reference_id, destination_id) DO NOTHING "
+                    "RETURNING notification_id, destination_id"
+                ),
+                params,
+            )
+            for item in result.mappings().all():
+                inserted[item["destination_id"]] = item["notification_id"]
+        return inserted
+
+    async def update_notification_statuses_bulk(self, updates: list[dict]) -> None:
+        """Write many final delivery statuses in one statement (one connection, one round trip)."""
+        if not updates:
+            return
+        params: dict[str, object] = {}
+        values_sql = []
+        for index, update in enumerate(updates):
+            params[f"id_{index}"] = update["notification_id"]
+            params[f"status_{index}"] = update["status"]
+            params[f"retry_{index}"] = update["retry_count"]
+            values_sql.append(
+                f"(CAST(:id_{index} AS INTEGER), CAST(:status_{index} AS TEXT), "
+                f"CAST(:retry_{index} AS INTEGER))"
+            )
+        await self.session.execute(
+            text(
+                "UPDATE public.notification_queue AS q "
+                "SET status = v.status, retry_count = v.retry_count, next_retry_at = NULL "
+                "FROM (VALUES " + ", ".join(values_sql) + ") AS v(notification_id, status, retry_count) "
+                "WHERE q.notification_id = v.notification_id"
+            ),
+            params,
+        )
+
     async def update_notification_status(
         self,
         *,

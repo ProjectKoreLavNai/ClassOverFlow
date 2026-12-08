@@ -10,6 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.background import spawn_background
 from app.db.connection import AsyncSessionLocal
 from app.repositories.in_memory_store import InMemoryStore
 from app.repositories.streaming_repository import StreamingRepository
@@ -285,7 +286,7 @@ class PollService:
             row["course_name"] = course.get("course_name") or row["course_code"]
             row["created_by_name"] = creator_name
 
-            asyncio.create_task(
+            spawn_background(
                 PollService._stream_created_poll_background(dict(row), dict(user))
             )
             return PollService._build_poll_response(row, {}, None)

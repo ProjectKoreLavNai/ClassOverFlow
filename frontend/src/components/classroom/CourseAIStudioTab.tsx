@@ -111,61 +111,58 @@ export const CourseAIStudioTab: React.FC<Props> = ({
   };
 
   return (
-    <div className="stack">
+    <div className={isTeacher ? 'ai-studio-grid' : 'stack stack-compact'}>
       {isTeacher && (
-        <div className="stack">
-          <section className="panel" aria-labelledby="plan-title">
-            <h2 id="plan-title" className="panel-title" style={{ fontSize: '1.25rem', marginBottom: '4px' }}>Lecture plan</h2>
-            <p className="panel-desc" style={{ marginTop: 0 }}>
-              Drafts a timed lesson plan with class activities from the syllabus outcomes for one topic.
-            </p>
+        <section className="panel panel-compact" aria-labelledby="plan-title">
+          <h2 id="plan-title" className="rail-title" style={{ marginBottom: '4px' }}>Lecture plan</h2>
+          <p className="panel-desc" style={{ margin: '0 0 12px', fontSize: '0.84rem' }}>
+            Draft a timed lesson plan with class activities from your syllabus outcomes.
+          </p>
 
-            <label className="field" style={{ marginBottom: '14px' }}>
-              <span className="field-label">Lecture topic</span>
-              <input
-                className="input"
-                type="text"
-                name="plan-topic"
-                autoComplete="off"
-                value={planTopic}
-                onChange={(e) => setPlanTopic(e.target.value)}
-              />
-            </label>
+          <label className="field" style={{ marginBottom: '12px' }}>
+            <span className="field-label">Lecture topic</span>
+            <input
+              className="input"
+              type="text"
+              name="plan-topic"
+              autoComplete="off"
+              value={planTopic}
+              onChange={(e) => setPlanTopic(e.target.value)}
+            />
+          </label>
 
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-              <button className="btn btn-primary btn-sm" disabled={isGeneratingPlan} onClick={handleGeneratePlan}>
-                {isGeneratingPlan ? 'Drafting…' : 'Draft lecture plan'}
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button className="btn btn-primary btn-sm" disabled={isGeneratingPlan} onClick={handleGeneratePlan}>
+              {isGeneratingPlan ? 'Drafting…' : 'Draft lecture plan'}
+            </button>
+
+            {generatedPlan && canPostAnnouncement && (
+              <button className="btn btn-secondary btn-sm" onClick={() => void handlePublishPlanToStream()}>
+                <Send size={13} aria-hidden="true" />
+                <span>Post to stream</span>
               </button>
-
-              {generatedPlan && canPostAnnouncement && (
-                <button className="btn btn-secondary btn-sm" onClick={() => void handlePublishPlanToStream()}>
-                  <Send size={13} aria-hidden="true" />
-                  <span>Post to stream</span>
-                </button>
-              )}
-            </div>
-
-            <div aria-live="polite">
-              {planPublished && (
-                <p className="notice notice-positive" style={{ marginTop: '12px' }}>
-                  Posted to the stream and queued for connected channels.
-                </p>
-              )}
-              {publishError && (
-                <p className="notice notice-negative" role="alert" style={{ marginTop: '12px' }}>
-                  {publishError}
-                </p>
-              )}
-            </div>
-
-            {generatedPlan && (
-              <div style={{ marginTop: '16px', padding: '14px 16px', backgroundColor: 'var(--color-surface-sunken)', borderRadius: 'var(--radius-control)', fontSize: '0.84rem', whiteSpace: 'pre-line', lineHeight: 1.6 }}>
-                {generatedPlan}
-              </div>
             )}
-          </section>
+          </div>
 
-        </div>
+          <div aria-live="polite">
+            {planPublished && (
+              <p className="notice notice-positive" style={{ marginTop: '10px' }}>
+                Posted to the stream and queued for connected channels.
+              </p>
+            )}
+            {publishError && (
+              <p className="notice notice-negative" role="alert" style={{ marginTop: '10px' }}>
+                {publishError}
+              </p>
+            )}
+          </div>
+
+          {generatedPlan && (
+            <div style={{ marginTop: '12px', padding: '12px 14px', backgroundColor: 'var(--color-surface-sunken)', borderRadius: 'var(--radius-control)', fontSize: '0.84rem', whiteSpace: 'pre-line', lineHeight: 1.55 }}>
+              {generatedPlan}
+            </div>
+          )}
+        </section>
       )}
 
       {isTeacher && course.courseId && (

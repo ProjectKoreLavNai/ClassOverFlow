@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import httpx
 
 from app.config import settings
+from app.core.http_clients import streaming_http
 
 
 @dataclass(frozen=True)
@@ -34,8 +35,8 @@ class DiscordWebhookAdapter(NotificationAdapter):
 
     async def send(self, destination: str, payload: dict) -> DeliveryResult:
         try:
-            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-                response = await client.post(destination, json=payload)
+            async with streaming_http.borrow() as client:
+                response = await client.post(destination, json=payload, timeout=self.timeout_seconds)
             if 200 <= response.status_code < 300:
                 return DeliveryResult(success=True, status_code=response.status_code, retryable=False)
 
@@ -77,8 +78,8 @@ class TelegramBotAdapter(NotificationAdapter):
 
         request_body = {**payload, "chat_id": destination.strip()}
         try:
-            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-                response = await client.post(url, json=request_body)
+            async with streaming_http.borrow() as client:
+                response = await client.post(url, json=request_body, timeout=self.timeout_seconds)
             if 200 <= response.status_code < 300:
                 data = response.json()
                 if data.get("ok", True):
@@ -117,8 +118,8 @@ class TelegramBotAdapter(NotificationAdapter):
         if configured:
             return configured
         url = self._bot_url("getMe")
-        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-            response = await client.get(url)
+        async with streaming_http.borrow() as client:
+            response = await client.get(url, timeout=self.timeout_seconds)
         data = response.json() if response.content else {}
         username = ((data.get("result") or {}).get("username") or "").strip().lstrip("@")
         if response.status_code >= 400 or not username:
@@ -129,10 +130,11 @@ class TelegramBotAdapter(NotificationAdapter):
 
     async def find_chat_id_for_start_code(self, link_code: str) -> str | None:
         url = self._bot_url("getUpdates")
-        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+        async with streaming_http.borrow() as client:
             response = await client.get(
                 url,
                 params={"limit": 100, "allowed_updates": '["message"]'},
+                timeout=self.timeout_seconds,
             )
         if response.status_code >= 400:
             detail = None
