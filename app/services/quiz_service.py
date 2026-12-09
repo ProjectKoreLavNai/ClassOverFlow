@@ -22,6 +22,7 @@ from app.schemas.quiz import (
     QuizQuestionSelection,
     QuizSubmit,
 )
+from app.services.course_service import CourseService
 from app.services.quiz_ai import (
     MCQGenerationProxy,
     QUIZ_PROMPT_SCHEMA_VERSION,
@@ -132,7 +133,9 @@ class QuizService:
     ) -> list[dict]:
         session = QuizService._require_database(session)
         if user.get("role") == "teacher":
-            await QuizService._require_course_teacher(session, course_id, user)
+            await QuizService._require_course_teacher(
+                session, course_id, user, require_active=False
+            )
             visibility = "TRUE"
         elif user.get("role") in ("student", "cr"):
             enrolled = await session.execute(
@@ -204,7 +207,9 @@ class QuizService:
         session = QuizService._require_database(session)
         quiz = await QuizService._fetch_quiz(session, quiz_id)
         if user.get("role") == "teacher":
-            await QuizService._require_course_teacher(session, quiz["course_id"], user)
+            await QuizService._require_course_teacher(
+                session, quiz["course_id"], user, require_active=False
+            )
             return await QuizService._quiz_with_questions(session, quiz, teacher=True)
         await QuizService._require_enrollment(session, quiz["course_id"], user)
         if quiz["status"] != "PUBLISHED":
@@ -448,7 +453,9 @@ class QuizService:
         session: AsyncSession | None,
     ) -> list[dict]:
         session = QuizService._require_database(session)
-        await QuizService._require_quiz_teacher(session, quiz_id, user)
+        await QuizService._require_quiz_teacher(
+            session, quiz_id, user, require_active=False
+        )
         result = await session.execute(
             text(
                 "SELECT question_id AS generation_id, quiz_id, generation_data->>'topic' AS topic, "
@@ -474,7 +481,9 @@ class QuizService:
         session: AsyncSession | None,
     ) -> dict:
         session = QuizService._require_database(session)
-        await QuizService._require_quiz_teacher(session, quiz_id, user)
+        await QuizService._require_quiz_teacher(
+            session, quiz_id, user, require_active=False
+        )
         generation = await session.execute(
             text(
                 "SELECT question_id AS generation_id, quiz_id, generation_data->>'topic' AS topic, "
@@ -512,7 +521,9 @@ class QuizService:
         session: AsyncSession | None,
     ) -> list[dict]:
         session = QuizService._require_database(session)
-        await QuizService._require_quiz_teacher(session, quiz_id, user)
+        await QuizService._require_quiz_teacher(
+            session, quiz_id, user, require_active=False
+        )
         result = await session.execute(
             text(
                 "SELECT candidate.question_id AS generation_question_id, candidate.generation_id, candidate.question_text, "
@@ -972,6 +983,7 @@ class QuizService:
         existing_attempt_id = existing_attempt.scalar_one_or_none()
         if existing_attempt_id is not None:
             return await self.get_attempt(int(existing_attempt_id), user, session)
+        CourseService.require_course_active(quiz)
         if quiz["status"] != "PUBLISHED":
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Quiz is not published")
         if quiz["duration_minutes"] is None or int(quiz["duration_minutes"]) <= 0:
@@ -1036,7 +1048,7 @@ class QuizService:
         now_result = await session.execute(text("SELECT clock_timestamp()"))
         now = now_result.scalar_one()
         timed_out = attempt["submitted_at"] is None and attempt["expires_at"] is not None and now >= attempt["expires_at"]
-        if timed_out:
+        if timed_out and quiz["is_active"]:
             await session.execute(text("SELECT public.finalize_expired_quiz_attempts()"))
             await session.commit()
             await self._restore_user_context(session, user)
@@ -1051,7 +1063,9 @@ class QuizService:
         session: AsyncSession | None,
     ) -> dict:
         session = QuizService._require_database(session)
-        attempt, quiz = await QuizService._get_attempt_for_user(session, attempt_id, user, lock=True)
+        attempt, quiz = await QuizService._get_attempt_for_user(
+            session, attempt_id, user, lock=True, for_write=True
+        )
         if attempt["submitted_at"] is not None:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Attempt is already complete")
         now_result = await session.execute(text("SELECT clock_timestamp()"))
@@ -1080,7 +1094,9 @@ class QuizService:
         if not graded:
             await session.rollback()
             await QuizService._restore_user_context(session, user)
-            attempt, quiz = await QuizService._get_attempt_for_user(session, attempt_id, user, lock=True)
+            attempt, quiz = await QuizService._get_attempt_for_user(
+                session, attempt_id, user, lock=True, for_write=True
+            )
             now_result = await session.execute(text("SELECT clock_timestamp()"))
             now = now_result.scalar_one()
             if attempt["expires_at"] is not None and now >= attempt["expires_at"]:
@@ -1104,7 +1120,9 @@ class QuizService:
         session: AsyncSession | None,
     ) -> dict:
         session = QuizService._require_database(session)
-        attempt, quiz = await QuizService._get_attempt_for_user(session, attempt_id, user, lock=True)
+        attempt, quiz = await QuizService._get_attempt_for_user(
+            session, attempt_id, user, lock=True, for_write=True
+        )
         if attempt["submitted_at"] is not None:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Attempt is already complete")
 
@@ -1151,7 +1169,9 @@ class QuizService:
         session: AsyncSession | None,
     ) -> list[dict]:
         session = QuizService._require_database(session)
-        quiz = await QuizService._require_quiz_teacher(session, quiz_id, user)
+        quiz = await QuizService._require_quiz_teacher(
+            session, quiz_id, user, require_active=False
+        )
         result = await session.execute(
             text(
                 "SELECT a.attempt_id, a.student_id, s.full_name AS student_name, a.score, "
@@ -1172,19 +1192,27 @@ class QuizService:
         return [dict(row) for row in result.mappings().all()]
 
     @staticmethod
-    async def _require_course_teacher(session: AsyncSession, course_id: int, user: dict) -> dict:
+    async def _require_course_teacher(
+        session: AsyncSession,
+        course_id: int,
+        user: dict,
+        *,
+        require_active: bool = True,
+    ) -> dict:
         if user.get("role") != "teacher":
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Teacher access required")
         result = await session.execute(
             text(
-                "SELECT course_id, teacher_id FROM public.courses "
-                "WHERE course_id = :course_id AND teacher_id = :teacher_id"
+                "SELECT course_id, teacher_id, is_active FROM public.courses "
+                "WHERE course_id = :course_id AND teacher_id = :teacher_id FOR SHARE"
             ),
             {"course_id": course_id, "teacher_id": user["user_id"]},
         )
         row = result.mappings().one_or_none()
         if row is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
+        if require_active:
+            CourseService.require_course_active(dict(row))
         return dict(row)
 
     @staticmethod
@@ -1194,12 +1222,14 @@ class QuizService:
         *,
         lock: bool = False,
     ) -> dict:
-        lock_clause = " FOR UPDATE OF q" if lock else ""
+        lock_clause = " FOR UPDATE OF q, c" if lock else ""
         result = await session.execute(
             text(
                 "SELECT q.quiz_id, q.course_id, q.created_by, q.title, q.topic_id, q.question_count, "
-                "q.total_marks, q.duration_minutes, q.start_time, q.end_time, q.status, q.created_at "
-                "FROM public.quizzes q WHERE q.quiz_id = :quiz_id" + lock_clause
+                "q.total_marks, q.duration_minutes, q.start_time, q.end_time, q.status, q.created_at, "
+                "c.is_active "
+                "FROM public.quizzes q JOIN public.courses c ON c.course_id = q.course_id "
+                "WHERE q.quiz_id = :quiz_id" + lock_clause
             ),
             {"quiz_id": quiz_id},
         )
@@ -1215,9 +1245,15 @@ class QuizService:
         user: dict,
         *,
         lock: bool = False,
+        require_active: bool = True,
     ) -> dict:
         quiz = await QuizService._fetch_quiz(session, quiz_id, lock=lock)
-        await QuizService._require_course_teacher(session, quiz["course_id"], user)
+        await QuizService._require_course_teacher(
+            session,
+            quiz["course_id"],
+            user,
+            require_active=require_active,
+        )
         return quiz
 
     @staticmethod
@@ -1285,6 +1321,7 @@ class QuizService:
         user: dict,
         *,
         lock: bool = False,
+        for_write: bool = False,
     ) -> tuple[dict, dict]:
         if user.get("role") in ("student", "cr"):
             condition = "a.student_id = :user_id"
@@ -1296,13 +1333,21 @@ class QuizService:
             )
         else:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Quiz attempt access required")
-        lock_clause = " FOR UPDATE OF a" if lock else ""
+        lock_clause = (
+            " FOR UPDATE OF a, c"
+            if lock and for_write
+            else " FOR UPDATE OF a"
+            if lock
+            else ""
+        )
         result = await session.execute(
             text(
                 "SELECT a.attempt_id, a.quiz_id, a.student_id, a.score, a.answers, a.started_at, "
                 "a.submitted_at, a.expires_at, a.attempt_status, q.course_id, q.title, q.question_count, "
-                "q.total_marks, q.duration_minutes, q.start_time, q.end_time, q.status AS quiz_status "
+                "q.total_marks, q.duration_minutes, q.start_time, q.end_time, q.status AS quiz_status, "
+                "c.is_active "
                 "FROM public.quiz_attempts a JOIN public.quizzes q ON q.quiz_id = a.quiz_id "
+                "JOIN public.courses c ON c.course_id = q.course_id "
                 "WHERE a.attempt_id = :attempt_id AND " + condition + lock_clause
             ),
             {"attempt_id": attempt_id, "user_id": user["user_id"]},
@@ -1311,6 +1356,8 @@ class QuizService:
         if row is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Quiz attempt not found")
         data = dict(row)
+        if for_write:
+            CourseService.require_course_active(data)
         if user.get("role") in ("student", "cr"):
             await QuizService._require_enrollment(session, data["course_id"], user)
         attempt = {key: data[key] for key in (
@@ -1320,6 +1367,7 @@ class QuizService:
         quiz = {key: data[key] for key in (
             "quiz_id", "course_id", "title", "question_count", "total_marks",
             "duration_minutes", "start_time", "end_time", "quiz_status",
+            "is_active",
         )}
         return attempt, quiz
 

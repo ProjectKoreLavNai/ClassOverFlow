@@ -65,6 +65,52 @@ async def delete_course(
     return None
 
 
+@router.post("/courses/{course_id}/archive")
+async def archive_course(
+    course_id: int,
+    user: dict = Depends(require_roles("teacher")),
+    session: AsyncSession | None = Depends(get_db_with_user_context),
+):
+    return {"data": await CourseService.archive_course(course_id, user, session)}
+
+
+@router.post("/courses/{course_id}/unarchive")
+async def unarchive_course(
+    course_id: int,
+    user: dict = Depends(require_roles("teacher")),
+    session: AsyncSession | None = Depends(get_db_with_user_context),
+):
+    return {"data": await CourseService.unarchive_course(course_id, user, session)}
+
+
+@router.post("/courses/{course_id}/hide")
+async def hide_course(
+    course_id: int,
+    user: dict = Depends(require_roles("student", "cr")),
+    session: AsyncSession | None = Depends(get_db_with_user_context),
+):
+    return {"data": await CourseService.hide_course(course_id, user, session)}
+
+
+@router.post("/courses/{course_id}/unhide")
+async def unhide_course(
+    course_id: int,
+    user: dict = Depends(require_roles("student", "cr")),
+    session: AsyncSession | None = Depends(get_db_with_user_context),
+):
+    return {"data": await CourseService.unhide_course(course_id, user, session)}
+
+
+@router.delete("/courses/{course_id}/membership", status_code=204)
+async def leave_course(
+    course_id: int,
+    user: dict = Depends(require_roles("student", "cr")),
+    session: AsyncSession | None = Depends(get_db_with_user_context),
+):
+    await CourseService.leave_course(course_id, user, session)
+    return None
+
+
 @router.post("/courses/join", status_code=201)
 async def join_course(
     payload: MembershipCreate,

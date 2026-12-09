@@ -56,7 +56,9 @@ class AnnouncementCommentService:
             announcement = await AnnouncementRepository(session).get_by_id(announcement_id)
             if announcement is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found")
-            course = await CourseService.require_course_access(announcement["course_id"], user, session)
+            course = await CourseService.require_course_access(
+                announcement["course_id"], user, session, for_write=True
+            )
             comments = AnnouncementCommentRepository(session)
             is_enrolled = user["role"] in ("student", "cr") or await comments.is_enrolled(
                 announcement["course_id"],
@@ -73,7 +75,9 @@ class AnnouncementCommentService:
             return comment
 
         announcement = AnnouncementCommentService._get_announcement(announcement_id)
-        course = await CourseService.require_course_access(announcement["course_id"], user)
+        course = await CourseService.require_course_access(
+            announcement["course_id"], user, for_write=True
+        )
         is_enrolled = (announcement["course_id"], user["email"]) in InMemoryStore.memberships
         if not AnnouncementCommentService._can_comment(user, course, is_enrolled):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Course membership required to comment")
@@ -115,7 +119,9 @@ class AnnouncementCommentService:
             announcement = await AnnouncementRepository(session).get_by_id(announcement_id)
             if announcement is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found")
-            course = await CourseService.require_course_access(announcement["course_id"], user, session)
+            course = await CourseService.require_course_access(
+                announcement["course_id"], user, session, for_write=True
+            )
             is_course_teacher = user["role"] == "teacher" and course["teacher_id"] == user["user_id"]
             if user["user_id"] != comment["user_id"] and not is_course_teacher:
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Comment owner or course teacher required")
@@ -128,7 +134,9 @@ class AnnouncementCommentService:
         if comment is None or comment["announcement_id"] != announcement_id:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
         announcement = AnnouncementCommentService._get_announcement(announcement_id)
-        course = await CourseService.require_course_access(announcement["course_id"], user)
+        course = await CourseService.require_course_access(
+            announcement["course_id"], user, for_write=True
+        )
         is_course_teacher = user["role"] == "teacher" and course["teacher_email"] == user["email"]
         if user["user_id"] != comment["user_id"] and not is_course_teacher:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Comment owner or course teacher required")
@@ -151,7 +159,9 @@ class AnnouncementCommentService:
             announcement = await AnnouncementRepository(session).get_by_id(announcement_id)
             if announcement is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found")
-            await CourseService.require_course_access(announcement["course_id"], user, session)
+            await CourseService.require_course_access(
+                announcement["course_id"], user, session, for_write=True
+            )
             if user["user_id"] != comment["user_id"]:
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only the comment author can edit it")
             updated = await repository.update(comment_id, payload.comment_text)
@@ -164,7 +174,9 @@ class AnnouncementCommentService:
         if comment is None or comment["announcement_id"] != announcement_id:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
         announcement = AnnouncementCommentService._get_announcement(announcement_id)
-        await CourseService.require_course_access(announcement["course_id"], user)
+        await CourseService.require_course_access(
+            announcement["course_id"], user, for_write=True
+        )
         if user["user_id"] != comment["user_id"]:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only the comment author can edit it")
         comment["comment_text"] = payload.comment_text

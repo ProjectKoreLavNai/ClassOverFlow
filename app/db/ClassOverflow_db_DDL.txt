@@ -61,6 +61,7 @@ CREATE TABLE courses (
     teacher_id INT NOT NULL REFERENCES teachers(teacher_id) ON DELETE RESTRICT,
     course_name VARCHAR(150) NOT NULL,
     course_code VARCHAR(30) NOT NULL,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
     -- Expanded to VARCHAR(255) so Bcrypt (60 chars) / Argon2 (95+ chars) hashes fit
     class_code_hash VARCHAR(255) NOT NULL UNIQUE CHECK (char_length(class_code_hash) >= 50),
     description TEXT,
@@ -80,6 +81,7 @@ CREATE TABLE enrollments (
     course_id INT NOT NULL REFERENCES courses(course_id) ON DELETE CASCADE,
     student_id INT NOT NULL REFERENCES students(student_id) ON DELETE CASCADE,
     enrolled_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    is_hidden BOOLEAN NOT NULL DEFAULT FALSE,
     CONSTRAINT uq_course_student UNIQUE (course_id, student_id)
 );
 

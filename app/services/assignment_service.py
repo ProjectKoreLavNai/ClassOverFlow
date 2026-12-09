@@ -26,6 +26,7 @@ from pypdf import PdfReader
 from app.core.background import spawn_background
 from app.config import settings
 from app.db.connection import AsyncSessionLocal
+from app.services.course_service import CourseService
 from app.services.supabase_storage import ASSIGNMENT_STORAGE_BUCKET, SupabaseStorage
 
 logger = logging.getLogger(__name__)
@@ -212,12 +213,19 @@ class AssignmentService:
             )
 
     @staticmethod
-    async def require_course_teacher(course_id: int, user: dict, session: AsyncSession) -> dict:
+    async def require_course_teacher(
+        course_id: int,
+        user: dict,
+        session: AsyncSession,
+        *,
+        require_active: bool = True,
+    ) -> dict:
         if user["role"] != "teacher":
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Teacher access required")
         result = await session.execute(
             text(
-                "SELECT course_id, teacher_id FROM public.courses WHERE course_id = :course_id"
+                "SELECT course_id, teacher_id, is_active FROM public.courses "
+                "WHERE course_id = :course_id FOR SHARE"
             ),
             {"course_id": course_id},
         )
@@ -226,14 +234,22 @@ class AssignmentService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
         if row["teacher_id"] != user["user_id"]:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Course owner access required")
+        if require_active:
+            CourseService.require_course_active(dict(row))
         return dict(row)
 
     @staticmethod
-    async def require_course_access(course_id: int, user: dict, session: AsyncSession) -> dict:
+    async def require_course_access(
+        course_id: int,
+        user: dict,
+        session: AsyncSession,
+        *,
+        for_write: bool = False,
+    ) -> dict:
         if user["role"] in ("student", "cr"):
             result = await session.execute(
                 text(
-                    "SELECT c.course_id, c.teacher_id, "
+                    "SELECT c.course_id, c.teacher_id, c.is_active, "
                     "EXISTS ("
                     "  SELECT 1 FROM public.enrollments e "
                     "  WHERE e.course_id = c.course_id AND e.student_id = :student_id"
@@ -247,11 +263,13 @@ class AssignmentService:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
             if not row["is_enrolled"]:
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Course access required")
+            if for_write:
+                CourseService.require_course_active(dict(row))
             return {"course_id": row["course_id"], "teacher_id": row["teacher_id"]}
 
         result = await session.execute(
             text(
-                "SELECT course_id, teacher_id FROM public.courses WHERE course_id = :course_id"
+                "SELECT course_id, teacher_id, is_active FROM public.courses WHERE course_id = :course_id"
             ),
             {"course_id": course_id},
         )
@@ -264,6 +282,8 @@ class AssignmentService:
             allowed = user["role"] == "admin"
         if not allowed:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Course access required")
+        if for_write:
+            CourseService.require_course_active(dict(row))
         return dict(row)
 
     @staticmethod
@@ -1050,14 +1070,17 @@ class AssignmentService:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Student access required")
         assignment = await session.execute(
             text(
-                "SELECT assignment_id, course_id, deadline, status, clock_timestamp() AS db_now "
-                "FROM public.assignments WHERE assignment_id = :assignment_id"
+                "SELECT a.assignment_id, a.course_id, a.deadline, a.status, c.is_active, "
+                "clock_timestamp() AS db_now "
+                "FROM public.assignments a JOIN public.courses c ON c.course_id = a.course_id "
+                "WHERE a.assignment_id = :assignment_id"
             ),
             {"assignment_id": assignment_id},
         )
         assignment_row = assignment.mappings().one_or_none()
         if assignment_row is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found")
+        CourseService.require_course_active(dict(assignment_row))
         if assignment_row["status"] != "PUBLISHED":
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment is not accepting submissions")
         enrollment = await session.execute(
@@ -1099,14 +1122,17 @@ class AssignmentService:
         try:
             locked_assignment = await session.execute(
                 text(
-                    "SELECT assignment_id, course_id, deadline, status, clock_timestamp() AS db_now "
-                    "FROM public.assignments WHERE assignment_id = :assignment_id FOR SHARE"
+                    "SELECT a.assignment_id, a.course_id, a.deadline, a.status, c.is_active, "
+                    "clock_timestamp() AS db_now "
+                    "FROM public.assignments a JOIN public.courses c ON c.course_id = a.course_id "
+                    "WHERE a.assignment_id = :assignment_id FOR SHARE OF a, c"
                 ),
                 {"assignment_id": assignment_id},
             )
             current_assignment = locked_assignment.mappings().one_or_none()
             if current_assignment is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found")
+            CourseService.require_course_active(dict(current_assignment))
             if current_assignment["status"] != "PUBLISHED":
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment is not accepting submissions")
             deadline = current_assignment["deadline"]
@@ -1423,14 +1449,16 @@ class AssignmentService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found")
         assignment_result = await session.execute(
             text(
-                "SELECT deadline, status FROM public.assignments "
-                "WHERE assignment_id = :assignment_id FOR SHARE"
+                "SELECT a.course_id, a.deadline, a.status, c.is_active "
+                "FROM public.assignments a JOIN public.courses c ON c.course_id = a.course_id "
+                "WHERE a.assignment_id = :assignment_id FOR SHARE OF a, c"
             ),
             {"assignment_id": identity["assignment_id"]},
         )
         assignment = assignment_result.mappings().one_or_none()
         if assignment is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found")
+        CourseService.require_course_active(dict(assignment))
         await session.execute(
             text("SELECT pg_advisory_xact_lock(:assignment_id, :student_id)"),
             {"assignment_id": identity["assignment_id"], "student_id": user["user_id"]},
@@ -1505,21 +1533,23 @@ class AssignmentService:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Student access required")
         assignment_result = await session.execute(
             text(
-                "SELECT a.assignment_id, a.course_id, a.deadline, a.status, "
+                "SELECT a.assignment_id, a.course_id, a.deadline, a.status, c.is_active, "
                 "clock_timestamp() AS db_now "
                 "FROM public.assignments a "
+                "JOIN public.courses c ON c.course_id = a.course_id "
                 "JOIN public.enrollments e ON e.course_id = a.course_id "
                 "AND e.student_id = :student_id "
                 "WHERE a.assignment_id = ("
                 "SELECT assignment_id FROM public.submissions "
                 "WHERE submission_id = :submission_id AND student_id = :student_id"
-                ") FOR SHARE OF a, e"
+                ") FOR SHARE OF a, c, e"
             ),
             {"submission_id": submission_id, "student_id": user["user_id"]},
         )
         assignment_row = assignment_result.mappings().one_or_none()
         if assignment_row is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found")
+        CourseService.require_course_active(dict(assignment_row))
         if assignment_row["status"] != "PUBLISHED":
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment is not accepting submissions")
         deadline = assignment_row["deadline"]
@@ -1645,20 +1675,23 @@ class AssignmentService:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Student access required")
         assignment_result = await session.execute(
             text(
-                "SELECT a.assignment_id, a.deadline, a.status, clock_timestamp() AS db_now "
+                "SELECT a.assignment_id, a.course_id, a.deadline, a.status, c.is_active, "
+                "clock_timestamp() AS db_now "
                 "FROM public.assignments a "
+                "JOIN public.courses c ON c.course_id = a.course_id "
                 "JOIN public.enrollments e ON e.course_id = a.course_id "
                 "AND e.student_id = :student_id "
                 "WHERE a.assignment_id = ("
                 "SELECT assignment_id FROM public.submissions "
                 "WHERE submission_id = :submission_id AND student_id = :student_id"
-                ") FOR SHARE OF a, e"
+                ") FOR SHARE OF a, c, e"
             ),
             {"submission_id": submission_id, "student_id": user["user_id"]},
         )
         assignment = assignment_result.mappings().one_or_none()
         if assignment is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found")
+        CourseService.require_course_active(dict(assignment))
         if assignment["status"] != "PUBLISHED":
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment is not accepting changes")
         deadline = assignment["deadline"]
@@ -1727,7 +1760,9 @@ class AssignmentService:
         row = assignment.mappings().one_or_none()
         if row is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found")
-        await AssignmentService.require_course_teacher(row["course_id"], user, session)
+        await AssignmentService.require_course_teacher(
+            row["course_id"], user, session, require_active=False
+        )
         result = await session.execute(
             text(
                 "SELECT s.submission_id, :assignment_id AS assignment_id, e.student_id, "
@@ -1904,7 +1939,9 @@ class AssignmentService:
             if row["student_id"] != user["user_id"]:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found")
         elif user["role"] == "teacher":
-            await AssignmentService.require_course_teacher(row["course_id"], user, session)
+            await AssignmentService.require_course_teacher(
+                row["course_id"], user, session, require_active=False
+            )
             if row["status"] not in ("SUBMITTED", "GRADED"):
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found")
         else:
@@ -1940,7 +1977,9 @@ class AssignmentService:
         if identity is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found")
         if user["role"] == "teacher":
-            await AssignmentService.require_course_teacher(identity["course_id"], user, session)
+            await AssignmentService.require_course_teacher(
+                identity["course_id"], user, session, require_active=False
+            )
         elif identity["student_id"] != user["user_id"]:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found")
         if user["role"] == "teacher" and identity["status"] not in ("SUBMITTED", "GRADED"):

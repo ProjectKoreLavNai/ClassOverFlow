@@ -92,6 +92,8 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
   const { session, setViolation } = useAuth();
   const facade = ClassroomAcademicFacade.getInstance();
   const isTeacher = session?.role === 'teacher';
+  const isArchived = course.isActive === false;
+  const canEditCourseGrades = !isArchived && Boolean(session?.canEditGrades());
   const theme = getCourseTheme(course);
 
   const [activeTab, setActiveTab] = useState<CourseTab>('stream');
@@ -163,8 +165,9 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
   const isCourseTeacher = Boolean(
     session?.role === 'teacher' && facade.isTeacherCreator(course, session)
   );
-  const canPostAnnouncement = isCourseTeacher;
-  const canComment = Boolean(session && (isLearner ? isEnrolled : isCourseTeacher));
+  const canManageCourse = isCourseTeacher && !isArchived;
+  const canPostAnnouncement = canManageCourse;
+  const canComment = Boolean(session && !isArchived && (isLearner ? isEnrolled : isCourseTeacher));
 
   // Targeted data loaders — each section refreshes independently without refetching everything else.
   const loadAnnouncementsPage = useCallback(async (offset = 0, append = false, bypassCache = false) => {
@@ -338,7 +341,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
 
   useEffect(() => {
     if (!gradebook || gradebook.sessions.length === 0) return;
-    if (!session?.canEditGrades()) {
+    if (!canEditCourseGrades) {
       const hasCurrentDate = gradebook.sessions.some((item) => item.session_date === attendanceDate);
       if (!hasCurrentDate) {
         const latestSession = [...gradebook.sessions].sort((a, b) =>
@@ -591,7 +594,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
   };
 
   const handleToggleTopic = async (topic: BackendTopic) => {
-    if (!course.courseId || !isCourseTeacher || togglingTopicId === topic.topic_id) return;
+    if (!course.courseId || !canManageCourse || togglingTopicId === topic.topic_id) return;
     setTogglingTopicId(topic.topic_id);
     setSyllabusError(null);
     try {
@@ -716,7 +719,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
           </div>
 
           <div className="page-actions">
-            {session?.role === 'teacher' ? (
+            {session?.role === 'teacher' && !isArchived ? (
               <>
                 <button
                   onClick={() => void handleCopyCode()}
@@ -794,6 +797,12 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
         </div>
       </section>
 
+      {isArchived && (
+        <p className="notice" role="status">
+          This course is archived and read-only. You can still view its materials and submitted work.
+        </p>
+      )}
+
       {/* Course tabs */}
       <div className="tabs tabs-compact" role="tablist" aria-label="Course sections">
         {COURSE_TABS.map((tab) => (
@@ -818,7 +827,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
 {activeTab === 'stream' && (
   <div className="stream stream-compact">
     <div className="stack stack-compact">
-      {(isCourseTeacher || session?.role === 'admin') && course.courseId && (
+      {(canManageCourse || (session?.role === 'admin' && !isArchived)) && course.courseId && (
         <CourseEmailDomainSettings courseId={course.courseId} />
       )}
 
@@ -854,7 +863,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
                 )}
               </aside>
 
-              {isLearner && course.courseId && (
+              {isLearner && !isArchived && course.courseId && (
                 <Suspense fallback={<div className="panel panel-compact muted" style={{ fontSize: '0.82rem' }}>Loading stream alerts…</div>}>
                   <CourseStreamingToggle courseId={course.courseId} />
                 </Suspense>
@@ -871,7 +880,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
                       <PollCard
                         key={poll.poll_id}
                         poll={poll}
-                        canVote={isLearner}
+                        canVote={isLearner && !isArchived}
                         onUpdated={(updated) => setCoursePolls((current) => current.map((p) => (p.poll_id === updated.poll_id ? updated : p)))}
                       />
                     ))}
@@ -974,7 +983,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
                       item={item}
                       comments={commentsByAnnouncement[Number(item.id)] || []}
                       session={session}
-                      isCourseTeacher={isCourseTeacher}
+                      isCourseTeacher={canManageCourse}
                       canComment={canComment}
                       onAnnouncementUpdated={handleAnnouncementUpdated}
                       onAnnouncementDeleted={handleAnnouncementDeleted}
@@ -1010,6 +1019,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
               dataError={dataError}
               isLearner={isLearner}
               canManage={isCourseTeacher}
+              readOnly={isArchived}
               onRefresh={refreshAssignments}
             />
           </Suspense>
@@ -1032,7 +1042,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
                   {progressPercent !== null && (
                     <span className="pill pill-data num">{Math.round(progressPercent)}% covered</span>
                   )}
-                  {isCourseTeacher && (
+                  {canManageCourse && (
                     <button
                       type="button"
                       className="btn btn-primary btn-sm"
@@ -1076,7 +1086,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
                         <span className="row-meta" style={{ marginTop: 0, color: topic.is_completed ? 'var(--text)' : undefined }}>
                           {topic.is_completed ? 'Covered' : 'Not yet covered'}
                         </span>
-                        {isCourseTeacher ? (
+                        {canManageCourse ? (
                           <button
                             type="button"
                             className="btn btn-ghost btn-sm btn-icon"
@@ -1146,7 +1156,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
                       </p>
                     </div>
                     <div className="page-actions">
-                      {(chronologicalSessions.length > 0 || session?.canEditGrades()) && (
+                      {(chronologicalSessions.length > 0 || canEditCourseGrades) && (
                         <select
                           className="select num"
                           value={attendanceDate}
@@ -1162,19 +1172,19 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
                               Class {idx + 1}
                             </option>
                           ))}
-                          {session?.canEditGrades() && selectedClassIndex === -1 && (
+                          {canEditCourseGrades && selectedClassIndex === -1 && (
                             <option value={attendanceDate}>
                               Class {chronologicalSessions.length + 1} (new)
                             </option>
                           )}
-                          {session?.canEditGrades() && selectedClassIndex >= 0 && !isTodayRecorded && (
+                          {canEditCourseGrades && selectedClassIndex >= 0 && !isTodayRecorded && (
                             <option value={todayDate}>
                               Class {chronologicalSessions.length + 1} (new)
                             </option>
                           )}
                         </select>
                       )}
-                      {session?.canEditGrades() ? (
+                      {canEditCourseGrades ? (
                         <>
                           <input
                             className="input num"
@@ -1309,7 +1319,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
                                   </div>
                                 </td>
                                 <td className="num">
-                                  {session?.canEditGrades() ? (
+                                  {canEditCourseGrades ? (
                                     <div className="segmented" role="group" aria-label={`Attendance for ${student.full_name} on ${attendanceDate}`}>
                                       <button
                                         type="button"
@@ -1401,7 +1411,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
                 <button className="btn btn-secondary btn-sm" onClick={() => setShowAIInsights(!showAIInsights)} aria-expanded={showAIInsights}>
                   {showAIInsights ? 'Hide AI summary' : 'AI summary'}
                 </button>
-                {session?.canEditGrades() && (
+                {canEditCourseGrades && (
                   <>
                     <button
                       className="btn btn-secondary btn-sm"
@@ -1538,7 +1548,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
 
                                   return (
                                     <td className="num" key={item.name}>
-                                      {session?.canEditGrades() ? (
+                                      {canEditCourseGrades ? (
                                         <div className="grade-cell-input">
                                           <input
                                             className="input grade-input num"
@@ -1724,7 +1734,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
             <CourseAIStudioTab
               course={course}
               session={session}
-              isTeacher={isTeacher}
+              isTeacher={isTeacher && !isArchived}
               canPostAnnouncement={canPostAnnouncement}
               onViolation={setViolation}
               onAnnouncementCreated={handleAnnouncementCreated}
@@ -1746,7 +1756,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
         </Suspense>
       )}
 
-      {isDistributionModalOpen && session?.canEditGrades() && course.courseId && (
+      {isDistributionModalOpen && canEditCourseGrades && course.courseId && (
         <Suspense fallback={null}>
           <MarksDistributionModal
             isOpen={isDistributionModalOpen}
@@ -1762,7 +1772,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
       )}
 
       {/* Add Syllabus Topic Modal (for course owner teacher) */}
-      {isAddTopicOpen && isCourseTeacher && course.courseId && (
+      {isAddTopicOpen && canManageCourse && course.courseId && (
         <Suspense fallback={null}>
           <AddTopicModal
             courseId={course.courseId}

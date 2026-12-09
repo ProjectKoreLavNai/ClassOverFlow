@@ -243,7 +243,9 @@ class PollService:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Only Class Representatives (CR) can create polls",
             )
-        course = await CourseService.require_course_access(course_id, user, session)
+        course = await CourseService.require_course_access(
+            course_id, user, session, for_write=True
+        )
 
         if session is not None:
             is_cr = await StreamingRepository(session).is_student_cr(int(user["user_id"]))
@@ -424,7 +426,9 @@ class PollService:
             if row is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Poll not found")
             poll = dict(row)
-            await CourseService.require_course_access(int(poll["course_id"]), user, session)
+            await CourseService.require_course_access(
+                int(poll["course_id"]), user, session, for_write=True
+            )
 
             options = PollService._parse_options(poll.get("options"))
             if payload.option_index < 0 or payload.option_index >= len(options):
@@ -466,7 +470,9 @@ class PollService:
         poll = InMemoryStore.polls.get(poll_id)
         if poll is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Poll not found")
-        await CourseService.require_course_access(int(poll["course_id"]), user, None)
+        await CourseService.require_course_access(
+            int(poll["course_id"]), user, None, for_write=True
+        )
         options = PollService._parse_options(poll.get("options"))
         if payload.option_index < 0 or payload.option_index >= len(options):
             raise HTTPException(
@@ -522,7 +528,9 @@ class PollService:
             if row is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Poll not found")
             poll = dict(row)
-            await CourseService.require_course_access(int(poll["course_id"]), user, session)
+            await CourseService.require_course_access(
+                int(poll["course_id"]), user, session, for_write=True
+            )
             if int(poll["created_by"]) != int(user["user_id"]):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
@@ -545,7 +553,9 @@ class PollService:
         poll = InMemoryStore.polls.get(poll_id)
         if poll is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Poll not found")
-        await CourseService.require_course_access(int(poll["course_id"]), user, None)
+        await CourseService.require_course_access(
+            int(poll["course_id"]), user, None, for_write=True
+        )
         if int(poll["created_by"]) != int(user["user_id"]):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

@@ -170,6 +170,7 @@ class TopicService:
 
         course = CourseService._get_course(course_id)
         CourseService._require_owner(course, user)
+        CourseService.require_course_active(course)
         if user.get("role") != "teacher":
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -237,6 +238,7 @@ class TopicService:
 
         course = CourseService._get_course(course_id)
         CourseService._require_owner(course, user)
+        CourseService.require_course_active(course)
         if user.get("role") != "teacher":
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -295,4 +297,5 @@ class TopicService:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Only the teacher who created this course can modify its topics",
             )
+        CourseService.require_course_active(course)
         return course

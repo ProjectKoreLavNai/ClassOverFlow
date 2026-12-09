@@ -120,7 +120,9 @@ export class ClassroomAcademicFacade {
             backendCourse.teacher_email,
             backendCourse.syllabus_coverage_pct ?? null,
             backendCourse.topics_count ?? 0,
-            backendCourse.completed_topics_count ?? 0
+            backendCourse.completed_topics_count ?? 0,
+            backendCourse.is_active ?? true,
+            backendCourse.is_hidden ?? false
           );
         });
         this.lastSyncedAt = Date.now();

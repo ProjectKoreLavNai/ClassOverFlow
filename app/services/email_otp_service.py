@@ -50,10 +50,7 @@ class EmailOtpService:
         else:
             user = InMemoryStore.users.get(clean_email)
             is_verified = user.get("email_verified", True) if user is not None else False
-            if user is None or (
-                (purpose == "registration" and is_verified)
-                or (purpose == "password_reset" and not is_verified)
-            ):
+            if user is None or (purpose == "registration" and is_verified):
                 target = None
             else:
                 InMemoryStore.email_challenges[(clean_email, purpose)] = {

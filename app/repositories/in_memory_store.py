@@ -15,6 +15,7 @@ class InMemoryStore:
     announcements: dict[int, dict[str, Any]] = {}
     announcement_comments: dict[int, dict[str, Any]] = {}
     memberships: set[tuple[int, str]] = set()
+    hidden_courses: set[tuple[int, str]] = set()
     polls: dict[int, dict[str, Any]] = {}
     poll_votes: dict[tuple[int, int], int] = {}
     revoked_tokens: set[str] = set()
@@ -28,6 +29,7 @@ class InMemoryStore:
         cls.announcements.clear()
         cls.announcement_comments.clear()
         cls.memberships.clear()
+        cls.hidden_courses.clear()
         cls.polls.clear()
         cls.poll_votes.clear()
         cls.revoked_tokens.clear()

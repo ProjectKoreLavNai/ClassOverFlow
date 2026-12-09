@@ -410,16 +410,8 @@ class AuthService:
 
         if session is not None:
             repository = UserRepository(session)
-            valid_otp = await EmailOtpService.consume(
-                clean_email, "password_reset", payload.otp, session
-            )
-            if not valid_otp:
-                await session.commit()
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="The verification code is invalid or expired.",
-                )
-            if not await repository.reset_password(clean_email, hashed):
+            otp_digest = EmailOtpService._digest(clean_email, "password_reset", payload.otp)
+            if not await repository.reset_password(clean_email, hashed, otp_digest):
                 await session.rollback()
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
@@ -436,6 +428,8 @@ class AuthService:
                     detail="The verification code is invalid or expired.",
                 )
             user["password"] = hashed
+            user["email_verified"] = True
+            user["is_verified"] = True
 
         return {
             "email": clean_email,

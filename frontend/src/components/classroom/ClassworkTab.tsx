@@ -32,6 +32,7 @@ interface Props {
   dataError: string | null;
   isLearner: boolean;
   canManage: boolean;
+  readOnly?: boolean;
   onRefresh: () => Promise<void>;
 }
 
@@ -422,9 +423,17 @@ export const ClassworkTab: React.FC<Props> = ({
   dataError,
   isLearner,
   canManage,
+  readOnly = false,
   onRefresh,
 }) => {
   const [clock, setClock] = useState(Date.now());
+
+  useEffect(() => {
+    if (readOnly) {
+      setIsComposerOpen(false);
+      setEditingId(null);
+    }
+  }, [readOnly]);
 
   // New assignment
   const [isComposerOpen, setIsComposerOpen] = useState(false);
@@ -937,7 +946,7 @@ export const ClassworkTab: React.FC<Props> = ({
           <h2 className="section-title-compact">Classwork</h2>
           <p className="page-sub">{summary}</p>
         </div>
-        {canManage && !isComposerOpen && (
+        {canManage && !readOnly && !isComposerOpen && (
           <button
             className="btn btn-primary btn-sm"
             type="button"
@@ -957,7 +966,7 @@ export const ClassworkTab: React.FC<Props> = ({
 
       {dataError && <p className="notice notice-negative" role="alert">{dataError}</p>}
 
-      {canManage && isComposerOpen && (
+      {canManage && !readOnly && isComposerOpen && (
         <form
           id="new-assignment"
           className="panel composer-form"
@@ -1076,7 +1085,7 @@ export const ClassworkTab: React.FC<Props> = ({
       {assignments.length === 0 ? (
         <section className="panel classwork-empty" aria-label="Assignments">
           <p>{dataError ? 'Classwork could not be loaded.' : 'No assignments have been published yet.'}</p>
-          {canManage && !isComposerOpen && (
+          {canManage && !readOnly && !isComposerOpen && (
             <button type="button" className="link-button" onClick={() => setIsComposerOpen(true)}>
               Create the first assignment
             </button>
@@ -1150,7 +1159,7 @@ export const ClassworkTab: React.FC<Props> = ({
                         <span>{item.total_marks} points</span>
                       </p>
                     </div>
-                    {canManage && !isEditing && (
+                    {canManage && !readOnly && !isEditing && (
                       <button className="btn btn-secondary btn-sm" type="button" onClick={() => startEdit(item)}>
                         <Pencil size={14} aria-hidden="true" />
                         Edit
@@ -1344,7 +1353,7 @@ export const ClassworkTab: React.FC<Props> = ({
                                   }
                                 }}
                               />
-                              {myStatus === 'UNSUBMITTED' && accepting && typeof submissionId === 'number' && (
+                              {!readOnly && myStatus === 'UNSUBMITTED' && accepting && typeof submissionId === 'number' && (
                                 <button
                                   className="btn btn-ghost btn-sm btn-icon"
                                   type="button"
@@ -1368,7 +1377,7 @@ export const ClassworkTab: React.FC<Props> = ({
                         </p>
                       )}
 
-                      {accepting && !isDone && (
+                      {!readOnly && accepting && !isDone && (
                         <div className="work-actions">
                           <label
                             className="btn btn-secondary file-button"
@@ -1407,7 +1416,7 @@ export const ClassworkTab: React.FC<Props> = ({
                         </div>
                       )}
 
-                      {myStatus === 'SUBMITTED' && accepting && typeof submissionId === 'number' && (
+                      {!readOnly && myStatus === 'SUBMITTED' && accepting && typeof submissionId === 'number' && (
                         <div className="work-actions">
                           <button
                             className="btn btn-secondary"
@@ -1556,7 +1565,7 @@ export const ClassworkTab: React.FC<Props> = ({
                                       <blockquote className="grade-feedback">{submission.feedback}</blockquote>
                                     )}
 
-                                    {submission.status === 'SUBMITTED' && (
+                                    {submission.status === 'SUBMITTED' && !readOnly && (
                                       <div className="grade-form">
                                         {needsOverride && (
                                           <p className="inline-note is-negative">
@@ -1681,7 +1690,13 @@ export const ClassworkTab: React.FC<Props> = ({
       )}
 
       {courseId && (isLearner || canManage) && (
-        <QuizPanel courseId={courseId} canManage={canManage} isLearner={isLearner} mode="classwork" />
+        <QuizPanel
+          courseId={courseId}
+          canManage={canManage}
+          isLearner={isLearner}
+          mode="classwork"
+          readOnly={readOnly}
+        />
       )}
       {submissionHistory && (
         <SubmissionHistoryDialog

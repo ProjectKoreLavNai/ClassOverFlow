@@ -72,6 +72,8 @@ export interface BackendCourse {
   course_code: string;
   description: string;
   syllabus: string;
+  is_active?: boolean;
+  is_hidden?: boolean;
   email_domain_restriction_enabled?: boolean;
   allowed_email_domains?: string[];
   class_code?: string;
@@ -870,6 +872,40 @@ class ApiClient {
 
   public async deleteCourse(courseId: number): Promise<void> {
     await this.request(`/api/v1/courses/${courseId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  public async archiveCourse(courseId: number): Promise<BackendCourse> {
+    const res = await this.request<{ data: BackendCourse }>(`/api/v1/courses/${courseId}/archive`, {
+      method: 'POST',
+    });
+    return res.data;
+  }
+
+  public async unarchiveCourse(courseId: number): Promise<BackendCourse> {
+    const res = await this.request<{ data: BackendCourse }>(`/api/v1/courses/${courseId}/unarchive`, {
+      method: 'POST',
+    });
+    return res.data;
+  }
+
+  public async hideCourse(courseId: number): Promise<BackendCourse> {
+    const res = await this.request<{ data: BackendCourse }>(`/api/v1/courses/${courseId}/hide`, {
+      method: 'POST',
+    });
+    return res.data;
+  }
+
+  public async unhideCourse(courseId: number): Promise<BackendCourse> {
+    const res = await this.request<{ data: BackendCourse }>(`/api/v1/courses/${courseId}/unhide`, {
+      method: 'POST',
+    });
+    return res.data;
+  }
+
+  public async leaveCourse(courseId: number): Promise<void> {
+    await this.request(`/api/v1/courses/${courseId}/membership`, {
       method: 'DELETE',
     });
   }

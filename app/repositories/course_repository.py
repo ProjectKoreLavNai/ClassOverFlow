@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 _COURSE_FIELDS = """
     c.course_id, c.teacher_id, c.course_name, c.course_code,
     c.description, c.syllabus, c.email_domain_restriction_enabled, c.allowed_email_domains,
-    c.created_at, t.email AS teacher_email, t.full_name AS teacher_name,
+    c.is_active, c.created_at, t.email AS teacher_email, t.full_name AS teacher_name,
     (SELECT COUNT(*) FROM public.enrollments e WHERE e.course_id = c.course_id) AS students_count,
     (SELECT COUNT(*) FROM public.topics tp WHERE tp.course_id = c.course_id) AS topics_count,
     (SELECT COUNT(*) FROM public.topics tp WHERE tp.course_id = c.course_id AND tp.is_completed) AS completed_topics_count,
@@ -88,6 +88,10 @@ class CourseRepository:
                 f"SELECT {_COURSE_FIELDS}, "
                 "EXISTS ("
                 "SELECT 1 FROM public.enrollments e "
+                "WHERE e.course_id = c.course_id AND e.student_id = :student_id AND e.is_hidden"
+                ") AS is_hidden, "
+                "EXISTS ("
+                "SELECT 1 FROM public.enrollments e "
                 "WHERE e.course_id = c.course_id AND e.student_id = :student_id"
                 ") AS is_enrolled "
                 f"{_COURSE_FROM} WHERE c.course_id = :course_id"
@@ -117,8 +121,17 @@ class CourseRepository:
         else:
             return []
 
+        fields = _COURSE_FIELDS
+        if user["role"] in ("student", "cr"):
+            fields = (
+                f"{_COURSE_FIELDS}, "
+                "EXISTS ("
+                "SELECT 1 FROM public.enrollments e "
+                "WHERE e.course_id = c.course_id AND e.student_id = :user_id AND e.is_hidden"
+                ") AS is_hidden"
+            )
         result = await self.session.execute(
-            text(f"SELECT {_COURSE_FIELDS} {_COURSE_FROM} {access_filter} ORDER BY c.course_id"),
+            text(f"SELECT {fields} {_COURSE_FROM} {access_filter} ORDER BY c.course_id"),
             params,
         )
         return [dict(row) for row in result.mappings().all()]
@@ -205,6 +218,36 @@ class CourseRepository:
                 "INSERT INTO public.enrollments (course_id, student_id) "
                 "VALUES (:course_id, :student_id) ON CONFLICT (course_id, student_id) DO NOTHING"
             ),
+            {"course_id": course_id, "student_id": student_id},
+        )
+
+    async def set_active(self, course_id: int, is_active: bool) -> dict | None:
+        await self.session.execute(
+            text("UPDATE public.courses SET is_active = :is_active WHERE course_id = :course_id"),
+            {"course_id": course_id, "is_active": is_active},
+        )
+        return await self.get_by_id(course_id)
+
+    async def set_hidden(self, course_id: int, student_id: int, is_hidden: bool) -> None:
+        await self.session.execute(
+            text("SELECT public.app_set_course_hidden(:course_id, :is_hidden)"),
+            {"course_id": course_id, "is_hidden": is_hidden},
+        )
+
+    async def unenroll(self, course_id: int, student_id: int) -> bool:
+        result = await self.session.execute(
+            text(
+                "DELETE FROM public.enrollments "
+                "WHERE course_id = :course_id AND student_id = :student_id "
+                "RETURNING enrollment_id"
+            ),
+            {"course_id": course_id, "student_id": student_id},
+        )
+        return result.scalar_one_or_none() is not None
+
+    async def clear_hidden_preference(self, course_id: int, student_id: int) -> None:
+        await self.session.execute(
+            text("SELECT public.app_set_course_hidden(:course_id, false)"),
             {"course_id": course_id, "student_id": student_id},
         )
 

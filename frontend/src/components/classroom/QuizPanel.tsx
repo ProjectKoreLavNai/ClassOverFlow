@@ -29,6 +29,7 @@ interface Props {
   canManage: boolean;
   isLearner: boolean;
   mode?: 'studio' | 'classwork';
+  readOnly?: boolean;
 }
 
 const errorMessage = (error: unknown) => (
@@ -87,8 +88,9 @@ export const QuizPanel: React.FC<Props> = ({
   canManage,
   isLearner,
   mode,
+  readOnly = false,
 }) => {
-  const effectiveMode = mode ?? (canManage ? 'studio' : 'classwork');
+  const effectiveMode = readOnly ? 'classwork' : mode ?? (canManage ? 'studio' : 'classwork');
   const isTeacher = canManage;
 
   const [quizzes, setQuizzes] = useState<BackendQuiz[]>([]);
@@ -263,7 +265,7 @@ export const QuizPanel: React.FC<Props> = ({
   }, [isLearner, studentQuizId]);
 
   useEffect(() => {
-    if (!attempt || attempt.status !== 'IN_PROGRESS' || remainingSeconds > 0) return;
+    if (readOnly || !attempt || attempt.status !== 'IN_PROGRESS' || remainingSeconds > 0) return;
     let active = true;
     let timer: number | undefined;
     const pollExpiredAttempt = async (): Promise<void> => {
@@ -284,11 +286,12 @@ export const QuizPanel: React.FC<Props> = ({
       active = false;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [attempt?.attempt_id, attempt?.status, remainingSeconds]);
+  }, [attempt?.attempt_id, attempt?.status, readOnly, remainingSeconds]);
 
   useEffect(() => {
     if (
       !attempt ||
+      readOnly ||
       attempt.status !== 'IN_PROGRESS' ||
       answersReadyForAttempt !== attempt.attempt_id ||
       busy
@@ -319,7 +322,7 @@ export const QuizPanel: React.FC<Props> = ({
       );
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [answers, answersReadyForAttempt, attempt?.attempt_id, attempt?.status, busy]);
+  }, [answers, answersReadyForAttempt, attempt?.attempt_id, attempt?.status, busy, readOnly]);
 
   const loadTeacherDetails = async () => {
     if (!activeQuizId || !courseId) return;
@@ -533,6 +536,7 @@ export const QuizPanel: React.FC<Props> = ({
   };
 
   const openStudentAttempt = async (quiz: BackendQuiz) => {
+    if (readOnly) return;
     setBusy(true);
     setError(null);
     setStudentQuizId(quiz.quiz_id);
@@ -571,7 +575,7 @@ export const QuizPanel: React.FC<Props> = ({
   };
 
   const submitAnswers = async () => {
-    if (!attempt) return;
+    if (readOnly || !attempt) return;
     setBusy(true);
     setError(null);
     try {
@@ -776,7 +780,7 @@ export const QuizPanel: React.FC<Props> = ({
                       <button
                         className="btn btn-primary btn-sm"
                         type="button"
-                        disabled={busy || (quiz.status !== 'PUBLISHED' && !hasStoredAttempt) || (!withinWindow && !hasStoredAttempt)}
+                        disabled={readOnly || busy || (quiz.status !== 'PUBLISHED' && !hasStoredAttempt) || (!withinWindow && !hasStoredAttempt)}
                         onClick={() => void openStudentAttempt(quiz)}
                         title={withinWindow ? undefined : 'Outside the available quiz window'}
                       >
@@ -840,7 +844,7 @@ export const QuizPanel: React.FC<Props> = ({
                                 name={`question-${question.question_id}`}
                                 value={option}
                                 checked={chosen}
-                                disabled={remainingSeconds === 0 || busy}
+                                disabled={readOnly || remainingSeconds === 0 || busy}
                                 onChange={() => setAnswers((current) => ({ ...current, [question.question_id]: option }))}
                               />
                               <span>
@@ -864,7 +868,7 @@ export const QuizPanel: React.FC<Props> = ({
                   <button
                     type="button"
                     className="btn btn-primary"
-                    disabled={busy || remainingSeconds === 0}
+                    disabled={readOnly || busy || remainingSeconds === 0}
                     onClick={() => void submitAnswers()}
                   >
                     {busy ? 'Submitting…' : 'Submit answers'}

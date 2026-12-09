@@ -1,5 +1,6 @@
 import asyncio
 import re
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
@@ -171,6 +172,90 @@ def test_password_reset_requires_single_use_email_otp(monkeypatch):
     with pytest.raises(HTTPException) as error:
         asyncio.run(AuthService.reset_password(request))
     assert error.value.status_code == 400
+
+
+def test_password_reset_verifies_unverified_account_and_is_single_use(monkeypatch):
+    InMemoryStore.users["unverified@example.edu"] = {
+        "user_id": 9,
+        "email": "unverified@example.edu",
+        "full_name": "Unverified User",
+        "email_verified": False,
+        "is_verified": False,
+        "password": hash_password("OldPassword1"),
+    }
+    sent = []
+    monkeypatch.setattr(settings, "brevo_api_key", "test-api-key")
+    monkeypatch.setattr(settings, "brevo_sender_email", "noreply@example.edu")
+
+    async def capture_message(message):
+        sent.append(message)
+
+    monkeypatch.setattr(EmailOtpService, "_send_message", staticmethod(capture_message))
+
+    asyncio.run(AuthService.verify_reset_email("unverified@example.edu"))
+    otp = re.search(r"\b\d{6}\b", sent[0].get_content()).group()
+    request = ResetPasswordRequest(
+        email="unverified@example.edu",
+        otp=otp,
+        new_password="NewPassword2",
+        confirm_password="NewPassword2",
+    )
+    asyncio.run(AuthService.reset_password(request))
+
+    account = InMemoryStore.users["unverified@example.edu"]
+    assert account["email_verified"] is True
+    assert account["is_verified"] is True
+    assert verify_password("NewPassword2", account["password"])
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(AuthService.reset_password(request))
+    assert error.value.status_code == 400
+
+
+def test_invalid_password_reset_otp_does_not_verify_account(monkeypatch):
+    InMemoryStore.users["unverified@example.edu"] = {
+        "user_id": 11,
+        "email": "unverified@example.edu",
+        "full_name": "Unverified User",
+        "email_verified": False,
+        "is_verified": False,
+        "password": hash_password("OldPassword1"),
+    }
+    sent = []
+    monkeypatch.setattr(settings, "brevo_api_key", "test-api-key")
+    monkeypatch.setattr(settings, "brevo_sender_email", "noreply@example.edu")
+
+    async def capture_message(message):
+        sent.append(message)
+
+    monkeypatch.setattr(EmailOtpService, "_send_message", staticmethod(capture_message))
+
+    asyncio.run(AuthService.verify_reset_email("unverified@example.edu"))
+    valid_otp = re.search(r"\b\d{6}\b", sent[0].get_content()).group()
+    invalid_otp = "000000" if valid_otp != "000000" else "000001"
+    request = ResetPasswordRequest(
+        email="unverified@example.edu",
+        otp=invalid_otp,
+        new_password="NewPassword2",
+        confirm_password="NewPassword2",
+    )
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(AuthService.reset_password(request))
+
+    assert error.value.status_code == 400
+    account = InMemoryStore.users["unverified@example.edu"]
+    assert account["email_verified"] is False
+    assert account["is_verified"] is False
+
+
+def test_password_reset_migration_consumes_otp_and_sets_both_verification_flags():
+    migration = Path("app/db/migrations/022_password_reset_verifies_account.sql").read_text()
+
+    assert "app_consume_email_challenge" in migration
+    assert "SET password_hash = p_password_hash" in migration
+    assert migration.count("email_verified = true") == 3
+    assert migration.count("is_verified = true") == 3
+    assert "p_purpose = 'password_reset' AND target_verified IS NOT TRUE" not in migration
+    assert "GRANT EXECUTE ON FUNCTION public.app_reset_password(text, text, text)" in migration
 
 
 def test_resending_reset_code_invalidates_previous_code(monkeypatch):

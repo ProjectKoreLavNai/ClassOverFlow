@@ -52,11 +52,18 @@ class CourseService:
                     course["class_code"] = CourseService.get_course_class_code(course)
                 await CourseService._sync_class_code_hashes(courses, repository, session)
             return courses
-        return [
-            CourseService._serialize(course, user)
-            for course in InMemoryStore.courses.values()
-            if CourseService._can_access(course, user)
-        ]
+        courses = []
+        for course in InMemoryStore.courses.values():
+            if not CourseService._can_access(course, user):
+                continue
+            serialized = CourseService._serialize(course, user)
+            serialized.setdefault("is_active", course.get("is_active", True))
+            serialized["is_hidden"] = (
+                user["role"] in ("student", "cr")
+                and (course["course_id"], user["email"]) in InMemoryStore.hidden_courses
+            )
+            courses.append(serialized)
+        return courses
 
     @staticmethod
     async def _sync_class_code_hashes(
@@ -259,6 +266,8 @@ class CourseService:
                 user["role"] != "teacher" or course["teacher_id"] != user["user_id"]
             ):
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Course owner access required")
+            if user["role"] == "teacher":
+                CourseService.require_course_active(course)
             new_code = updated.get("course_code")
             if new_code and await repository.course_code_exists(new_code, course_id):
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Course code already exists")
@@ -276,6 +285,8 @@ class CourseService:
 
         course = CourseService._get_course(course_id)
         CourseService._require_owner(course, user)
+        if user["role"] == "teacher":
+            CourseService.require_course_active(course)
         new_code = updated.get("course_code")
         if new_code and any(
             other_id != course_id and other["course_code"].casefold() == new_code.casefold()
@@ -285,6 +296,146 @@ class CourseService:
 
         course.update(updated)
         return course
+
+    @staticmethod
+    async def archive_course(
+        course_id: int,
+        user: dict,
+        session: AsyncSession | None = None,
+    ) -> dict:
+        if user["role"] != "teacher":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Teacher access required")
+        if session is not None:
+            course = await CourseService.require_course_owner(course_id, user, session)
+            result = await CourseRepository(session).set_active(course_id, False)
+            await session.commit()
+            if result is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
+            return result
+        course = CourseService._get_course(course_id)
+        CourseService._require_owner(course, user)
+        CourseService.require_course_active(course)
+        course["is_active"] = False
+        return course
+
+    @staticmethod
+    async def unarchive_course(
+        course_id: int,
+        user: dict,
+        session: AsyncSession | None = None,
+    ) -> dict:
+        if user["role"] != "teacher":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Teacher access required")
+        if session is not None:
+            course = await CourseService.require_course_owner(
+                course_id,
+                user,
+                session,
+                allow_archived=True,
+            )
+            result = await CourseRepository(session).set_active(course_id, True)
+            await session.commit()
+            if result is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
+            return result
+        course = CourseService._get_course(course_id)
+        CourseService._require_owner(course, user)
+        course["is_active"] = True
+        return course
+
+    @staticmethod
+    async def hide_course(
+        course_id: int,
+        user: dict,
+        session: AsyncSession | None = None,
+    ) -> dict:
+        if user["role"] not in ("student", "cr"):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Student access required")
+        if session is not None:
+            course, enrolled = await CourseRepository(session).get_by_id_with_enrollment(
+                course_id,
+                user["user_id"],
+            )
+            if course is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
+            if not enrolled:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Course membership required")
+            CourseService.require_course_active(course)
+            repository = CourseRepository(session)
+            await repository.set_hidden(course_id, user["user_id"], True)
+            await session.commit()
+            course["is_hidden"] = True
+            return course
+        course = CourseService._get_course(course_id)
+        CourseService.require_course_active(course)
+        if (course_id, user["email"]) not in InMemoryStore.memberships:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Course membership required")
+        InMemoryStore.hidden_courses.add((course_id, user["email"]))
+        serialized = CourseService._serialize(course, user)
+        serialized["is_hidden"] = True
+        return serialized
+
+    @staticmethod
+    async def unhide_course(
+        course_id: int,
+        user: dict,
+        session: AsyncSession | None = None,
+    ) -> dict:
+        if user["role"] not in ("student", "cr"):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Student access required")
+        if session is not None:
+            course, enrolled = await CourseRepository(session).get_by_id_with_enrollment(
+                course_id,
+                user["user_id"],
+            )
+            if course is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
+            if not enrolled:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Course membership required")
+            CourseService.require_course_active(course)
+            repository = CourseRepository(session)
+            await repository.set_hidden(course_id, user["user_id"], False)
+            await session.commit()
+            course["is_hidden"] = False
+            return course
+        course = CourseService._get_course(course_id)
+        CourseService.require_course_active(course)
+        if (course_id, user["email"]) not in InMemoryStore.memberships:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Course membership required")
+        InMemoryStore.hidden_courses.discard((course_id, user["email"]))
+        serialized = CourseService._serialize(course, user)
+        serialized["is_hidden"] = False
+        return serialized
+
+    @staticmethod
+    async def leave_course(
+        course_id: int,
+        user: dict,
+        session: AsyncSession | None = None,
+    ) -> None:
+        if user["role"] not in ("student", "cr"):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Student access required")
+        if session is not None:
+            repository = CourseRepository(session)
+            course = await repository.get_by_id(course_id)
+            if course is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
+            if not course.get("is_active", True):
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Students cannot leave an archived course")
+            if not await repository.is_enrolled(course_id, user["user_id"]):
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course membership not found")
+            await repository.clear_hidden_preference(course_id, user["user_id"])
+            if not await repository.unenroll(course_id, user["user_id"]):
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course membership not found")
+            await session.commit()
+            return
+        course = CourseService._get_course(course_id)
+        if not course.get("is_active", True):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Students cannot leave an archived course")
+        if (course_id, user["email"]) not in InMemoryStore.memberships:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course membership not found")
+        InMemoryStore.memberships.discard((course_id, user["email"]))
+        InMemoryStore.hidden_courses.discard((course_id, user["email"]))
 
     @staticmethod
     async def delete_course(course_id: int, user: dict, session: AsyncSession | None = None) -> None:
@@ -327,12 +478,16 @@ class CourseService:
             course = await repository.get_by_id(course_id)
             if course is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
+            if not course.get("is_active", True):
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Archived courses cannot accept new students")
             await CourseService._assert_email_domain_allowed(course, user, session)
             await repository.enroll(course_id, user["user_id"])
             await session.commit()
             return {"course_id": course_id, "role": user["role"]}
 
         course = CourseService._get_course(course_id)
+        if not course.get("is_active", True):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Archived courses cannot accept new students")
         if not secrets.compare_digest(course["class_code"], class_code):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid class code")
         await CourseService._assert_email_domain_allowed(course, user, None)
@@ -356,6 +511,8 @@ class CourseService:
             course = await repository.get_by_id(course_id)
             if course is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
+            if not course.get("is_active", True):
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Archived courses cannot accept new students")
             await CourseService._assert_email_domain_allowed(course, user, session)
             await repository.enroll(course_id, user["user_id"])
             await session.commit()
@@ -370,6 +527,8 @@ class CourseService:
         )
         if course is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
+        if not course.get("is_active", True):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Archived courses cannot accept new students")
         await CourseService._assert_email_domain_allowed(course, user, None)
         InMemoryStore.memberships.add((course["course_id"], user["email"]))
         return {"course_id": course["course_id"], "role": user["role"]}
@@ -456,6 +615,8 @@ class CourseService:
         course_id: int,
         user: dict,
         session: AsyncSession | None = None,
+        *,
+        for_write: bool = False,
     ) -> dict:
         if session is not None:
             repo = CourseRepository(session)
@@ -465,6 +626,8 @@ class CourseService:
                     user["user_id"],
                 )
                 if course is not None and enrolled:
+                    if for_write:
+                        CourseService.require_course_active(course)
                     return course
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Course access required")
 
@@ -474,10 +637,14 @@ class CourseService:
             if user["role"] == "admin":
                 return course
             if user["role"] == "teacher" and course["teacher_id"] == user["user_id"]:
+                if for_write:
+                    CourseService.require_course_active(course)
                 return course
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Course access required")
         course = CourseService._get_course(course_id)
         CourseService._require_access(course, user)
+        if for_write and user["role"] != "admin":
+            CourseService.require_course_active(course)
         return course
 
     @staticmethod
@@ -485,6 +652,8 @@ class CourseService:
         course_id: int,
         user: dict,
         session: AsyncSession | None = None,
+        *,
+        allow_archived: bool = False,
     ) -> dict:
         if session is not None:
             course = await CourseRepository(session).get_by_id(course_id)
@@ -492,10 +661,14 @@ class CourseService:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
             if user["role"] != "teacher" or course["teacher_id"] != user["user_id"]:
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Course owner access required")
+            if not allow_archived:
+                CourseService.require_course_active(course)
             return course
         course = CourseService._get_course(course_id)
         if user["role"] != "teacher" or course["teacher_email"] != user["email"]:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Course owner access required")
+        if not allow_archived:
+            CourseService.require_course_active(course)
         return course
 
     @staticmethod
@@ -508,6 +681,7 @@ class CourseService:
             course = await CourseRepository(session).get_by_id(course_id)
             if course is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
+            CourseService.require_course_active(course)
             if user["role"] == "teacher":
                 if course["teacher_id"] == user["user_id"] or await CourseRepository(session).is_enrolled(course_id, user["user_id"]):
                     return course
@@ -520,6 +694,7 @@ class CourseService:
             )
 
         course = CourseService._get_course(course_id)
+        CourseService.require_course_active(course)
         if user["role"] == "teacher":
             if course["teacher_email"] == user["email"] or (course_id, user["email"]) in InMemoryStore.memberships:
                 return course
@@ -530,6 +705,14 @@ class CourseService:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only course teachers and Class Representatives (CR) can post announcements",
         )
+
+    @staticmethod
+    def require_course_active(course: dict) -> None:
+        if not course.get("is_active", True):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Archived courses are read-only",
+            )
 
     @staticmethod
     def _get_course(course_id: int) -> dict:

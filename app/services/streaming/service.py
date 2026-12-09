@@ -551,7 +551,9 @@ class StreamingService:
         session: AsyncSession | None = None,
     ) -> CourseStreamingPreferenceItem:
         student_id = StreamingService._require_student_or_cr(user)
-        await CourseService.require_course_access(course_id, user, session)
+        await CourseService.require_course_access(
+            course_id, user, session, for_write=True
+        )
         upper = StreamingService._validate_platform_name(payload.platform_name, require_active=True)
 
         if session is not None:
@@ -605,7 +607,9 @@ class StreamingService:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Only Class Representatives (CR) can broadcast notices",
             )
-        course = await CourseService.require_course_access(course_id, user, session)
+        course = await CourseService.require_course_access(
+            course_id, user, session, for_write=True
+        )
         if session is not None:
             is_cr = await StreamingRepository(session).is_student_cr(int(user["user_id"]))
             if not is_cr:

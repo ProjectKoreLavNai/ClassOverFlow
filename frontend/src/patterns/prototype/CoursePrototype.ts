@@ -72,6 +72,8 @@ export class CourseBlueprint implements ICloneable<CourseBlueprint> {
   public syllabusCoveragePct?: number | null;
   public topicsCount?: number;
   public completedTopicsCount?: number;
+  public isActive: boolean;
+  public isHidden: boolean;
 
   constructor(
     code: string,
@@ -92,7 +94,9 @@ export class CourseBlueprint implements ICloneable<CourseBlueprint> {
     instructorEmail?: string,
     syllabusCoveragePct: number | null = null,
     topicsCount: number = 0,
-    completedTopicsCount: number = 0
+    completedTopicsCount: number = 0,
+    isActive: boolean = true,
+    isHidden: boolean = false
   ) {
     this.code = code;
     this.title = title;
@@ -113,6 +117,8 @@ export class CourseBlueprint implements ICloneable<CourseBlueprint> {
     this.syllabusCoveragePct = syllabusCoveragePct;
     this.topicsCount = topicsCount;
     this.completedTopicsCount = completedTopicsCount;
+    this.isActive = isActive;
+    this.isHidden = isHidden;
   }
 
   /**
