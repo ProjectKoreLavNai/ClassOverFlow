@@ -14,6 +14,10 @@ from app.api.v1.routes.assignments import (
     course_assignments_router,
     submission_router,
 )
+from app.api.v1.routes.class_materials import (
+    course_materials_router,
+    material_router,
+)
 from app.api.v1.routes.streaming import (
     course_streaming_router,
     streaming_router,
@@ -33,6 +37,8 @@ api_router.include_router(announcement_comments_router)
 api_router.include_router(course_assignments_router)
 api_router.include_router(assignment_router)
 api_router.include_router(submission_router)
+api_router.include_router(course_materials_router)
+api_router.include_router(material_router)
 api_router.include_router(streaming_router)
 api_router.include_router(course_streaming_router)
 api_router.include_router(topics_router)

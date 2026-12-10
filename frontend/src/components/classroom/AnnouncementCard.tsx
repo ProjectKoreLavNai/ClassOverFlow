@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
-import { ExternalLink, Pencil, Send, Trash2 } from 'lucide-react';
+import { Download, Eye, ExternalLink, FileText, Pencil, Send, Trash2 } from 'lucide-react';
 import type { CourseAnnouncement } from '../../patterns/facade/ClassroomAcademicFacade';
 import api, { type BackendComment } from '../../services/api';
 import type { IUserSession } from '../../types/auth';
 import { getInitials, getPersonTint } from '../../utils/courseTheme';
+import { formatBytes } from '../../utils/assignmentFormat';
+import { FilePreview } from './FilePreview';
+import { saveDownload } from '../../utils/fileDownload';
 
 const INITIAL_VISIBLE_COMMENTS = 3;
 
@@ -48,9 +51,16 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
   const [commentActionError, setCommentActionError] = useState<Record<number, string>>({});
   const [deletingCommentId, setDeletingCommentId] = useState<number | null>(null);
   const [showAllComments, setShowAllComments] = useState(false);
+  const [preview, setPreview] = useState<{
+    fileName: string;
+    blob: Blob;
+    onDownload: () => void;
+  } | null>(null);
 
   const canManageAnnouncement = Boolean(
-    isCourseTeacher && session?.email.trim().toLowerCase() === item.authorEmail?.trim().toLowerCase()
+    isCourseTeacher
+    && item.materialId == null
+    && session?.email.trim().toLowerCase() === item.authorEmail?.trim().toLowerCase()
   );
 
   const isOwnComment = (comment: BackendComment) => Boolean(
@@ -151,6 +161,28 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
     }
   };
 
+  const openMaterialFile = async (fileId: number, fileName: string, download = false) => {
+    if (item.materialId == null) return;
+    setAnnouncementActionError(null);
+    setAnnouncementBusy(true);
+    try {
+      const blob = await api.downloadMaterialFile(item.materialId, fileId);
+      if (download) {
+        saveDownload(blob, fileName);
+      } else {
+        setPreview({
+          fileName,
+          blob,
+          onDownload: () => saveDownload(blob, fileName),
+        });
+      }
+    } catch (error) {
+      setAnnouncementActionError(error instanceof Error ? error.message : 'Unable to open the file');
+    } finally {
+      setAnnouncementBusy(false);
+    }
+  };
+
   const hiddenCommentCount = !showAllComments && comments.length > INITIAL_VISIBLE_COMMENTS
     ? comments.length - INITIAL_VISIBLE_COMMENTS
     : 0;
@@ -244,6 +276,35 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
         <>
           <h3 className="post-title">{item.title}</h3>
           <p className="post-body">{item.content}</p>
+          {item.materialId != null && item.materialFiles && item.materialFiles.length > 0 && (
+            <ul className="file-rows material-announcement-files">
+              {item.materialFiles.map((file) => (
+                <li className="file-link-actions" key={file.file_id}>
+                  <button
+                    type="button"
+                    className="file-row file-link"
+                    disabled={announcementBusy}
+                    onClick={() => void openMaterialFile(file.file_id, file.file_name)}
+                    aria-label={`Preview ${file.file_name}, ${formatBytes(file.file_size)}`}
+                  >
+                    <FileText size={16} aria-hidden="true" className="file-row-icon" />
+                    <span className="file-row-name truncate">{file.file_name}</span>
+                    <span className="file-row-meta num">{formatBytes(file.file_size)}</span>
+                    <Eye size={16} aria-hidden="true" className="file-row-icon" />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm btn-icon"
+                    disabled={announcementBusy}
+                    aria-label={`Download ${file.file_name}`}
+                    onClick={() => void openMaterialFile(file.file_id, file.file_name, true)}
+                  >
+                    <Download size={16} aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </>
       )}
 
@@ -261,6 +322,8 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
           </span>
         </div>
       )}
+
+      {preview && <FilePreview {...preview} onClose={() => setPreview(null)} />}
 
       <section aria-label={`Comments on ${item.title}`} className="post-comments">
         {comments.length > 0 && (

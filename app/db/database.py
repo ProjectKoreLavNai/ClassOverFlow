@@ -35,6 +35,20 @@ async def get_db_with_user_context(
 
 async def check_database_connection() -> None:
     async with engine.connect() as connection:
+        role_guard = await connection.execute(
+            text(
+                "SELECT current_user, "
+                "COALESCE((SELECT rolbypassrls FROM pg_catalog.pg_roles "
+                "WHERE rolname = current_user), TRUE)"
+            )
+        )
+        current_user, bypasses_rls = role_guard.one()
+        if current_user != "classoverflow_app" or bypasses_rls:
+            raise RuntimeError(
+                "DATABASE_URL must use classoverflow_app with NOBYPASSRLS; "
+                "postgres/BYPASSRLS connections are forbidden"
+            )
+
         history_schema = await connection.execute(
             text(
                 "SELECT "
@@ -97,6 +111,13 @@ async def check_database_connection() -> None:
                 "AND EXISTS (SELECT 1 FROM information_schema.columns "
                 "WHERE table_schema = 'public' AND table_name = 'files' "
                 "AND column_name = 'sha256_hash') "
+                "AND (SELECT COUNT(*) = 6 FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'class_materials' "
+                "AND column_name IN ('status', 'material_type', 'external_url', "
+                "'published_at', 'edited_at', 'topic_id')) "
+                "AND EXISTS (SELECT 1 FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'announcements' "
+                "AND column_name = 'material_id') "
                 "AND EXISTS (SELECT 1 FROM information_schema.columns "
                 "WHERE table_schema = 'public' AND table_name = 'quizzes' "
                 "AND column_name = 'question_count') "

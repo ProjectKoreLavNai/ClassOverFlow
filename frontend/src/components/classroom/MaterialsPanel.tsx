@@ -1,0 +1,543 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ChevronDown, Download, Eye, FileText, Link2, Pencil, Plus, Trash2, X } from 'lucide-react';
+import api, {
+  type BackendMaterial,
+  type BackendMaterialFile,
+  type BackendMaterialType,
+  type BackendTopic,
+} from '../../services/api';
+import {
+  ATTACHMENT_ACCEPT,
+  ATTACHMENT_TYPES_LABEL,
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENT_FILES,
+  formatBytes,
+  stageFiles,
+} from '../../utils/assignmentFormat';
+import { FilePreview } from './FilePreview';
+import { saveDownload } from '../../utils/fileDownload';
+
+interface Props {
+  courseId?: number;
+  topics: BackendTopic[];
+  canManage: boolean;
+  readOnly?: boolean;
+  onMaterialsChanged?: () => void;
+}
+
+interface MaterialForm {
+  title: string;
+  description: string;
+  topic_id: number | null;
+  material_type: BackendMaterialType;
+  external_url: string;
+}
+
+const EMPTY_FORM: MaterialForm = {
+  title: '',
+  description: '',
+  topic_id: null,
+  material_type: 'RESOURCES',
+  external_url: '',
+};
+
+const MATERIAL_TYPES: Array<{ value: BackendMaterialType; label: string }> = [
+  { value: 'LECTURE_SLIDES', label: 'Lecture Slides' },
+  { value: 'BOOKS', label: 'Books' },
+  { value: 'COURSE_OUTLINE', label: 'Course Outline' },
+  { value: 'RESOURCES', label: 'Resources' },
+];
+
+const errorText = (error: unknown, fallback: string) =>
+  error instanceof Error ? error.message : fallback;
+
+export const MaterialsPanel: React.FC<Props> = ({
+  courseId,
+  topics,
+  canManage,
+  readOnly = false,
+  onMaterialsChanged,
+}) => {
+  const [materials, setMaterials] = useState<BackendMaterial[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [form, setForm] = useState<MaterialForm>(EMPTY_FORM);
+  const [stagedFiles, setStagedFiles] = useState<File[]>([]);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{
+    fileName: string;
+    blob: Blob;
+    onDownload: () => void;
+  } | null>(null);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<BackendMaterialType, boolean>>({
+    LECTURE_SLIDES: false,
+    BOOKS: false,
+    COURSE_OUTLINE: false,
+    RESOURCES: false,
+  });
+
+  const refresh = useCallback(async (bypassCache = false) => {
+    if (!courseId) return;
+    setLoading(true);
+    try {
+      setMaterials(await api.listCourseMaterials(courseId, bypassCache));
+      setError(null);
+    } catch (requestError) {
+      setError(errorText(requestError, 'Unable to load classwork materials'));
+    } finally {
+      setLoading(false);
+    }
+  }, [courseId]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => void refresh(), 0);
+    return () => window.clearTimeout(timer);
+  }, [refresh]);
+
+  const orderedTopics = useMemo(
+    () => [...topics].sort((a, b) => a.sequence_no - b.sequence_no),
+    [topics]
+  );
+
+  const resetComposer = () => {
+    setComposerOpen(false);
+    setEditingId(null);
+    setForm(EMPTY_FORM);
+    setStagedFiles([]);
+    setFileError(null);
+  };
+
+  const beginEdit = (material: BackendMaterial) => {
+    setEditingId(material.material_id);
+    setComposerOpen(true);
+    setForm({
+      title: material.title,
+      description: material.description ?? '',
+      topic_id: material.topic_id,
+      material_type: material.material_type,
+      external_url: material.external_url ?? '',
+    });
+    setStagedFiles([]);
+    setFileError(null);
+    setNotice(null);
+  };
+
+  const payload = () => ({
+    title: form.title.trim(),
+    description: form.description.trim() || null,
+    topic_id: form.topic_id,
+    material_type: form.material_type,
+    external_url: form.material_type === 'RESOURCES' && form.external_url.trim()
+      ? form.external_url.trim()
+      : null,
+  });
+
+  const save = async (publish: boolean) => {
+    if (!courseId || !form.title.trim()) return;
+    setBusyId(editingId ?? 0);
+    setError(null);
+    setNotice(null);
+    try {
+      let materialId = editingId;
+      if (materialId === null) {
+        const created = await api.createMaterial(courseId, payload());
+        materialId = created.material_id;
+      } else {
+        await api.updateMaterial(materialId, payload());
+      }
+      if (stagedFiles.length > 0) {
+        await api.uploadMaterialFiles(materialId, stagedFiles);
+      }
+      if (publish) {
+        await api.publishMaterial(materialId);
+      }
+      await refresh(true);
+      onMaterialsChanged?.();
+      resetComposer();
+      setNotice(publish ? 'Material published to Classwork and Stream.' : 'Material saved as a draft.');
+    } catch (requestError) {
+      setError(errorText(requestError, 'Unable to save the material'));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const publish = async (materialId: number) => {
+    setBusyId(materialId);
+    setError(null);
+    try {
+      await api.publishMaterial(materialId);
+      await refresh(true);
+      onMaterialsChanged?.();
+      setNotice('Material published to Classwork and Stream.');
+    } catch (requestError) {
+      setError(errorText(requestError, 'Unable to publish the material'));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const discard = async (material: BackendMaterial) => {
+    if (!window.confirm(`Discard the draft "${material.title}"?`)) return;
+    setBusyId(material.material_id);
+    setError(null);
+    try {
+      await api.discardMaterial(material.material_id);
+      await refresh(true);
+      onMaterialsChanged?.();
+      setNotice('Draft discarded.');
+    } catch (requestError) {
+      setError(errorText(requestError, 'Unable to discard the draft'));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const removeFile = async (material: BackendMaterial, file: BackendMaterialFile) => {
+    setBusyId(material.material_id);
+    setError(null);
+    try {
+      await api.deleteMaterialFile(material.material_id, file.file_id);
+      await refresh(true);
+      onMaterialsChanged?.();
+    } catch (requestError) {
+      setError(errorText(requestError, 'Unable to delete the file'));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const openFile = async (
+    material: BackendMaterial,
+    file: BackendMaterialFile,
+    download = false,
+  ) => {
+    setBusyId(material.material_id);
+    setError(null);
+    try {
+      const blob = await api.downloadMaterialFile(material.material_id, file.file_id);
+      if (download) {
+        saveDownload(blob, file.file_name);
+      } else {
+        setPreview({
+          fileName: file.file_name,
+          blob,
+          onDownload: () => saveDownload(blob, file.file_name),
+        });
+      }
+    } catch (requestError) {
+      setError(errorText(requestError, 'Unable to open the file'));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  if (!courseId) return null;
+
+  return (
+    <section className="materials-panel" aria-labelledby="materials-title">
+      <div className="page-head page-head-compact classwork-head">
+        <div>
+          <h2 id="materials-title" className="section-title-compact">Materials</h2>
+          <p className="page-sub">
+            {loading ? 'Loading materials…' : `${materials.length} ${materials.length === 1 ? 'item' : 'items'}`}
+          </p>
+        </div>
+        {canManage && !readOnly && !composerOpen && (
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => {
+              setForm(EMPTY_FORM);
+              setComposerOpen(true);
+              setNotice(null);
+              setError(null);
+            }}
+          >
+            <Plus size={15} aria-hidden="true" />
+            New material
+          </button>
+        )}
+      </div>
+
+      {error && <p className="notice notice-negative" role="alert">{error}</p>}
+      {notice && <p className="inline-note is-positive" role="status">{notice}</p>}
+
+      {composerOpen && canManage && !readOnly && (
+        <form className="panel composer-form" onSubmit={(event) => {
+          event.preventDefault();
+          void save(false);
+        }}>
+          <div className="composer-head">
+            <h3 className="composer-title">{editingId === null ? 'New material' : 'Edit material'}</h3>
+            <button type="button" className="btn btn-ghost btn-sm btn-icon" onClick={resetComposer}>
+              <X size={16} aria-hidden="true" />
+            </button>
+          </div>
+          <div className="composer-grid">
+            <div className="composer-main">
+              <label className="field">
+                <span className="field-label">Title</span>
+                <input
+                  className="input"
+                  value={form.title}
+                  maxLength={200}
+                  onChange={(event) => setForm({ ...form, title: event.target.value })}
+                  required
+                />
+              </label>
+              <label className="field">
+                <span className="field-label">Description <span className="field-optional">(optional)</span></span>
+                <textarea
+                  className="textarea"
+                  rows={5}
+                  maxLength={20000}
+                  value={form.description}
+                  onChange={(event) => setForm({ ...form, description: event.target.value })}
+                />
+              </label>
+              {form.material_type === 'RESOURCES' && (
+                <label className="field">
+                  <span className="field-label">External URL <span className="field-optional">(optional)</span></span>
+                  <input
+                    className="input"
+                    type="url"
+                    value={form.external_url}
+                    maxLength={2048}
+                    placeholder="https://..."
+                    onChange={(event) => setForm({ ...form, external_url: event.target.value })}
+                  />
+                </label>
+              )}
+            </div>
+            <div className="composer-side">
+              <label className="field">
+                <span className="field-label">Material type</span>
+                <select
+                  className="input"
+                  value={form.material_type}
+                  onChange={(event) => setForm({
+                    ...form,
+                    material_type: event.target.value as BackendMaterialType,
+                    external_url: event.target.value === 'RESOURCES' ? form.external_url : '',
+                  })}
+                >
+                  {MATERIAL_TYPES.map((item) => (
+                    <option key={item.value} value={item.value}>{item.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span className="field-label">Topic <span className="field-optional">(optional)</span></span>
+                <select
+                  className="input"
+                  value={form.topic_id ?? ''}
+                  onChange={(event) => setForm({
+                    ...form,
+                    topic_id: event.target.value ? Number(event.target.value) : null,
+                  })}
+                >
+                  <option value="">No topic</option>
+                  {orderedTopics.map((topic) => (
+                    <option key={topic.topic_id} value={topic.topic_id}>
+                      {topic.sequence_no}. {topic.topic_name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="attach">
+                  <div className="attach-head">
+                    <span className="field-label">Files</span>
+                    <span className="attach-usage num">
+                      {stagedFiles.length} of {MAX_ATTACHMENT_FILES}
+                    </span>
+                  </div>
+                  {stagedFiles.length > 0 && (
+                    <ul className="file-rows">
+                      {stagedFiles.map((file) => (
+                        <li className="file-row" key={`${file.name}-${file.size}-${file.lastModified}`}>
+                          <FileText size={16} aria-hidden="true" />
+                          <span className="file-row-name truncate">{file.name}</span>
+                          <span className="file-row-meta num">{formatBytes(file.size)}</span>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm btn-icon"
+                            aria-label={`Remove ${file.name}`}
+                            onClick={() => setStagedFiles((current) => current.filter((item) => item !== file))}
+                          >
+                            <X size={15} aria-hidden="true" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <label className="attach-drop">
+                    <FileText size={16} aria-hidden="true" />
+                    <span className="attach-drop-action">Attach files</span>
+                    <input
+                      className="visually-hidden"
+                      type="file"
+                      multiple
+                      accept={ATTACHMENT_ACCEPT}
+                      disabled={stagedFiles.length >= MAX_ATTACHMENT_FILES}
+                      onChange={(event) => {
+                        const result = stageFiles(stagedFiles, Array.from(event.target.files ?? []));
+                        setStagedFiles(result.files);
+                        setFileError(result.error);
+                        event.target.value = '';
+                      }}
+                    />
+                  </label>
+                  <span className="field-hint">
+                    {ATTACHMENT_TYPES_LABEL}, up to {MAX_ATTACHMENT_FILES} files and {MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB.
+                  </span>
+                  {fileError && <span className="field-error" role="alert">{fileError}</span>}
+              </div>
+            </div>
+          </div>
+          <div className="modal-actions">
+            <button type="button" className="btn btn-ghost" onClick={resetComposer}>Cancel</button>
+            <button type="submit" className="btn btn-secondary" disabled={busyId !== null || !form.title.trim()}>
+              {busyId !== null ? 'Saving…' : 'Save draft'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busyId !== null || !form.title.trim()}
+              onClick={() => void save(true)}
+            >
+              Publish
+            </button>
+          </div>
+        </form>
+      )}
+
+      {loading ? (
+        <p className="block-empty">Loading materials…</p>
+      ) : materials.length === 0 ? (
+        <section className="panel classwork-empty" aria-label="Materials">
+          <p>No materials have been added yet.</p>
+        </section>
+      ) : (
+        <div className="material-groups">
+          {MATERIAL_TYPES.map(({ value, label }) => {
+            const group = materials.filter((material) => material.material_type === value);
+            if (group.length === 0) return null;
+            const collapsed = collapsedGroups[value];
+            return (
+              <section className="panel material-group" key={value} aria-labelledby={`material-group-${value}`}>
+                <button
+                  type="button"
+                  className="material-group-head"
+                  aria-expanded={!collapsed}
+                  aria-controls={`material-group-${value}-items`}
+                  onClick={() => setCollapsedGroups((current) => ({ ...current, [value]: !current[value] }))}
+                >
+                  <span id={`material-group-${value}`}>{label}</span>
+                  <ChevronDown size={18} aria-hidden="true" data-open={!collapsed || undefined} />
+                </button>
+                {!collapsed && (
+                  <ul className="material-group-items" id={`material-group-${value}-items`}>
+                    {group.map((material) => {
+                      const busy = busyId === material.material_id;
+                      return (
+                        <li
+                          key={material.material_id}
+                          id={`material-${material.material_id}`}
+                          className="material-group-row"
+                        >
+                          <div className="material-row-main">
+                            <FileText size={18} aria-hidden="true" className="file-row-icon" />
+                            <div className="material-row-copy">
+                              <strong>{material.title}</strong>
+                              <span className="row-meta">
+                                {material.topic_name ? `${material.topic_name} · ` : ''}
+                                {material.status === 'DRAFT'
+                                  ? 'Draft'
+                                  : `Published ${material.published_at ? new Date(material.published_at).toLocaleDateString() : ''}`}
+                              </span>
+                              {material.description && <p>{material.description}</p>}
+                            </div>
+                            {canManage && !readOnly && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                disabled={busy}
+                                onClick={() => beginEdit(material)}
+                              >
+                                <Pencil size={14} aria-hidden="true" />
+                                Edit
+                              </button>
+                            )}
+                          </div>
+                          {material.material_type === 'RESOURCES' && material.external_url && (
+                            <a className="file-row file-link material-link" href={material.external_url} target="_blank" rel="noreferrer">
+                              <Link2 size={14} aria-hidden="true" />
+                              <span className="file-row-name truncate">{material.external_url}</span>
+                            </a>
+                          )}
+                          {material.files.map((file) => (
+                            <div className="file-link-actions material-file-row" key={file.file_id}>
+                              <button
+                                type="button"
+                                className="file-row file-link"
+                                disabled={busy}
+                                onClick={() => void openFile(material, file)}
+                                aria-label={`Preview ${file.file_name}, ${formatBytes(file.file_size)}`}
+                              >
+                                <FileText size={16} aria-hidden="true" />
+                                <span className="file-row-name truncate">{file.file_name}</span>
+                                <span className="file-row-meta num">{formatBytes(file.file_size)}</span>
+                                <Eye size={16} aria-hidden="true" className="file-row-icon" />
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm btn-icon"
+                                aria-label={`Download ${file.file_name}`}
+                                disabled={busy}
+                                onClick={() => void openFile(material, file, true)}
+                              >
+                                <Download size={16} aria-hidden="true" />
+                              </button>
+                              {canManage && !readOnly && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm btn-icon"
+                                  aria-label={`Delete ${file.file_name}`}
+                                  disabled={busy}
+                                  onClick={() => void removeFile(material, file)}
+                                >
+                                  <Trash2 size={15} aria-hidden="true" />
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                          {canManage && !readOnly && material.status === 'DRAFT' && (
+                            <div className="modal-actions material-actions">
+                              <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void discard(material)}>
+                                <Trash2 size={14} aria-hidden="true" />
+                                Discard draft
+                              </button>
+                              <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => void publish(material.material_id)}>
+                                Publish
+                              </button>
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+            );
+          })}
+        </div>
+      )}
+      {preview && <FilePreview {...preview} onClose={() => setPreview(null)} />}
+    </section>
+  );
+};

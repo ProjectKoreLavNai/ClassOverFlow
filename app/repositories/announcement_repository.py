@@ -5,12 +5,32 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 
 _ANNOUNCEMENT_FIELDS = """
-    a.announcement_id, a.course_id, a.posted_by, a.title, a.content,
-    a.created_at, t.email AS author_email
+    a.announcement_id, a.course_id, a.posted_by, a.material_id, a.title, a.content,
+    a.created_at, t.email AS author_email,
+    m.title AS material_title,
+    COALESCE(
+        (
+            SELECT jsonb_agg(
+                jsonb_build_object(
+                    'file_id', f.file_id,
+                    'file_name', f.file_name,
+                    'file_size', f.file_size,
+                    'mime_type', f.mime_type,
+                    'uploaded_at', f.uploaded_at
+                )
+                ORDER BY f.uploaded_at, f.file_id
+            )
+            FROM public.files f
+            WHERE f.material_id = m.material_id
+              AND f.category = 'Class_material'
+        ),
+        '[]'::jsonb
+    ) AS material_files
 """
 _ANNOUNCEMENT_FROM = """
     FROM public.announcements a
     JOIN public.teachers t ON t.teacher_id = a.posted_by
+    LEFT JOIN public.class_materials m ON m.material_id = a.material_id
 """
 
 

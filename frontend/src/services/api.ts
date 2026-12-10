@@ -301,11 +301,46 @@ export interface BackendCourseMember {
 export interface BackendAnnouncement {
   announcement_id: number;
   course_id: number;
+  material_id?: number | null;
+  material_title?: string | null;
+  material_files?: BackendMaterialFile[];
   title: string;
   content: string;
   author_email?: string;
   created_at?: string;
   comments?: BackendComment[];
+}
+
+export type BackendMaterialType =
+  | 'LECTURE_SLIDES'
+  | 'BOOKS'
+  | 'COURSE_OUTLINE'
+  | 'RESOURCES';
+
+export interface BackendMaterialFile {
+  file_id: number;
+  file_name: string;
+  file_size: number;
+  mime_type: string;
+  uploaded_at?: string;
+}
+
+export interface BackendMaterial {
+  material_id: number;
+  course_id: number;
+  topic_id: number | null;
+  topic_name?: string | null;
+  posted_by: number;
+  title: string;
+  description?: string | null;
+  material_type: BackendMaterialType;
+  external_url?: string | null;
+  status: 'DRAFT' | 'PUBLISHED';
+  published_at?: string | null;
+  created_at?: string;
+  edited_at?: string;
+  author_email?: string;
+  files: BackendMaterialFile[];
 }
 
 export interface BackendComment {
@@ -598,6 +633,10 @@ class ApiClient {
     if (endpoint.includes('/announcements') || endpoint.includes('/comments')) {
       this.invalidateCache('/announcements');
       this.invalidateCache('/comments');
+      return;
+    }
+    if (endpoint.includes('/materials')) {
+      this.invalidateCache('/materials');
       return;
     }
     if (endpoint.includes('/attendance') || endpoint.includes('/gradebook') || endpoint.includes('/marks')) {
@@ -923,6 +962,93 @@ class ApiClient {
       { bypassCache }
     );
     return res.data;
+  }
+
+  public async listCourseMaterials(courseId: number, bypassCache = false): Promise<BackendMaterial[]> {
+    const res = await this.request<{ data: BackendMaterial[] }>(
+      `/api/v1/courses/${courseId}/materials`,
+      { bypassCache }
+    );
+    return res.data;
+  }
+
+  public async createMaterial(
+    courseId: number,
+    payload: {
+      title: string;
+      description?: string | null;
+      topic_id?: number | null;
+      material_type: BackendMaterialType;
+      external_url?: string | null;
+    }
+  ): Promise<BackendMaterial> {
+    const res = await this.request<{ data: BackendMaterial }>(
+      `/api/v1/courses/${courseId}/materials`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    );
+    return res.data;
+  }
+
+  public async updateMaterial(
+    materialId: number,
+    payload: {
+      title?: string;
+      description?: string | null;
+      topic_id?: number | null;
+      material_type?: BackendMaterialType;
+      external_url?: string | null;
+    }
+  ): Promise<BackendMaterial> {
+    const res = await this.request<{ data: BackendMaterial }>(
+      `/api/v1/materials/${materialId}`,
+      { method: 'PATCH', body: JSON.stringify(payload) }
+    );
+    return res.data;
+  }
+
+  public async publishMaterial(materialId: number): Promise<BackendMaterial> {
+    const res = await this.request<{ data: BackendMaterial }>(
+      `/api/v1/materials/${materialId}/publish`,
+      { method: 'POST' }
+    );
+    return res.data;
+  }
+
+  public async discardMaterial(materialId: number): Promise<void> {
+    await this.request(`/api/v1/materials/${materialId}`, { method: 'DELETE' });
+  }
+
+  public async uploadMaterialFiles(materialId: number, files: File[]): Promise<BackendMaterialFile[]> {
+    const form = new FormData();
+    files.forEach((file) => form.append('files', file));
+    const res = await this.request<{ data: BackendMaterialFile[] }>(
+      `/api/v1/materials/${materialId}/files`,
+      { method: 'POST', body: form }
+    );
+    return res.data;
+  }
+
+  public async deleteMaterialFile(materialId: number, fileId: number): Promise<void> {
+    await this.request(`/api/v1/materials/${materialId}/files/${fileId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  public async getMaterialFileUrl(
+    materialId: number,
+    fileId: number,
+    download = false,
+  ): Promise<BackendSignedFileUrl> {
+    const query = download ? '?download=true' : '';
+    const res = await this.request<{ data: BackendSignedFileUrl }>(
+      `/api/v1/materials/${materialId}/files/${fileId}/url${query}`,
+      { bypassCache: true }
+    );
+    return res.data;
+  }
+
+  public async downloadMaterialFile(materialId: number, fileId: number): Promise<Blob> {
+    return this.requestBlob(`/api/v1/materials/${materialId}/files/${fileId}/download`);
   }
 
   public async listCourseAssignmentsPage(

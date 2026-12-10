@@ -82,6 +82,9 @@ const mapBackendAnnouncement = (item: BackendAnnouncement, courseCode: string): 
   authorAvatar: getInitials(item.author_email?.split('@')[0] || 'Teacher'),
   title: item.title,
   content: item.content,
+  materialId: item.material_id ?? null,
+  materialTitle: item.material_title ?? null,
+  materialFiles: item.material_files ?? [],
   attachmentTag: '',
   streamedToDiscord: false,
   createdAt: item.created_at ? new Date(item.created_at).toLocaleString() : '',
@@ -215,6 +218,10 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
       setDataError(error instanceof Error ? error.message : 'Unable to load coursework');
     }
   }, [course.courseId]);
+
+  const refreshStreamForMaterials = useCallback(() => {
+    void loadAnnouncementsPage(0, false, true);
+  }, [loadAnnouncementsPage]);
 
   const refreshGradebook = useCallback(async (bypassCache = false) => {
     if (!course.courseId) return;
@@ -1019,8 +1026,10 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
               dataError={dataError}
               isLearner={isLearner}
               canManage={isCourseTeacher}
+              topics={topics}
               readOnly={isArchived}
               onRefresh={refreshAssignments}
+              onMaterialsChanged={refreshStreamForMaterials}
             />
           </Suspense>
         )}

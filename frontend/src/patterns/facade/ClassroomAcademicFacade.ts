@@ -23,6 +23,15 @@ export interface CourseAnnouncement {
   authorAvatar: string;
   title: string;
   content: string;
+  materialId?: number | null;
+  materialTitle?: string | null;
+  materialFiles?: Array<{
+    file_id: number;
+    file_name: string;
+    file_size: number;
+    mime_type: string;
+    uploaded_at?: string;
+  }>;
   attachmentTag: string;
   streamedToDiscord: boolean;
   createdAt: string;
