@@ -289,6 +289,8 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
       <Suspense fallback={<PageSkeleton title={selectedCourse.code} />}>
         <CourseDetailView
           course={selectedCourse}
+          onArchiveCourse={handleArchiveCourse}
+          onUnarchiveCourse={handleUnarchiveCourse}
           onBack={() => {
             onSelectCode(null);
             refreshCourses();
@@ -576,22 +578,6 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
                           <span className="num" style={{ color: course.isActive ? 'var(--success, #2f7d32)' : 'var(--muted)' }}>
                             {course.isActive ? 'Active' : 'Archived'}
                           </span>
-                          {course.courseId && session && facade.isTeacherCreator(course, session) && (
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (course.isActive) void handleArchiveCourse(course);
-                                else void handleUnarchiveCourse(course);
-                              }}
-                            >
-                              {course.isActive
-                                ? <Archive size={13} aria-hidden="true" />
-                                : <ArchiveRestore size={13} aria-hidden="true" />}
-                              <span>{course.isActive ? 'Archive Course' : 'Restore Course'}</span>
-                            </button>
-                          )}
                           <span className="course-foot-open" aria-hidden="true">
                             <span>Open</span>
                             <ArrowRight size={13} />

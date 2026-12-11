@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState, useTransition } from 'react';
 import {
-  ArrowLeft, Copy, Check,
+  Archive, ArchiveRestore, ArrowLeft, Copy, Check, MoreVertical,
   CheckCircle2, Circle, Plus,
   UserPlus, Lock, Sliders, Search,
 } from 'lucide-react';
@@ -52,11 +52,13 @@ const AddTopicModal = lazy(() =>
 
 interface Props {
   course: CourseBlueprint;
+  onArchiveCourse: (course: CourseBlueprint) => Promise<void>;
+  onUnarchiveCourse: (course: CourseBlueprint) => Promise<void>;
   onBack: () => void;
   onCourseUpdated: (course: CourseBlueprint) => void;
 }
 
-type CourseTab = 'stream' | 'classwork' | 'syllabus' | 'attendance' | 'grades' | 'people' | 'aistudio';
+type CourseTab = 'stream' | 'classwork' | 'syllabus' | 'attendance' | 'grades' | 'people';
 
 const COURSE_TABS: Array<{ id: CourseTab; label: string }> = [
   { id: 'stream', label: 'Stream' },
@@ -65,7 +67,6 @@ const COURSE_TABS: Array<{ id: CourseTab; label: string }> = [
   { id: 'attendance', label: 'Attendance' },
   { id: 'grades', label: 'Gradebook' },
   { id: 'people', label: 'People' },
-  { id: 'aistudio', label: 'AI studio' },
 ];
 
 const ATTENDANCE_MINIMUM = 75;
@@ -91,7 +92,7 @@ const mapBackendAnnouncement = (item: BackendAnnouncement, courseCode: string): 
   likes: 0,
 });
 
-export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpdated }) => {
+export const CourseDetailView: React.FC<Props> = ({ course, onArchiveCourse, onUnarchiveCourse, onBack, onCourseUpdated }) => {
   const { session, setViolation } = useAuth();
   const facade = ClassroomAcademicFacade.getInstance();
   const isTeacher = session?.role === 'teacher';
@@ -751,6 +752,40 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
                 <span>Join course</span>
               </button>
             ) : null}
+            {isCourseTeacher && course.courseId && (
+              <details className="course-options">
+                <summary className="btn btn-ghost btn-sm btn-icon" aria-label="Course options" title="Course options">
+                  <MoreVertical size={18} aria-hidden="true" />
+                </summary>
+                <div className="course-options-menu">
+                  {isArchived ? (
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.currentTarget.closest('details')?.removeAttribute('open');
+                        void onUnarchiveCourse(course);
+                      }}
+                    >
+                      <ArchiveRestore size={16} aria-hidden="true" />
+                      <span>Restore course</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.currentTarget.closest('details')?.removeAttribute('open');
+                        if (window.confirm(`Archive “${cleanTitle}”? Students will keep access to its materials, but the course will become read-only.`)) {
+                          void onArchiveCourse(course);
+                        }
+                      }}
+                    >
+                      <Archive size={16} aria-hidden="true" />
+                      <span>Archive course</span>
+                    </button>
+                  )}
+                </div>
+              </details>
+            )}
           </div>
         </div>
 
@@ -1037,6 +1072,16 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
         {/* TAB 3: SYLLABUS COVERAGE */}
         {activeTab === 'syllabus' && (
           <div className="stack stack-compact">
+            <Suspense fallback={<ListRowsSkeleton rows={2} />}>
+              <CourseAIStudioTab
+                course={course}
+                session={session}
+                isTeacher={canManageCourse}
+                topics={topics}
+                onTopicCreated={handleTopicCreated}
+                onViolation={setViolation}
+              />
+            </Suspense>
             <section className="panel panel-compact" aria-labelledby="topics-title">
               <div className="panel-head" style={{ alignItems: 'center', marginBottom: '12px' }}>
                 <div>
@@ -1737,19 +1782,6 @@ export const CourseDetailView: React.FC<Props> = ({ course, onBack, onCourseUpda
           </div>
         )}
 
-        {/* TAB 7: AI STUDIO (LAZY-LOADED) */}
-        {activeTab === 'aistudio' && (
-          <Suspense fallback={<ListRowsSkeleton rows={3} />}>
-            <CourseAIStudioTab
-              course={course}
-              session={session}
-              isTeacher={isTeacher && !isArchived}
-              canPostAnnouncement={canPostAnnouncement}
-              onViolation={setViolation}
-              onAnnouncementCreated={handleAnnouncementCreated}
-            />
-          </Suspense>
-        )}
       </div>
 
       {isJoinOpen && (

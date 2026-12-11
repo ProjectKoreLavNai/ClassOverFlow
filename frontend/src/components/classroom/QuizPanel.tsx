@@ -643,7 +643,7 @@ export const QuizPanel: React.FC<Props> = ({
                 Streamed MCQ quizzes
               </h2>
               <p className="page-sub">
-                {publishedQuizzes.length} {publishedQuizzes.length === 1 ? 'quiz' : 'quizzes'} in Classwork · answer script visible only in AI Studio
+                {publishedQuizzes.length} {publishedQuizzes.length === 1 ? 'quiz' : 'quizzes'} in Classwork · answer keys are teacher-only
               </p>
             </div>
           </div>
@@ -921,7 +921,7 @@ export const QuizPanel: React.FC<Props> = ({
       <div className="quiz-header">
         <div>
           <h2 id="course-quizzes-title" className="panel-title" style={{ fontSize: '1.25rem', marginBottom: '2px' }}>
-            MCQ quiz studio
+            Quiz authoring
           </h2>
           <p className="panel-note">{studioSummary}</p>
         </div>
