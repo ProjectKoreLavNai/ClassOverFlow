@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Download, Eye, ExternalLink, FileText, Pencil, Send, Trash2 } from 'lucide-react';
+import { ChevronRight, Download, Eye, ExternalLink, FileText, Pencil, Send, Trash2, X } from 'lucide-react';
 import type { CourseAnnouncement } from '../../patterns/facade/ClassroomAcademicFacade';
 import api, { type BackendComment } from '../../services/api';
 import type { IUserSession } from '../../types/auth';
@@ -36,6 +36,7 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
   onCommentDeleted,
 }) => {
   const announcementId = Number(item.id);
+  const [isDetailOpen, setIsDetailOpen] = useState(false);
   const [isEditingAnnouncement, setIsEditingAnnouncement] = useState(false);
   const [editTitle, setEditTitle] = useState(item.title);
   const [editContent, setEditContent] = useState(item.content);
@@ -191,7 +192,48 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
     : comments;
 
   return (
-    <article className="panel panel-compact perf-card">
+    <>
+      <article className="panel announcement-preview">
+        <button
+          type="button"
+          className="announcement-preview-main"
+          aria-haspopup="dialog"
+          aria-label={`Open ${item.materialId != null ? 'material' : 'announcement'}: ${item.title}`}
+          onClick={() => setIsDetailOpen(true)}
+        >
+          <span className={`announcement-preview-mark ${item.materialId != null ? 'is-material' : ''}`} aria-hidden="true">
+            <FileText size={19} />
+          </span>
+          <span className="announcement-preview-copy">
+            <span className="announcement-preview-byline">{item.authorName} · {item.createdAt}</span>
+            <strong>{item.materialId != null ? 'Posted a new material' : 'Posted an announcement'}: {item.title}</strong>
+            <span className="announcement-preview-excerpt">{item.content}</span>
+          </span>
+          <ChevronRight className="announcement-preview-arrow" size={18} aria-hidden="true" />
+        </button>
+        {(comments.length > 0 || canComment) && (
+          <button type="button" className="announcement-preview-comments" onClick={() => setIsDetailOpen(true)}>
+            {comments.length > 0 ? `${comments.length} class ${comments.length === 1 ? 'comment' : 'comments'}` : 'Add class comment'}
+          </button>
+        )}
+      </article>
+
+      {isDetailOpen && (
+        <div className="modal-overlay" onClick={() => setIsDetailOpen(false)}>
+          <section
+            className="modal announcement-detail-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Details for ${item.title}`}
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') setIsDetailOpen(false);
+            }}
+          >
+            <button type="button" className="btn btn-ghost btn-sm btn-icon modal-close" aria-label="Close details" onClick={() => setIsDetailOpen(false)}>
+              <X size={18} aria-hidden="true" />
+            </button>
+            <article className="panel panel-compact perf-card">
       <div className="post-head">
         <div className="post-author">
           <span className="avatar" style={{ backgroundColor: getPersonTint(item.authorName) }} aria-hidden="true">
@@ -274,7 +316,7 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
         </form>
       ) : (
         <>
-          <h3 className="post-title">{item.title}</h3>
+          <h3 className="post-title" id={`announcement-detail-${item.id}`}>{item.title}</h3>
           <p className="post-body">{item.content}</p>
           {item.materialId != null && item.materialFiles && item.materialFiles.length > 0 && (
             <ul className="file-rows material-announcement-files">
@@ -479,6 +521,10 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
           </p>
         )}
       </section>
-    </article>
+            </article>
+          </section>
+        </div>
+      )}
+    </>
   );
 });

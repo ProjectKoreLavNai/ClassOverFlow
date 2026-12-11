@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronDown, Download, Eye, FileText, Link2, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Download, Eye, FileText, Link2, Pencil, Plus, Trash2, X } from 'lucide-react';
 import api, {
   type BackendMaterial,
   type BackendMaterialFile,
@@ -68,17 +68,13 @@ export const MaterialsPanel: React.FC<Props> = ({
   const [form, setForm] = useState<MaterialForm>(EMPTY_FORM);
   const [stagedFiles, setStagedFiles] = useState<File[]>([]);
   const [fileError, setFileError] = useState<string | null>(null);
+  const [selectedMaterialId, setSelectedMaterialId] = useState<number | null>(null);
   const [preview, setPreview] = useState<{
     fileName: string;
     blob: Blob;
     onDownload: () => void;
   } | null>(null);
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<BackendMaterialType, boolean>>({
-    LECTURE_SLIDES: false,
-    BOOKS: false,
-    COURSE_OUTLINE: false,
-    RESOURCES: false,
-  });
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
 
   const refresh = useCallback(async (bypassCache = false) => {
     if (!courseId) return;
@@ -102,6 +98,30 @@ export const MaterialsPanel: React.FC<Props> = ({
     () => [...topics].sort((a, b) => a.sequence_no - b.sequence_no),
     [topics]
   );
+
+  const materialGroups = useMemo(() => {
+    const groups = orderedTopics.map((topic) => ({
+      id: String(topic.topic_id),
+      label: topic.topic_name,
+      items: materials.filter((material) => material.topic_id === topic.topic_id),
+    }));
+    const knownTopicIds = new Set(orderedTopics.map((topic) => topic.topic_id));
+    const additionalTopicIds = [...new Set(materials
+      .map((material) => material.topic_id)
+      .filter((topicId): topicId is number => topicId !== null && !knownTopicIds.has(topicId)))];
+    additionalTopicIds.forEach((topicId) => {
+      const items = materials.filter((material) => material.topic_id === topicId);
+      groups.push({
+        id: String(topicId),
+        label: items[0]?.topic_name || 'Other topic',
+        items,
+      });
+    });
+    const ungrouped = materials.filter((material) => material.topic_id === null);
+    if (ungrouped.length) groups.unshift({ id: 'no-topic', label: 'No topic', items: ungrouped });
+    return groups.filter((group) => group.items.length > 0);
+  }, [materials, orderedTopics]);
+  const selectedMaterial = materials.find((material) => material.material_id === selectedMaterialId) ?? null;
 
   const resetComposer = () => {
     setComposerOpen(false);
@@ -424,69 +444,106 @@ export const MaterialsPanel: React.FC<Props> = ({
         </section>
       ) : (
         <div className="material-groups">
-          {MATERIAL_TYPES.map(({ value, label }) => {
-            const group = materials.filter((material) => material.material_type === value);
-            if (group.length === 0) return null;
-            const collapsed = collapsedGroups[value];
+          {materialGroups.map((group) => {
+            const collapsed = collapsedGroups[group.id] ?? false;
             return (
-              <section className="panel material-group" key={value} aria-labelledby={`material-group-${value}`}>
+              <section className="panel material-group" key={group.id} aria-labelledby={`material-group-${group.id}`}>
                 <button
                   type="button"
                   className="material-group-head"
                   aria-expanded={!collapsed}
-                  aria-controls={`material-group-${value}-items`}
-                  onClick={() => setCollapsedGroups((current) => ({ ...current, [value]: !current[value] }))}
+                  aria-controls={`material-group-${group.id}-items`}
+                  onClick={() => setCollapsedGroups((current) => ({ ...current, [group.id]: !current[group.id] }))}
                 >
-                  <span id={`material-group-${value}`}>{label}</span>
+                  <span id={`material-group-${group.id}`}>{group.label}</span>
+                  <span className="material-group-count">{group.items.length}</span>
                   <ChevronDown size={18} aria-hidden="true" data-open={!collapsed || undefined} />
                 </button>
                 {!collapsed && (
-                  <ul className="material-group-items" id={`material-group-${value}-items`}>
-                    {group.map((material) => {
-                      const busy = busyId === material.material_id;
+                  <ul className="material-group-items" id={`material-group-${group.id}-items`}>
+                    {group.items.map((material) => {
                       return (
                         <li
                           key={material.material_id}
                           id={`material-${material.material_id}`}
                           className="material-group-row"
                         >
-                          <div className="material-row-main">
-                            <FileText size={18} aria-hidden="true" className="file-row-icon" />
-                            <div className="material-row-copy">
+                          <button
+                            type="button"
+                            className="material-preview"
+                            aria-haspopup="dialog"
+                            aria-label={`Open material: ${material.title}`}
+                            onClick={() => setSelectedMaterialId(material.material_id)}
+                          >
+                            <span className="material-preview-mark" aria-hidden="true"><FileText size={18} /></span>
+                            <span className="material-preview-copy">
                               <strong>{material.title}</strong>
                               <span className="row-meta">
-                                {material.topic_name ? `${material.topic_name} · ` : ''}
+                                {MATERIAL_TYPES.find((type) => type.value === material.material_type)?.label ?? 'Material'} ·{' '}
                                 {material.status === 'DRAFT'
                                   ? 'Draft'
-                                  : `Published ${material.published_at ? new Date(material.published_at).toLocaleDateString() : ''}`}
+                                  : `Posted ${material.published_at ? new Date(material.published_at).toLocaleDateString() : ''}`}
                               </span>
-                              {material.description && <p>{material.description}</p>}
-                            </div>
-                            {canManage && !readOnly && (
-                              <button
-                                type="button"
-                                className="btn btn-ghost btn-sm"
-                                disabled={busy}
-                                onClick={() => beginEdit(material)}
-                              >
-                                <Pencil size={14} aria-hidden="true" />
-                                Edit
-                              </button>
-                            )}
-                          </div>
-                          {material.material_type === 'RESOURCES' && material.external_url && (
-                            <a className="file-row file-link material-link" href={material.external_url} target="_blank" rel="noreferrer">
-                              <Link2 size={14} aria-hidden="true" />
-                              <span className="file-row-name truncate">{material.external_url}</span>
-                            </a>
-                          )}
-                          {material.files.map((file) => (
-                            <div className="file-link-actions material-file-row" key={file.file_id}>
+                              {material.description && <span className="material-preview-excerpt">{material.description}</span>}
+                              {(material.files.length > 0 || material.external_url) && (
+                                <span className="material-preview-attachments">
+                                  {material.files.length > 0 && `${material.files.length} ${material.files.length === 1 ? 'attachment' : 'attachments'}`}
+                                  {material.files.length > 0 && material.external_url && ' · '}
+                                  {material.external_url && 'Link included'}
+                                </span>
+                              )}
+                            </span>
+                            <ChevronRight className="material-preview-arrow" size={18} aria-hidden="true" />
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+            );
+          })}
+        </div>
+      )}
+
+      {selectedMaterial && (
+        <div className="modal-overlay" onClick={() => setSelectedMaterialId(null)}>
+          <section
+            className="modal material-detail-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={`material-detail-${selectedMaterial.material_id}`}
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') setSelectedMaterialId(null);
+            }}
+          >
+            <button type="button" className="btn btn-ghost btn-sm btn-icon modal-close" aria-label="Close material details" onClick={() => setSelectedMaterialId(null)}>
+              <X size={18} aria-hidden="true" />
+            </button>
+            <h2 className="modal-title" id={`material-detail-${selectedMaterial.material_id}`}>{selectedMaterial.title}</h2>
+            <p className="modal-desc">
+              {MATERIAL_TYPES.find((type) => type.value === selectedMaterial.material_type)?.label ?? 'Material'}
+              {' · '}{selectedMaterial.status === 'DRAFT' ? 'Draft' : `Posted ${selectedMaterial.published_at ? new Date(selectedMaterial.published_at).toLocaleDateString() : ''}`}
+            </p>
+            {selectedMaterial.description && <p className="material-detail-description">{selectedMaterial.description}</p>}
+            {selectedMaterial.material_type === 'RESOURCES' && selectedMaterial.external_url && (
+              <a className="file-row file-link material-link" href={selectedMaterial.external_url} target="_blank" rel="noreferrer">
+                <Link2 size={14} aria-hidden="true" />
+                <span className="file-row-name truncate">{selectedMaterial.external_url}</span>
+              </a>
+            )}
+            {selectedMaterial.files.length > 0 && (
+              <section className="material-detail-files" aria-label="Attached files">
+                <h3 className="block-title">Attachments</h3>
+                <ul className="file-rows">
+                  {selectedMaterial.files.map((file) => (
+                    <li className="file-link-actions" key={file.file_id}>
                               <button
                                 type="button"
                                 className="file-row file-link"
-                                disabled={busy}
-                                onClick={() => void openFile(material, file)}
+                                disabled={busyId === selectedMaterial.material_id}
+                                onClick={() => void openFile(selectedMaterial, file)}
                                 aria-label={`Preview ${file.file_name}, ${formatBytes(file.file_size)}`}
                               >
                                 <FileText size={16} aria-hidden="true" />
@@ -498,43 +555,50 @@ export const MaterialsPanel: React.FC<Props> = ({
                                 type="button"
                                 className="btn btn-ghost btn-sm btn-icon"
                                 aria-label={`Download ${file.file_name}`}
-                                disabled={busy}
-                                onClick={() => void openFile(material, file, true)}
+                                disabled={busyId === selectedMaterial.material_id}
+                                onClick={() => void openFile(selectedMaterial, file, true)}
                               >
                                 <Download size={16} aria-hidden="true" />
                               </button>
                               {canManage && !readOnly && (
-                                  <button
-                                    type="button"
-                                    className="btn btn-ghost btn-sm btn-icon"
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-sm btn-icon"
                                   aria-label={`Delete ${file.file_name}`}
-                                  disabled={busy}
-                                  onClick={() => void removeFile(material, file)}
+                                  disabled={busyId === selectedMaterial.material_id}
+                                  onClick={() => void removeFile(selectedMaterial, file)}
                                 >
                                   <Trash2 size={15} aria-hidden="true" />
                                 </button>
                               )}
-                            </div>
-                          ))}
-                          {canManage && !readOnly && material.status === 'DRAFT' && (
-                            <div className="modal-actions material-actions">
-                              <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void discard(material)}>
-                                <Trash2 size={14} aria-hidden="true" />
-                                Discard draft
-                              </button>
-                              <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => void publish(material.material_id)}>
-                                Publish
-                              </button>
-                            </div>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
+                    </li>
+                  ))}
+                </ul>
               </section>
-            );
-          })}
+            )}
+            <div className="modal-actions material-detail-actions">
+              {canManage && !readOnly && (
+                <>
+                  <button type="button" className="btn btn-secondary btn-sm" disabled={busyId === selectedMaterial.material_id} onClick={() => {
+                    beginEdit(selectedMaterial);
+                    setSelectedMaterialId(null);
+                  }}>
+                    <Pencil size={14} aria-hidden="true" /> Edit
+                  </button>
+                  {selectedMaterial.status === 'DRAFT' && (
+                    <>
+                      <button type="button" className="btn btn-ghost btn-sm" disabled={busyId === selectedMaterial.material_id} onClick={() => void discard(selectedMaterial)}>
+                        <Trash2 size={14} aria-hidden="true" /> Discard draft
+                      </button>
+                      <button type="button" className="btn btn-primary btn-sm" disabled={busyId === selectedMaterial.material_id} onClick={() => void publish(selectedMaterial.material_id)}>
+                        Publish
+                      </button>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          </section>
         </div>
       )}
       {preview && <FilePreview {...preview} onClose={() => setPreview(null)} />}

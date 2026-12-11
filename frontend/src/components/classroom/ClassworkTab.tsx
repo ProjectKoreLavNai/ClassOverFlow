@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Download, Eye, FileText, Paperclip, Pencil, Plus, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, ClipboardList, Download, Eye, FileText, Paperclip, Pencil, Plus, X } from 'lucide-react';
 import api, {
   type BackendAssignment,
   type BackendAssignmentFile,
@@ -302,6 +302,11 @@ export const ClassworkTab: React.FC<Props> = ({
   const [rosterOpen, setRosterOpen] = useState<Record<number, boolean>>({});
   const [rosterVisibleCount, setRosterVisibleCount] = useState<Record<number, number>>({});
   const [visibleAssignmentsCount, setVisibleAssignmentsCount] = useState<number>(ASSIGNMENTS_PAGE_SIZE);
+  const [collapsedAssignmentGroups, setCollapsedAssignmentGroups] = useState<Record<'current' | 'past', boolean>>({
+    current: false,
+    past: false,
+  });
+  const [selectedAssignmentId, setSelectedAssignmentId] = useState<number | null>(null);
   const [gradeMarks, setGradeMarks] = useState<Record<number, string>>({});
   const [gradeFeedback, setGradeFeedback] = useState<Record<number, string>>({});
   const [overrideChecks, setOverrideChecks] = useState<Record<number, boolean>>({});
@@ -750,6 +755,18 @@ export const ClassworkTab: React.FC<Props> = ({
     };
   }, [assignments, canManage, clock, submissionsById, visibleAssignmentsCount]);
 
+  const assignmentGroups = useMemo(() => {
+    const groups = [
+      { id: 'current' as const, label: 'Current classwork', items: [] as BackendAssignment[] },
+      { id: 'past' as const, label: 'Past due', items: [] as BackendAssignment[] },
+    ];
+    visibleAssignments.forEach((assignment) => {
+      const isPast = Boolean(assignment.deadline && Date.parse(assignment.deadline) < clock);
+      groups[isPast ? 1 : 0].items.push(assignment);
+    });
+    return groups.filter((group) => group.items.length > 0);
+  }, [clock, visibleAssignments]);
+
   const renderFeedback = (key: number) => {
     const item = feedback[key];
     if (!item) return null;
@@ -923,8 +940,26 @@ export const ClassworkTab: React.FC<Props> = ({
           )}
         </section>
       ) : (
-        <ol className="assignment-list" aria-label="Assignments">
-          {visibleAssignments.map((item) => {
+        <div className="assignment-groups" role="group" aria-label="Assignments">
+          {assignmentGroups.map((group) => (
+            <section className="assignment-group" key={group.id} aria-labelledby={`assignment-group-${group.id}`}>
+              <button
+                className="assignment-group-head"
+                type="button"
+                aria-expanded={!collapsedAssignmentGroups[group.id]}
+                aria-controls={`assignment-list-${group.id}`}
+                onClick={() => setCollapsedAssignmentGroups((current) => ({
+                  ...current,
+                  [group.id]: !current[group.id],
+                }))}
+              >
+                <span className="assignment-group-title" id={`assignment-group-${group.id}`}>{group.label}</span>
+                <span className="assignment-group-count">{group.items.length}</span>
+                <ChevronDown size={17} aria-hidden="true" data-open={!collapsedAssignmentGroups[group.id] || undefined} />
+              </button>
+              {!collapsedAssignmentGroups[group.id] && (
+                <ol className="assignment-list" id={`assignment-list-${group.id}`}>
+          {group.items.map((item) => {
             const id = item.assignment_id;
             const accepting = isAccepting(item);
             const deadlineMs = item.deadline ? Date.parse(item.deadline) : NaN;
@@ -973,6 +1008,46 @@ export const ClassworkTab: React.FC<Props> = ({
 
             return (
               <li key={id}>
+                <button
+                  type="button"
+                  className="assignment-preview"
+                  aria-haspopup="dialog"
+                  aria-label={`Open assignment: ${item.title}`}
+                  onClick={() => setSelectedAssignmentId(id)}
+                >
+                  <span className="assignment-preview-mark" aria-hidden="true"><ClipboardList size={18} /></span>
+                  <span className="assignment-preview-copy">
+                    <span className="assignment-preview-title">
+                      <strong>{item.title}</strong>
+                      {pill && <span className={`pill ${pill.tone}`}>{pill.label}</span>}
+                    </span>
+                    <span className="assignment-preview-meta">
+                      {item.deadline ? `Due ${formatDue(item.deadline)}` : 'No due date'} · {item.total_marks} points
+                      {item.deadline && ` · ${isPast ? `Closed ${formatRelative(item.deadline, clock)}` : formatRelative(item.deadline, clock)}`}
+                    </span>
+                    {canManage && hasSummaryOrRows && (
+                      <span className="assignment-preview-meta">
+                        {toGrade} to grade · {graded} graded · {missing} not turned in
+                      </span>
+                    )}
+                  </span>
+                  <ChevronRight className="assignment-preview-arrow" size={18} aria-hidden="true" />
+                </button>
+                {selectedAssignmentId === id && (
+                  <div className="modal-overlay" onClick={() => setSelectedAssignmentId(null)}>
+                    <section
+                      className="modal assignment-detail-modal"
+                      role="dialog"
+                      aria-modal="true"
+                      aria-labelledby={`assignment-${id}-title`}
+                      onClick={(event) => event.stopPropagation()}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Escape') setSelectedAssignmentId(null);
+                      }}
+                    >
+                      <button type="button" className="btn btn-ghost btn-sm btn-icon modal-close" aria-label="Close assignment details" onClick={() => setSelectedAssignmentId(null)}>
+                        <X size={18} aria-hidden="true" />
+                      </button>
                 <article className="panel assignment" aria-labelledby={`assignment-${id}-title`}>
                   <header className="assignment-head">
                     <div className="assignment-head-main">
@@ -1502,10 +1577,17 @@ export const ClassworkTab: React.FC<Props> = ({
                     </section>
                   )}
                 </article>
+                    </section>
+                  </div>
+                )}
               </li>
             );
           })}
-        </ol>
+                </ol>
+              )}
+            </section>
+          ))}
+        </div>
       )}
 
       {assignments.length > visibleAssignmentsCount && (
