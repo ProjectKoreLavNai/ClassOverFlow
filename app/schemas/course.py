@@ -60,3 +60,7 @@ class CourseUpdate(BaseModel):
 
 class MembershipCreate(BaseModel):
     class_code: str = Field(..., min_length=1, max_length=30, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class CourseRepresentativeUpdate(BaseModel):
+    student_id: Optional[int] = Field(..., gt=0)

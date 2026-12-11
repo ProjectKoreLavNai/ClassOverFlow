@@ -245,7 +245,7 @@ def get_notification_dispatcher() -> NotificationDispatcher:
 class StreamingService:
     @staticmethod
     def _require_student_or_cr(user: dict) -> int:
-        if user.get("role") not in ("student", "cr"):
+        if user.get("role") != "student":
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Only students and CRs can configure personal streaming platforms",
@@ -602,21 +602,18 @@ class StreamingService:
         session: AsyncSession | None = None,
         dispatcher: NotificationDispatcher | None = None,
     ) -> CRBroadcastResponse:
-        if user.get("role") != "cr":
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only Class Representatives (CR) can broadcast notices",
-            )
         course = await CourseService.require_course_access(
             course_id, user, session, for_write=True
         )
         if session is not None:
-            is_cr = await StreamingRepository(session).is_student_cr(int(user["user_id"]))
+            is_cr = await StreamingRepository(session).is_course_cr(course_id, int(user["user_id"]))
             if not is_cr:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Verified CR status is required to broadcast notices",
+                    detail="You must be appointed CR for this course to broadcast notices",
                 )
+        elif InMemoryStore.course_representatives.get(course_id) != user.get("email"):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You must be appointed CR for this course to broadcast notices")
 
         course_code = course.get("course_code") or f"COURSE-{course_id}"
         course_name = course.get("course_name") or course_code

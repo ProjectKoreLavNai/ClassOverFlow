@@ -60,7 +60,7 @@ class AnnouncementCommentService:
                 announcement["course_id"], user, session, for_write=True
             )
             comments = AnnouncementCommentRepository(session)
-            is_enrolled = user["role"] in ("student", "cr") or await comments.is_enrolled(
+            is_enrolled = user["role"] == "student" or await comments.is_enrolled(
                 announcement["course_id"],
                 user["user_id"],
             )
@@ -198,7 +198,7 @@ class AnnouncementCommentService:
                     or course.get("teacher_email") == user["email"]
                 )
             )
-            or (user["role"] in ("student", "cr") and is_enrolled)
+            or (user["role"] == "student" and is_enrolled)
         )
 
     @staticmethod

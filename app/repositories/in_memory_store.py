@@ -15,6 +15,7 @@ class InMemoryStore:
     announcements: dict[int, dict[str, Any]] = {}
     announcement_comments: dict[int, dict[str, Any]] = {}
     memberships: set[tuple[int, str]] = set()
+    course_representatives: dict[int, str] = {}
     hidden_courses: set[tuple[int, str]] = set()
     polls: dict[int, dict[str, Any]] = {}
     poll_votes: dict[tuple[int, int], int] = {}
@@ -29,6 +30,7 @@ class InMemoryStore:
         cls.announcements.clear()
         cls.announcement_comments.clear()
         cls.memberships.clear()
+        cls.course_representatives.clear()
         cls.hidden_courses.clear()
         cls.polls.clear()
         cls.poll_votes.clear()
@@ -60,7 +62,7 @@ class InMemoryStore:
                 "username": "daemoncr",
                 "email": "daemon.cr@university.edu",
                 "password": default_password,
-                "role": "cr",
+                "role": "student",
                 "phone": "+8801811556677",
             },
             "ayanokoji.student@university.edu": {
@@ -132,6 +134,7 @@ class InMemoryStore:
             (3, "daemon.cr@university.edu"),
             (4, "daemon.cr@university.edu"),
         }
+        cls.course_representatives = {1: "daemon.cr@university.edu"}
 
         # Announcements
         cls.announcements = {

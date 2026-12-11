@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user, require_roles
 from app.db.database import get_db_with_user_context
-from app.schemas.course import CourseCreate, CourseUpdate, MembershipCreate
+from app.schemas.course import CourseCreate, CourseRepresentativeUpdate, CourseUpdate, MembershipCreate
 from app.services.course_service import CourseService
 
 router = APIRouter(prefix="/api/v1", tags=["Courses"])
@@ -86,7 +86,7 @@ async def unarchive_course(
 @router.post("/courses/{course_id}/hide")
 async def hide_course(
     course_id: int,
-    user: dict = Depends(require_roles("student", "cr")),
+    user: dict = Depends(require_roles("student")),
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
     return {"data": await CourseService.hide_course(course_id, user, session)}
@@ -95,7 +95,7 @@ async def hide_course(
 @router.post("/courses/{course_id}/unhide")
 async def unhide_course(
     course_id: int,
-    user: dict = Depends(require_roles("student", "cr")),
+    user: dict = Depends(require_roles("student")),
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
     return {"data": await CourseService.unhide_course(course_id, user, session)}
@@ -104,7 +104,7 @@ async def unhide_course(
 @router.delete("/courses/{course_id}/membership", status_code=204)
 async def leave_course(
     course_id: int,
-    user: dict = Depends(require_roles("student", "cr")),
+    user: dict = Depends(require_roles("student")),
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
     await CourseService.leave_course(course_id, user, session)
@@ -127,6 +127,16 @@ async def list_course_members(
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
     return {"data": await CourseService.list_members(course_id, user, session)}
+
+
+@router.put("/courses/{course_id}/representative")
+async def appoint_course_representative(
+    course_id: int,
+    payload: CourseRepresentativeUpdate,
+    user: dict = Depends(require_roles("teacher")),
+    session: AsyncSession | None = Depends(get_db_with_user_context),
+):
+    return {"data": await CourseService.set_course_representative(course_id, payload.student_id, user, session)}
 
 
 @router.get("/courses/{course_id}/upcoming")

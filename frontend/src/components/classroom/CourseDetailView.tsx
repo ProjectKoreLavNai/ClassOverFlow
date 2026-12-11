@@ -142,6 +142,8 @@ export const CourseDetailView: React.FC<Props> = ({ course, onArchiveCourse, onU
   const [enrolledMembers, setEnrolledMembers] = useState<EnrolledStudent[]>(() => course.enrolledStudents ?? []);
   const [isLoadingMembers, setIsLoadingMembers] = useState(false);
   const [membersError, setMembersError] = useState<string | null>(null);
+  const [crUpdateStudentId, setCrUpdateStudentId] = useState<number | null>(null);
+  const [crAssignmentFeedback, setCrAssignmentFeedback] = useState<string | null>(null);
   const [peopleSearch, setPeopleSearch] = useState('');
   const [peopleVisibleCount, setPeopleVisibleCount] = useState(STUDENTS_PAGE_SIZE);
 
@@ -162,7 +164,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onArchiveCourse, onU
   const [togglingTopicId, setTogglingTopicId] = useState<number | null>(null);
   const [syllabusError, setSyllabusError] = useState<string | null>(null);
 
-  const isLearner = session?.role === 'student' || session?.role === 'cr';
+  const isLearner = session?.role === 'student';
   const isEnrolled = isLearner
     ? Boolean(course.courseId)
     : session ? facade.isStudentEnrolled(course.code, session.email) : false;
@@ -172,6 +174,22 @@ export const CourseDetailView: React.FC<Props> = ({ course, onArchiveCourse, onU
   const canManageCourse = isCourseTeacher && !isArchived;
   const canPostAnnouncement = canManageCourse;
   const canComment = Boolean(session && !isArchived && (isLearner ? isEnrolled : isCourseTeacher));
+
+  const handleCourseRepresentativeChange = async (studentId: number | null) => {
+    if (!course.courseId) return;
+    setCrUpdateStudentId(studentId ?? -1);
+    setCrAssignmentFeedback(null);
+    try {
+      const representative = await api.setCourseRepresentative(course.courseId, studentId);
+      const members = await facade.loadCourseMembers(course.courseId, true);
+      setEnrolledMembers(members);
+      setCrAssignmentFeedback(representative ? `${representative.full_name} is the CR for this course.` : 'Course CR appointment removed.');
+    } catch (error) {
+      setCrAssignmentFeedback(error instanceof Error ? error.message : 'Unable to update course CR.');
+    } finally {
+      setCrUpdateStudentId(null);
+    }
+  };
 
   // Targeted data loaders — each section refreshes independently without refetching everything else.
   const loadAnnouncementsPage = useCallback(async (offset = 0, append = false, bypassCache = false) => {
@@ -1702,8 +1720,14 @@ export const CourseDetailView: React.FC<Props> = ({ course, onArchiveCourse, onU
                       : `${Math.max(course.studentsCount, enrolledMembers.length)} enrolled`}
                 </span>
               </div>
+              {canManageCourse && (
+                <p className="panel-note" style={{ margin: '0 0 10px' }}>
+                  Appoint one enrolled student as this course’s CR. The appointment applies only here.
+                </p>
+              )}
 
               {membersError && <p className="notice notice-negative" role="alert" style={{ marginBottom: '12px' }}>{membersError}</p>}
+              {crAssignmentFeedback && <p className="notice" role="status" style={{ marginBottom: '12px' }}>{crAssignmentFeedback}</p>}
 
               {enrolledMembers.length > 10 && (
                 <div style={{ margin: '8px 0 12px', maxWidth: '300px' }}>
@@ -1735,7 +1759,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onArchiveCourse, onU
                   <ul className="rows rows-compact">
                     {filteredPeople.slice(0, peopleVisibleCount).map((stud) => {
                       const isCurrentUser = session?.email.toLowerCase() === stud.email.toLowerCase();
-                      const isCR = stud.email.includes('.cr@');
+                      const isCR = Boolean(stud.isCourseCr);
                       return (
                         <li key={stud.email} className="row">
                           <div className="post-author">
@@ -1752,9 +1776,16 @@ export const CourseDetailView: React.FC<Props> = ({ course, onArchiveCourse, onU
                             </div>
                           </div>
 
-                          {isCR && !isCurrentUser && (
-                            <button className="btn btn-secondary btn-sm" onClick={() => alert('Opening CR Coordination Chat')}>
-                              Message CR
+                          {canManageCourse && (
+                            <button
+                              type="button"
+                              className={isCR ? 'btn btn-secondary btn-sm' : 'btn btn-secondary btn-sm'}
+                              disabled={crUpdateStudentId !== null}
+                              onClick={() => void handleCourseRepresentativeChange(isCR ? null : Number(stud.id))}
+                            >
+                              {crUpdateStudentId === Number(stud.id) || crUpdateStudentId === -1
+                                ? 'Saving…'
+                                : isCR ? 'Remove CR' : 'Appoint CR'}
                             </button>
                           )}
                         </li>

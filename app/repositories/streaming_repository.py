@@ -141,12 +141,13 @@ class StreamingRepository:
         )
         return [dict(row) for row in result.mappings().all()]
 
-    async def is_student_cr(self, student_id: int) -> bool:
+    async def is_course_cr(self, course_id: int, student_id: int) -> bool:
         result = await self.session.execute(
-            text("SELECT COALESCE(cr_status, FALSE) FROM public.students WHERE student_id = :student_id"),
-            {"student_id": student_id},
+            text("SELECT EXISTS (SELECT 1 FROM public.course_representatives "
+                 "WHERE course_id = :course_id AND student_id = :student_id)"),
+            {"course_id": course_id, "student_id": student_id},
         )
-        return bool(result.scalar_one_or_none())
+        return bool(result.scalar_one())
 
     async def get_course_summary(self, course_id: int) -> dict | None:
         result = await self.session.execute(

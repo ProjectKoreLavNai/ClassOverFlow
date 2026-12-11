@@ -44,7 +44,7 @@ export const ProfileModal: React.FC<Props> = ({ isOpen, onClose }) => {
   }, [session, isOpen]);
 
   useEffect(() => {
-    if (!isOpen || !session || (session.role !== 'student' && session.role !== 'cr')) return;
+    if (!isOpen || !session || session.role !== 'student') return;
     let active = true;
     setLoadingPolls(true);
     api.listMyPolls(true)
@@ -99,10 +99,10 @@ export const ProfileModal: React.FC<Props> = ({ isOpen, onClose }) => {
     {
       id: 'cr_desk',
       title: 'CR desk',
-      description: 'Coordinate schedule polls and stream notices to Discord and Telegram.',
+      description: 'Available for courses where a teacher appoints you as CR.',
       icon: Megaphone,
       color: 'var(--color-info)',
-      hasAccess: session.canAccessCRDesk()
+      hasAccess: session.canAccessCRDesk() || session.role === 'student'
     },
     {
       id: 'course_creation',
@@ -309,7 +309,7 @@ export const ProfileModal: React.FC<Props> = ({ isOpen, onClose }) => {
           </div>
         )}
 
-        {(session.role === 'student' || session.role === 'cr') && (
+        {session.role === 'student' && (
           <>
             <StreamingConnectionsCard />
 

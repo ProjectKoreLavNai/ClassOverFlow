@@ -14,7 +14,6 @@ import {
 
 const ROLE_LABELS: Record<AcademicRole, string> = {
   student: 'Student',
-  cr: 'Class representative',
   teacher: 'Teacher',
   admin: 'Administrator',
 };
@@ -221,7 +220,6 @@ export const AdminUserManagement: React.FC<Props> = ({ filter, onFilterChange })
             {([
               ['', 'All'],
               ['student', 'Students'],
-              ['cr', 'CRs'],
               ['teacher', 'Teachers'],
               ['admin', 'Admins'],
             ] as Array<[AdminRoleFilter, string]>).map(([value, label]) => (
@@ -308,7 +306,6 @@ export const AdminUserManagement: React.FC<Props> = ({ filter, onFilterChange })
                       style={{ minHeight: '30px', height: '30px', padding: '0 8px', width: 'auto' }}
                     >
                       <option value="student">Student</option>
-                      <option value="cr">Class representative</option>
                       <option value="teacher">Teacher</option>
                       <option value="admin">Administrator</option>
                     </select>

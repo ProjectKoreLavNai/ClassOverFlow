@@ -59,9 +59,14 @@ class CourseService:
             serialized = CourseService._serialize(course, user)
             serialized.setdefault("is_active", course.get("is_active", True))
             serialized["is_hidden"] = (
-                user["role"] in ("student", "cr")
+                user["role"] == "student"
                 and (course["course_id"], user["email"]) in InMemoryStore.hidden_courses
             )
+            representative_email = InMemoryStore.course_representatives.get(course["course_id"])
+            representative = InMemoryStore.users.get(representative_email or "")
+            serialized["representative_name"] = representative.get("full_name") if representative else None
+            serialized["representative_student_id"] = representative.get("user_id") if representative else None
+            serialized["is_course_cr"] = representative_email == user.get("email")
             courses.append(serialized)
         return courses
 
@@ -349,7 +354,7 @@ class CourseService:
         user: dict,
         session: AsyncSession | None = None,
     ) -> dict:
-        if user["role"] not in ("student", "cr"):
+        if user["role"] != "student":
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Student access required")
         if session is not None:
             course, enrolled = await CourseRepository(session).get_by_id_with_enrollment(
@@ -381,7 +386,7 @@ class CourseService:
         user: dict,
         session: AsyncSession | None = None,
     ) -> dict:
-        if user["role"] not in ("student", "cr"):
+        if user["role"] != "student":
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Student access required")
         if session is not None:
             course, enrolled = await CourseRepository(session).get_by_id_with_enrollment(
@@ -413,7 +418,7 @@ class CourseService:
         user: dict,
         session: AsyncSession | None = None,
     ) -> None:
-        if user["role"] not in ("student", "cr"):
+        if user["role"] != "student":
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Student access required")
         if session is not None:
             repository = CourseRepository(session)
@@ -436,6 +441,8 @@ class CourseService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course membership not found")
         InMemoryStore.memberships.discard((course_id, user["email"]))
         InMemoryStore.hidden_courses.discard((course_id, user["email"]))
+        if InMemoryStore.course_representatives.get(course_id) == user["email"]:
+            InMemoryStore.course_representatives.pop(course_id, None)
 
     @staticmethod
     async def delete_course(course_id: int, user: dict, session: AsyncSession | None = None) -> None:
@@ -468,7 +475,7 @@ class CourseService:
         user: dict,
         session: AsyncSession | None = None,
     ) -> dict:
-        if user["role"] not in ("student", "cr"):
+        if user["role"] != "student":
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only students and class representatives can join courses")
         if session is not None:
             repository = CourseRepository(session)
@@ -500,7 +507,7 @@ class CourseService:
         user: dict,
         session: AsyncSession | None = None,
     ) -> dict:
-        if user["role"] not in ("student", "cr"):
+        if user["role"] != "student":
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only students and class representatives can join courses")
 
         if session is not None:
@@ -580,7 +587,7 @@ class CourseService:
         for joined_course_id, email in sorted(InMemoryStore.memberships):
             if joined_course_id != course_id:
                 continue
-            if user["role"] in ("student", "cr") and email != user["email"]:
+            if user["role"] == "student" and email != user["email"]:
                 continue
             student = InMemoryStore.users.get(email)
             if student is not None:
@@ -591,9 +598,37 @@ class CourseService:
                         "username": student["username"],
                         "email": student["email"],
                         "enrolled_at": None,
+                        "is_course_cr": InMemoryStore.course_representatives.get(course_id) == student["email"],
                     }
                 )
         return members
+
+    @staticmethod
+    async def set_course_representative(
+        course_id: int,
+        student_id: int | None,
+        user: dict,
+        session: AsyncSession | None = None,
+    ) -> dict | None:
+        if session is not None:
+            course = await CourseService.require_course_owner(course_id, user, session)
+            repository = CourseRepository(session)
+            if student_id is not None and not await repository.is_enrolled(course_id, student_id):
+                raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Choose a student enrolled in this course")
+            representative = await repository.set_course_representative(course_id, student_id, int(user["user_id"]))
+            await session.commit()
+            return representative
+
+        course = CourseService._get_course(course_id)
+        CourseService._require_owner(course, user)
+        if student_id is None:
+            InMemoryStore.course_representatives.pop(course_id, None)
+            return None
+        student = next((profile for profile in InMemoryStore.users.values() if profile["user_id"] == student_id), None)
+        if student is None or student.get("role") != "student" or (course_id, student["email"]) not in InMemoryStore.memberships:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Choose a student enrolled in this course")
+        InMemoryStore.course_representatives[course_id] = student["email"]
+        return {"course_id": course_id, "student_id": student_id, "full_name": student["full_name"], "email": student["email"]}
 
     @staticmethod
     async def list_upcoming(
@@ -620,7 +655,7 @@ class CourseService:
     ) -> dict:
         if session is not None:
             repo = CourseRepository(session)
-            if user["role"] in ("student", "cr"):
+            if user["role"] == "student":
                 course, enrolled = await repo.get_by_id_with_enrollment(
                     course_id,
                     user["user_id"],
@@ -683,10 +718,11 @@ class CourseService:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
             CourseService.require_course_active(course)
             if user["role"] == "teacher":
-                if course["teacher_id"] == user["user_id"] or await CourseRepository(session).is_enrolled(course_id, user["user_id"]):
+                if course["teacher_id"] == user["user_id"]:
                     return course
-            elif user["role"] == "cr":
-                if await CourseRepository(session).is_enrolled(course_id, user["user_id"]):
+            elif user["role"] == "student":
+                repository = CourseRepository(session)
+                if await repository.is_enrolled(course_id, user["user_id"]) and await repository.is_course_representative(course_id, user["user_id"]):
                     return course
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -696,10 +732,10 @@ class CourseService:
         course = CourseService._get_course(course_id)
         CourseService.require_course_active(course)
         if user["role"] == "teacher":
-            if course["teacher_email"] == user["email"] or (course_id, user["email"]) in InMemoryStore.memberships:
+            if course["teacher_email"] == user["email"]:
                 return course
-        elif user["role"] == "cr":
-            if (course_id, user["email"]) in InMemoryStore.memberships:
+        elif user["role"] == "student":
+            if (course_id, user["email"]) in InMemoryStore.memberships and InMemoryStore.course_representatives.get(course_id) == user["email"]:
                 return course
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

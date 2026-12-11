@@ -76,27 +76,6 @@ export class TeacherSession extends UserSession {
 }
 
 /**
- * Class Representative (CR) Persona Session
- */
-export class CRSession extends UserSession {
-  public override getRoleLabel(): string {
-    return 'Class Representative (CR)';
-  }
-  public override getLandingRoute(): string {
-    return 'crdesk';
-  }
-
-  public override canAccessAdmin(): boolean { return false; }
-  public override canAccessCRDesk(): boolean { return true; }
-  public override canAccessAIStudio(): boolean { return true; }
-  public override canCreateCourse(): boolean { return false; }
-  public override canJoinCourse(): boolean { return true; }
-  public override canEditGrades(): boolean { return false; }
-  public override canSubmitWork(): boolean { return true; }
-  public override canBroadcastAlerts(): boolean { return true; }
-}
-
-/**
  * Student Persona Session
  */
 export class StudentSession extends UserSession {

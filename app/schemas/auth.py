@@ -57,7 +57,7 @@ class UserUpdate(BaseModel):
 
 
 class AdminUserUpdate(BaseModel):
-    role: Literal["student", "cr", "teacher", "admin"] | None = None
+    role: Literal["student", "teacher", "admin"] | None = None
     is_verified: bool | None = None
 
     @model_validator(mode="after")

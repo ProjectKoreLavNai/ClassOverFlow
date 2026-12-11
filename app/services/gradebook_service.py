@@ -71,7 +71,7 @@ class GradebookService:
     @staticmethod
     async def get(course_id: int, user: dict, session: AsyncSession | None) -> dict:
         GradebookService._require_database(session)
-        if user["role"] not in ("teacher", "student", "cr"):
+        if user["role"] not in ("teacher", "student"):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Gradebook access required")
         await CourseService.require_course_access(course_id, user, session)
         return await GradebookRepository(session).get_gradebook(course_id, user)
@@ -83,7 +83,7 @@ class GradebookService:
         session: AsyncSession | None,
     ) -> list[dict]:
         GradebookService._require_database(session)
-        if user["role"] not in ("teacher", "student", "cr"):
+        if user["role"] not in ("teacher", "student"):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Marks distribution access required",

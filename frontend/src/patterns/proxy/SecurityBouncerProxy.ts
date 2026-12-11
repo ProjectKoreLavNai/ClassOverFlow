@@ -62,7 +62,7 @@ export class SecurityBouncerProxy {
       };
     }
 
-    if (targetTab === 'crdesk' && !session.canAccessCRDesk()) {
+    if (targetTab === 'crdesk' && !session.canAccessCRDesk() && session.role !== 'student') {
       return {
         allowed: false,
         violation: {
@@ -146,7 +146,7 @@ export class SecurityBouncerProxy {
       };
     }
 
-    if (actionType === 'broadcast_deadline' && !session.canBroadcastAlerts()) {
+    if (actionType === 'broadcast_deadline' && !session.canBroadcastAlerts() && session.role !== 'student') {
       return {
         allowed: false,
         violation: {

@@ -64,6 +64,18 @@ async def check_database_connection() -> None:
                 "app/db/migrations/020_assignment_submission_history.sql"
             )
 
+        course_representative_schema = await connection.execute(
+            text(
+                "SELECT to_regclass('public.course_representatives') IS NOT NULL "
+                "AND to_regprocedure('public.app_current_user_is_course_cr(integer)') IS NOT NULL"
+            )
+        )
+        if not course_representative_schema.scalar_one():
+            raise RuntimeError(
+                "Course representative migration 027 is missing; apply "
+                "app/db/migrations/027_course_specific_representatives.sql"
+            )
+
         result = await connection.execute(
             text(
                 "SELECT "

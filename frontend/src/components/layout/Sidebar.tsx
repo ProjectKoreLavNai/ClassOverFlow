@@ -17,6 +17,7 @@ import { useAuth } from '../../context/AuthContext';
 import { SecurityBouncerProxy } from '../../patterns/proxy';
 import { ClassroomAcademicFacade } from '../../patterns/facade/ClassroomAcademicFacade';
 import { getCourseTheme } from '../../utils/courseTheme';
+import api from '../../services/api';
 import { CourseBlueprint } from '../../patterns/prototype/CoursePrototype';
 import {
   DEFAULT_ADMIN_ACCOUNT_FILTER,
@@ -46,11 +47,12 @@ export const Sidebar: React.FC<Props> = React.memo(({
   const { session, setViolation } = useAuth();
   const isAdmin = session?.role === 'admin';
   const isTeacher = session?.role === 'teacher';
-  const isLearner = session?.role === 'student' || session?.role === 'cr';
+  const isLearner = session?.role === 'student';
   const showCourses = !!session && !isAdmin;
   const facade = ClassroomAcademicFacade.getInstance();
   const [courses, setCourses] = useState<CourseBlueprint[]>(() => facade.getCourses());
   const [courseLoadError, setCourseLoadError] = useState<string | null>(null);
+  const [hasCRCourse, setHasCRCourse] = useState(false);
   const [isTeachingExpanded, setIsTeachingExpanded] = useState(true);
   const [isEnrolledExpanded, setIsEnrolledExpanded] = useState(false);
   const adminOverview = useAdminOverview(isAdmin);
@@ -74,11 +76,29 @@ export const Sidebar: React.FC<Props> = React.memo(({
       .catch((error: unknown) => {
         if (active) setCourseLoadError(error instanceof Error ? error.message : 'Unable to load courses');
       });
+    if (isLearner) {
+      const loadCRAccess = () => {
+        api.listCourses(true).then((rows) => {
+          if (active) setHasCRCourse(rows.some((course) => course.is_course_cr));
+        }).catch(() => {
+          if (active) setHasCRCourse(false);
+        });
+      };
+      loadCRAccess();
+      window.addEventListener('classoverflow:course-representative-updated', loadCRAccess);
+      return () => {
+        active = false;
+        unsubscribe();
+        window.removeEventListener('classoverflow:course-representative-updated', loadCRAccess);
+      };
+    } else {
+      setHasCRCourse(false);
+    }
     return () => {
       active = false;
       unsubscribe();
     };
-  }, [facade, showCourses, session?.id, session?.role]);
+  }, [facade, isLearner, showCourses, session?.id, session?.role]);
 
   const handleTabClick = (tabId: string) => {
     // Pattern 3: Proxy Pattern (Security Bouncer RBAC Check)
@@ -127,7 +147,7 @@ export const Sidebar: React.FC<Props> = React.memo(({
         id: 'crdesk',
         label: 'CR desk',
         icon: Megaphone,
-        allowed: session ? session.canAccessCRDesk() : false
+        allowed: session ? (session.canAccessCRDesk() || (isLearner && hasCRCourse)) : false
       },
       {
         id: 'admin-accounts',
@@ -143,7 +163,7 @@ export const Sidebar: React.FC<Props> = React.memo(({
       },
     ];
     return allNavItems.filter((item) => item.allowed);
-  }, [isLearner, isTeacher, session]);
+  }, [hasCRCourse, isLearner, isTeacher, session]);
 
   const adminQuickFilters = useMemo(() => ([
     {
@@ -163,15 +183,6 @@ export const Sidebar: React.FC<Props> = React.memo(({
       alert: false,
       filter: { role: 'student' as const, verification: 'all' as const },
       isActive: activeTab === 'admin-accounts' && adminAccountFilter.role === 'student' && adminAccountFilter.verification === 'all',
-    },
-    {
-      id: 'cr',
-      label: 'Class reps',
-      icon: Megaphone,
-      count: adminOverview.roleCounts.cr,
-      alert: false,
-      filter: { role: 'cr' as const, verification: 'all' as const },
-      isActive: activeTab === 'admin-accounts' && adminAccountFilter.role === 'cr' && adminAccountFilter.verification === 'all',
     },
     {
       id: 'teacher',

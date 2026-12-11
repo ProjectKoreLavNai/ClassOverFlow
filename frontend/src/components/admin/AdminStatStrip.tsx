@@ -87,7 +87,7 @@ export const AdminStatStrip: React.FC<Props> = ({
           </span>
           <span className="stat-note num">
             {stats.isLoaded
-              ? `${stats.roleCounts.student} students · ${stats.roleCounts.cr} CR · ${stats.roleCounts.admin} admin`
+              ? `${stats.roleCounts.student} students · ${stats.roleCounts.admin} admin`
               : 'Loading roles…'}
           </span>
         </button>

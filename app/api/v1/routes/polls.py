@@ -22,7 +22,7 @@ poll_router = APIRouter(prefix="/api/v1/polls", tags=["Polls"])
 async def create_course_poll(
     course_id: int,
     payload: PollCreate,
-    user: dict = Depends(require_roles("cr")),
+    user: dict = Depends(require_roles("student")),
     session: AsyncSession | None = Depends(get_db_with_user_context),
     dispatcher: NotificationDispatcher = Depends(get_notification_dispatcher),
 ):
@@ -54,7 +54,7 @@ async def list_course_polls(
     response_model=dict[str, list[PollResponse]],
 )
 async def list_my_polls(
-    user: dict = Depends(require_roles("student", "cr")),
+    user: dict = Depends(require_roles("student")),
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
     return {"data": await PollService.list_my_polls(user, session)}
@@ -67,7 +67,7 @@ async def list_my_polls(
 async def vote_in_poll(
     poll_id: int,
     payload: PollVoteRequest,
-    user: dict = Depends(require_roles("student", "cr")),
+    user: dict = Depends(require_roles("student")),
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
     return {"data": await PollService.cast_vote(poll_id, payload, user, session)}
@@ -79,7 +79,7 @@ async def vote_in_poll(
 )
 async def close_poll(
     poll_id: int,
-    user: dict = Depends(require_roles("cr")),
+    user: dict = Depends(require_roles("student")),
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
     return {"data": await PollService.close_poll(poll_id, user, session)}

@@ -133,12 +133,13 @@ export const AdminCoursesView: React.FC<Props> = ({ onNavigateAccounts }) => {
             <ListRowsSkeleton rows={5} />
           ) : (
             <div className="table-wrap">
-              <table className="table table-compact table-stack" style={{ minWidth: '680px' }}>
+              <table className="table table-compact table-stack" style={{ minWidth: '790px' }}>
                 <thead>
                   <tr>
                     <th>Code</th>
                     <th>Course</th>
                     <th>Instructor</th>
+                    <th>Class representative</th>
                     <th className="num">Enrolled</th>
                     <th style={{ textAlign: 'right' }}>
                       <span className="visually-hidden">Actions</span>
@@ -184,6 +185,15 @@ export const AdminCoursesView: React.FC<Props> = ({ onNavigateAccounts }) => {
                           )}
                         </td>
 
+                        <td>
+                          {course.representative_name ? (
+                            <span>
+                              <span style={{ color: 'var(--text)', fontWeight: 500 }}>{course.representative_name}</span>
+                              <span className="cell-sub">Appointed by course teacher</span>
+                            </span>
+                          ) : <span className="muted">Not appointed</span>}
+                        </td>
+
                         <td className="num">
                           <span className="pill num">{course.students_count ?? 0} students</span>
                         </td>
@@ -202,7 +212,7 @@ export const AdminCoursesView: React.FC<Props> = ({ onNavigateAccounts }) => {
                   })}
                   {pagedCourses.length === 0 && !courseError && (
                     <tr>
-                      <td colSpan={5} className="muted">
+                      <td colSpan={6} className="muted">
                         {courses.length === 0 ? 'No courses created yet.' : 'No courses match your search.'}
                       </td>
                     </tr>

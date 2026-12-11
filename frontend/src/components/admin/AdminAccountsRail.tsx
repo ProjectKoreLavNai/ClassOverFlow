@@ -17,12 +17,10 @@ const ROLE_META: Array<{
   { key: 'student', label: 'Students', color: 'var(--data)' },
   { key: 'teacher', label: 'Teachers', color: '#2b2926' },
   { key: 'admin', label: 'Administrators', color: '#7a7267' },
-  { key: 'cr', label: 'Class reps', color: '#b7aea0' },
 ];
 
 const ROLE_SHORT: Record<string, string> = {
   student: 'Student',
-  cr: 'Class rep',
   teacher: 'Teacher',
   admin: 'Admin',
 };
@@ -59,8 +57,7 @@ export const AdminAccountsRail: React.FC<Props> = ({
   const totalForShare =
     stats.roleCounts.student
     + stats.roleCounts.teacher
-    + stats.roleCounts.admin
-    + stats.roleCounts.cr;
+    + stats.roleCounts.admin;
 
   return (
     <aside className="admin-rail" aria-label="Directory summary and verification queue">

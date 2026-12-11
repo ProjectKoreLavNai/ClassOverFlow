@@ -163,7 +163,7 @@ class PollService:
         poll_ids = [int(item["poll_id"]) for item in polls]
         counts_map = await PollService._fetch_vote_counts(session, poll_ids)
         my_votes: dict[int, int] = {}
-        if user.get("role") in ("student", "cr"):
+        if user.get("role") == "student":
             my_votes = await PollService._fetch_my_votes(session, int(user["user_id"]), poll_ids)
         return [
             PollService._build_poll_response(
@@ -238,21 +238,16 @@ class PollService:
         session: AsyncSession | None = None,
         dispatcher: NotificationDispatcher | None = None,
     ) -> PollResponse:
-        if user.get("role") != "cr":
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only Class Representatives (CR) can create polls",
-            )
         course = await CourseService.require_course_access(
             course_id, user, session, for_write=True
         )
 
         if session is not None:
-            is_cr = await StreamingRepository(session).is_student_cr(int(user["user_id"]))
+            is_cr = await StreamingRepository(session).is_course_cr(course_id, int(user["user_id"]))
             if not is_cr:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Verified CR status is required to create polls",
+                    detail="You must be appointed CR for this course to create polls",
                 )
             try:
                 result = await session.execute(
@@ -294,6 +289,8 @@ class PollService:
             return PollService._build_poll_response(row, {}, None)
 
         # In-memory backend
+        if InMemoryStore.course_representatives.get(course_id) != user.get("email"):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You must be appointed CR for this course to create polls")
         poll_id = max(InMemoryStore.polls.keys(), default=0) + 1
         author_profile = InMemoryStore.users.get(user.get("email", ""), {})
         poll = {
@@ -318,10 +315,10 @@ class PollService:
         user: dict,
         session: AsyncSession | None = None,
     ) -> list[PollResponse]:
-        if user.get("role") not in ("student", "cr"):
+        if user.get("role") != "student":
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only students and CRs can view personal class polls",
+                detail="Only students can view personal class polls",
             )
         if session is not None:
             try:
@@ -397,7 +394,7 @@ class PollService:
         user: dict,
         session: AsyncSession | None = None,
     ) -> PollResponse:
-        if user.get("role") not in ("student", "cr"):
+        if user.get("role") != "student":
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Only enrolled students and CRs can vote in polls",
@@ -499,11 +496,6 @@ class PollService:
         user: dict,
         session: AsyncSession | None = None,
     ) -> PollResponse:
-        if user.get("role") != "cr":
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only the poll creator (CR) can close this poll",
-            )
         if session is not None:
             try:
                 poll_res = await session.execute(
@@ -528,6 +520,8 @@ class PollService:
             if row is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Poll not found")
             poll = dict(row)
+            if poll["created_by"] != user["user_id"] or not await StreamingRepository(session).is_course_cr(int(poll["course_id"]), int(user["user_id"])):
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only the appointed poll creator can close this poll")
             await CourseService.require_course_access(
                 int(poll["course_id"]), user, session, for_write=True
             )
@@ -561,6 +555,8 @@ class PollService:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Only the CR who created this poll can close it",
             )
+        if InMemoryStore.course_representatives.get(int(poll["course_id"])) != user.get("email"):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You are no longer appointed CR for this course")
         poll["status"] = "CLOSED"
         return PollService._hydrate_memory_poll(poll, user)
 
@@ -573,7 +569,7 @@ class PollService:
                 counts[opt_idx] = counts.get(opt_idx, 0) + 1
         my_vote = (
             InMemoryStore.poll_votes.get((pid, int(user["user_id"])))
-            if user.get("role") in ("student", "cr")
+            if user.get("role") == "student"
             else None
         )
         return PollService._build_poll_response(poll, counts, my_vote)

@@ -5,7 +5,7 @@
  * ============================================================================
  */
 
-export type AcademicRole = 'teacher' | 'cr' | 'student' | 'admin';
+export type AcademicRole = 'teacher' | 'student' | 'admin';
 
 export interface AcademicUser {
   id: string;

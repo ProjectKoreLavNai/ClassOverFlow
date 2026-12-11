@@ -18,7 +18,7 @@ export const TopBar: React.FC<Props> = React.memo(({ onNavigateHome, isNavOpen, 
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [unvotedPollsCount, setUnvotedPollsCount] = useState(0);
 
-  const isLearner = session?.role === 'student' || session?.role === 'cr';
+  const isLearner = session?.role === 'student';
 
   const refreshPollBadge = useCallback(() => {
     if (!isLearner) {

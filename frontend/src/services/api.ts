@@ -85,6 +85,9 @@ export interface BackendCourse {
   topics_count?: number;
   completed_topics_count?: number;
   syllabus_coverage_pct?: number | null;
+  is_course_cr?: boolean;
+  representative_name?: string | null;
+  representative_student_id?: number | null;
 }
 
 export interface BackendTopic {
@@ -296,6 +299,7 @@ export interface BackendCourseMember {
   username: string;
   email: string;
   enrolled_at: string | null;
+  is_course_cr?: boolean;
 }
 
 export interface BackendAnnouncement {
@@ -1218,6 +1222,21 @@ class ApiClient {
       `/api/v1/courses/${courseId}/members`,
       { bypassCache }
     );
+    return res.data;
+  }
+
+  public async setCourseRepresentative(courseId: number, studentId: number | null): Promise<{
+    course_id: number; student_id: number; full_name: string; email: string; assigned_at?: string;
+  } | null> {
+    const res = await this.request<{ data: {
+      course_id: number; student_id: number; full_name: string; email: string; assigned_at?: string;
+    } | null }>(`/api/v1/courses/${courseId}/representative`, {
+      method: 'PUT',
+      body: JSON.stringify({ student_id: studentId }),
+    });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('classoverflow:course-representative-updated'));
+    }
     return res.data;
   }
 

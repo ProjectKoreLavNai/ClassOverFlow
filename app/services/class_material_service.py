@@ -32,7 +32,7 @@ class ClassMaterialService:
 
     @staticmethod
     def _require_supported_role(user: dict) -> None:
-        if user["role"] not in ("teacher", "student", "cr"):
+        if user["role"] not in ("teacher", "student"):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Course access required")
 
     @staticmethod

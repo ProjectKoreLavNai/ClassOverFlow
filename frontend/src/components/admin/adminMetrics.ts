@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import api, { type BackendCourse, type BackendUser } from '../../services/api';
 
-export type AdminRoleFilter = '' | 'student' | 'cr' | 'teacher' | 'admin';
+export type AdminRoleFilter = '' | 'student' | 'teacher' | 'admin';
 export type AdminVerificationFilter = 'all' | 'pending' | 'verified';
 
 export interface AdminAccountFilter {
@@ -16,7 +16,6 @@ export const DEFAULT_ADMIN_ACCOUNT_FILTER: AdminAccountFilter = {
 
 export interface AdminRoleCounts {
   student: number;
-  cr: number;
   teacher: number;
   admin: number;
 }
@@ -39,7 +38,7 @@ const EMPTY_OVERVIEW: AdminOverviewStats = {
   pendingCount: 0,
   verifiedCount: 0,
   pendingUsers: [],
-  roleCounts: { student: 0, cr: 0, teacher: 0, admin: 0 },
+  roleCounts: { student: 0, teacher: 0, admin: 0 },
   coursesCount: 0,
   emptyCoursesCount: 0,
   totalEnrollments: 0,
@@ -54,10 +53,9 @@ export const emitAdminDataChanged = (): void => {
 };
 
 const countRoles = (users: BackendUser[]): AdminRoleCounts => {
-  const counts: AdminRoleCounts = { student: 0, cr: 0, teacher: 0, admin: 0 };
+  const counts: AdminRoleCounts = { student: 0, teacher: 0, admin: 0 };
   for (const user of users) {
     if (user.role === 'student') counts.student += 1;
-    else if (user.role === 'cr') counts.cr += 1;
     else if (user.role === 'teacher') counts.teacher += 1;
     else if (user.role === 'admin') counts.admin += 1;
   }
@@ -79,15 +77,13 @@ export const fetchAdminOverview = async (bypassCache = false): Promise<AdminOver
   if (!usersRes.meta.has_more) {
     roleCounts = countRoles(usersRes.data);
   } else {
-    const [studentsRes, crsRes, teachersRes, adminsRes] = await Promise.all([
+    const [studentsRes, teachersRes, adminsRes] = await Promise.all([
       api.listUsersPage({ role: 'student', limit: 1, offset: 0, bypassCache }),
-      api.listUsersPage({ role: 'cr', limit: 1, offset: 0, bypassCache }),
       api.listUsersPage({ role: 'teacher', limit: 1, offset: 0, bypassCache }),
       api.listUsersPage({ role: 'admin', limit: 1, offset: 0, bypassCache }),
     ]);
     roleCounts = {
       student: studentsRes.meta.total ?? 0,
-      cr: crsRes.meta.total ?? 0,
       teacher: teachersRes.meta.total ?? 0,
       admin: adminsRes.meta.total ?? 0,
     };

@@ -59,7 +59,7 @@ class GradebookRepository:
         )
 
     async def get_gradebook(self, course_id: int, user: dict) -> dict:
-        is_learner = user["role"] in ("student", "cr")
+        is_learner = user["role"] == "student"
         student_filter = " AND e.student_id = :student_id" if is_learner else ""
         mark_filter = " AND m.student_id = :student_id" if is_learner else ""
         record_filter = " AND ar.student_id = :student_id" if is_learner else ""

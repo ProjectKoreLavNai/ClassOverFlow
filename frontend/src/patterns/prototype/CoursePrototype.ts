@@ -50,6 +50,7 @@ export interface EnrolledStudent {
   roll?: string;
   avatar?: string;
   joinedAt: string;
+  isCourseCr?: boolean;
 }
 
 export class CourseBlueprint implements ICloneable<CourseBlueprint> {

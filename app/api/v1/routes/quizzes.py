@@ -165,7 +165,7 @@ async def close_quiz(
 @quiz_router.post("/{quiz_id}/attempts", status_code=status.HTTP_201_CREATED)
 async def start_quiz_attempt(
     quiz_id: int,
-    user: dict = Depends(require_roles("student", "cr")),
+    user: dict = Depends(require_roles("student")),
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
     return {"data": await _service.start_attempt(quiz_id, user, session)}
@@ -184,7 +184,7 @@ async def get_quiz_attempt(
 async def submit_quiz_attempt(
     attempt_id: int,
     payload: QuizSubmit,
-    user: dict = Depends(require_roles("student", "cr")),
+    user: dict = Depends(require_roles("student")),
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
     return {"data": await _service.submit_attempt(attempt_id, payload, user, session)}
@@ -194,7 +194,7 @@ async def submit_quiz_attempt(
 async def save_quiz_attempt_answers(
     attempt_id: int,
     payload: QuizSubmit,
-    user: dict = Depends(require_roles("student", "cr")),
+    user: dict = Depends(require_roles("student")),
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
     return {"data": await _service.save_attempt_answers(attempt_id, payload, user, session)}

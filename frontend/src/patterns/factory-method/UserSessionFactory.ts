@@ -1,7 +1,6 @@
 import type { AcademicUser, IUserSession } from '../../types/auth';
 import {
   AdminSession,
-  CRSession,
   StudentSession,
   TeacherSession
 } from './UserSession';
@@ -20,11 +19,6 @@ export class UserSessionFactory {
       case 'professor':
       case 'instructor':
         return new TeacherSession(userData);
-
-      case 'cr':
-      case 'representative':
-      case 'class_representative':
-        return new CRSession(userData);
 
       case 'admin':
       case 'administrator':

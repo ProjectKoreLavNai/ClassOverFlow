@@ -229,7 +229,7 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
   };
 
   const isTeacher = session?.role === 'teacher';
-  const isStudent = session?.role === 'student' || session?.role === 'cr';
+  const isStudent = session?.role === 'student';
   const activeStudentCourses = courses.filter((course) => course.isActive && !course.isHidden);
   const archivedStudentCourses = courses.filter((course) => !course.isActive);
   const hiddenStudentCourses = courses.filter((course) => course.isActive && course.isHidden);

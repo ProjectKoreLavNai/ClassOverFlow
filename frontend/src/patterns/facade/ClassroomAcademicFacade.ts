@@ -162,6 +162,7 @@ export class ClassroomAcademicFacade {
         email: member.email,
         avatar: member.full_name.split(/\s+/).map((part) => part[0] || '').join('').slice(0, 2).toUpperCase(),
         joinedAt: member.enrolled_at ? new Date(member.enrolled_at).toLocaleDateString() : '',
+        isCourseCr: member.is_course_cr,
       }));
       this.membersLoadedFor.add(courseId);
       const target = this.courses.find((item) => item.courseId === courseId);

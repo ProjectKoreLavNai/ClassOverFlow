@@ -9,6 +9,8 @@ _COURSE_FIELDS = """
     c.description, c.syllabus, c.email_domain_restriction_enabled, c.allowed_email_domains,
     c.is_active, c.created_at, t.email AS teacher_email, t.full_name AS teacher_name,
     (SELECT COUNT(*) FROM public.enrollments e WHERE e.course_id = c.course_id) AS students_count,
+    (SELECT s.full_name FROM public.course_representatives cr JOIN public.students s ON s.student_id = cr.student_id WHERE cr.course_id = c.course_id) AS representative_name,
+    (SELECT cr.student_id FROM public.course_representatives cr WHERE cr.course_id = c.course_id) AS representative_student_id,
     (SELECT COUNT(*) FROM public.topics tp WHERE tp.course_id = c.course_id) AS topics_count,
     (SELECT COUNT(*) FROM public.topics tp WHERE tp.course_id = c.course_id AND tp.is_completed) AS completed_topics_count,
     (
@@ -112,7 +114,7 @@ class CourseRepository:
         elif user["role"] == "teacher":
             access_filter = "WHERE c.teacher_id = :user_id"
             params = {"user_id": user["user_id"]}
-        elif user["role"] in ("student", "cr"):
+        elif user["role"] == "student":
             access_filter = (
                 "WHERE EXISTS (SELECT 1 FROM public.enrollments e "
                 "WHERE e.course_id = c.course_id AND e.student_id = :user_id)"
@@ -122,13 +124,16 @@ class CourseRepository:
             return []
 
         fields = _COURSE_FIELDS
-        if user["role"] in ("student", "cr"):
+        if user["role"] == "student":
             fields = (
                 f"{_COURSE_FIELDS}, "
                 "EXISTS ("
                 "SELECT 1 FROM public.enrollments e "
                 "WHERE e.course_id = c.course_id AND e.student_id = :user_id AND e.is_hidden"
-                ") AS is_hidden"
+                ") AS is_hidden, EXISTS ("
+                "SELECT 1 FROM public.course_representatives cr "
+                "WHERE cr.course_id = c.course_id AND cr.student_id = :user_id"
+                ") AS is_course_cr"
             )
         result = await self.session.execute(
             text(f"SELECT {fields} {_COURSE_FROM} {access_filter} ORDER BY c.course_id"),
@@ -254,7 +259,9 @@ class CourseRepository:
     async def list_members(self, course_id: int) -> list[dict]:
         result = await self.session.execute(
             text(
-                "SELECT e.student_id, s.full_name, s.username, s.email, e.enrolled_at "
+                "SELECT e.student_id, s.full_name, s.username, s.email, e.enrolled_at, "
+                "EXISTS (SELECT 1 FROM public.course_representatives cr "
+                "WHERE cr.course_id = e.course_id AND cr.student_id = e.student_id) AS is_course_cr "
                 "FROM public.enrollments e "
                 "JOIN public.students s ON s.student_id = e.student_id "
                 "WHERE e.course_id = :course_id ORDER BY e.enrolled_at"
@@ -262,6 +269,39 @@ class CourseRepository:
             {"course_id": course_id},
         )
         return [dict(row) for row in result.mappings().all()]
+
+    async def set_course_representative(self, course_id: int, student_id: int | None, teacher_id: int) -> dict | None:
+        if student_id is None:
+            await self.session.execute(
+                text("DELETE FROM public.course_representatives WHERE course_id = :course_id"),
+                {"course_id": course_id},
+            )
+            return None
+        await self.session.execute(
+            text(
+                "INSERT INTO public.course_representatives (course_id, student_id, assigned_by_teacher_id) "
+                "VALUES (:course_id, :student_id, :teacher_id) "
+                "ON CONFLICT (course_id) DO UPDATE SET student_id = EXCLUDED.student_id, "
+                "assigned_by_teacher_id = EXCLUDED.assigned_by_teacher_id, assigned_at = NOW()"
+            ),
+            {"course_id": course_id, "student_id": student_id, "teacher_id": teacher_id},
+        )
+        result = await self.session.execute(
+            text("SELECT cr.course_id, cr.student_id, s.full_name, s.email, cr.assigned_at "
+                 "FROM public.course_representatives cr JOIN public.students s ON s.student_id = cr.student_id "
+                 "WHERE cr.course_id = :course_id"),
+            {"course_id": course_id},
+        )
+        row = result.mappings().one_or_none()
+        return dict(row) if row is not None else None
+
+    async def is_course_representative(self, course_id: int, student_id: int) -> bool:
+        result = await self.session.execute(
+            text("SELECT EXISTS (SELECT 1 FROM public.course_representatives "
+                 "WHERE course_id = :course_id AND student_id = :student_id)"),
+            {"course_id": course_id, "student_id": student_id},
+        )
+        return bool(result.scalar_one())
 
     async def list_upcoming(self, course_id: int) -> list[dict]:
         result = await self.session.execute(

@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 _ANNOUNCEMENT_FIELDS = """
     a.announcement_id, a.course_id, a.posted_by, a.material_id, a.title, a.content,
-    a.created_at, t.email AS author_email,
+    a.created_at, COALESCE(t.email, s.email) AS author_email,
     m.title AS material_title,
     COALESCE(
         (
@@ -29,7 +29,8 @@ _ANNOUNCEMENT_FIELDS = """
 """
 _ANNOUNCEMENT_FROM = """
     FROM public.announcements a
-    JOIN public.teachers t ON t.teacher_id = a.posted_by
+    LEFT JOIN public.teachers t ON t.teacher_id = a.posted_by
+    LEFT JOIN public.students s ON s.student_id = a.posted_by
     LEFT JOIN public.class_materials m ON m.material_id = a.material_id
 """
 

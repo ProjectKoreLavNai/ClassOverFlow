@@ -127,7 +127,7 @@ class UserRepository:
             text(
                 "WITH filtered AS ("
                 "  SELECT * FROM ("
-                "    SELECT u.user_id, CASE WHEN s.cr_status THEN 'cr' ELSE 'student' END AS role, "
+                "    SELECT u.user_id, 'student' AS role, "
                 "           s.full_name, s.username, s.email, s.phone, s.is_verified "
                 "    FROM public.users u JOIN public.students s ON s.student_id = u.user_id "
                 "    WHERE u.role = 'STUDENT' "
@@ -230,14 +230,14 @@ class UserRepository:
         if current is None:
             return None
 
-        target_role = role or ("cr" if current["cr_status"] else current["role"].lower())
+        target_role = role or current["role"].lower()
         verified = current["is_verified"] if is_verified is None else is_verified
         source_table, source_id = {
             "STUDENT": ("students", "student_id"),
             "TEACHER": ("teachers", "teacher_id"),
             "ADMIN": ("admins", "admin_id"),
         }[current["role"]]
-        if target_role in ("student", "cr"):
+        if target_role == "student":
             normalized_target = "STUDENT"
             target_table, target_id = "students", "student_id"
         elif target_role == "teacher":
@@ -294,7 +294,7 @@ class UserRepository:
                         "user_id": user_id,
                         **current,
                         "is_verified": verified,
-                        "cr_status": target_role == "cr",
+                        "cr_status": False,
                     },
                 )
             elif normalized_target == "TEACHER":
@@ -328,17 +328,11 @@ class UserRepository:
                 ),
                 {"is_verified": verified, "user_id": user_id},
             )
-            if normalized_target == "STUDENT":
-                await self.session.execute(
-                    text("UPDATE public.students SET cr_status = :cr_status WHERE student_id = :user_id"),
-                    {"cr_status": target_role == "cr", "user_id": user_id},
-                )
-
         result = await self.session.execute(
             text(
                 "SELECT profiles.user_id, profiles.role, profiles.full_name, profiles.username, "
                 "profiles.email, profiles.phone, profiles.is_verified FROM ("
-                "SELECT u.user_id, CASE WHEN s.cr_status THEN 'cr' ELSE 'student' END AS role, "
+                "SELECT u.user_id, 'student' AS role, "
                 "s.full_name, s.username, s.email, s.phone, s.is_verified "
                 "FROM public.users u JOIN public.students s ON s.student_id = u.user_id WHERE u.role = 'STUDENT' "
                 "UNION ALL SELECT u.user_id, 'teacher', t.full_name, t.username, t.email, t.phone, t.is_verified "

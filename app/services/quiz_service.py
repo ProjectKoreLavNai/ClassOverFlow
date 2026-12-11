@@ -137,7 +137,7 @@ class QuizService:
                 session, course_id, user, require_active=False
             )
             visibility = "TRUE"
-        elif user.get("role") in ("student", "cr"):
+        elif user.get("role") == "student":
             enrolled = await session.execute(
                 text(
                     "SELECT 1 FROM public.enrollments "
@@ -969,7 +969,7 @@ class QuizService:
         session: AsyncSession | None,
     ) -> dict:
         session = QuizService._require_database(session)
-        if user.get("role") not in ("student", "cr"):
+        if user.get("role") != "student":
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Student access required")
         quiz = await QuizService._fetch_quiz(session, quiz_id, lock=True)
         await QuizService._require_enrollment(session, quiz["course_id"], user)
@@ -1277,7 +1277,7 @@ class QuizService:
 
     @staticmethod
     async def _require_enrollment(session: AsyncSession, course_id: int, user: dict) -> None:
-        if user.get("role") not in ("student", "cr"):
+        if user.get("role") != "student":
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Student access required")
         result = await session.execute(
             text(
@@ -1323,7 +1323,7 @@ class QuizService:
         lock: bool = False,
         for_write: bool = False,
     ) -> tuple[dict, dict]:
-        if user.get("role") in ("student", "cr"):
+        if user.get("role") == "student":
             condition = "a.student_id = :user_id"
         elif user.get("role") == "teacher":
             condition = (
@@ -1358,7 +1358,7 @@ class QuizService:
         data = dict(row)
         if for_write:
             CourseService.require_course_active(data)
-        if user.get("role") in ("student", "cr"):
+        if user.get("role") == "student":
             await QuizService._require_enrollment(session, data["course_id"], user)
         attempt = {key: data[key] for key in (
             "attempt_id", "quiz_id", "student_id", "score", "answers", "started_at",
@@ -1456,12 +1456,12 @@ class QuizService:
                 {"quiz_id": attempt["quiz_id"]},
             )
             result["questions"] = [dict(row) for row in questions.mappings().all()]
-            if user.get("role") in ("student", "cr"):
+            if user.get("role") == "student":
                 result["selected_answers"] = QuizService._stored_answers(attempt)
             return result
 
         # Answer scripts and explanations remain teacher-only permanently.
-        if user.get("role") in ("student", "cr"):
+        if user.get("role") == "student":
             result["review_available"] = False
             return result
 

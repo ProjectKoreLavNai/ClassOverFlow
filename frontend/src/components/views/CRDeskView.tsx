@@ -51,13 +51,14 @@ export const CRDeskView: React.FC = () => {
     api.listCourses()
       .then((rows) => {
         if (!active) return;
-        setCourses(rows);
-        const defaultId = rows[0] ? String(rows[0].course_id) : '';
+        const appointedCourses = rows.filter((course) => course.is_course_cr);
+        setCourses(appointedCourses);
+        const defaultId = appointedCourses[0] ? String(appointedCourses[0].course_id) : '';
         setSelectedCourseId((current) => (
-          current && rows.some((course) => String(course.course_id) === current) ? current : defaultId
+          current && appointedCourses.some((course) => String(course.course_id) === current) ? current : defaultId
         ));
         setPollCourseId((current) => (
-          current && rows.some((course) => String(course.course_id) === current) ? current : defaultId
+          current && appointedCourses.some((course) => String(course.course_id) === current) ? current : defaultId
         ));
         setCoursesError(null);
       })
@@ -217,7 +218,7 @@ export const CRDeskView: React.FC = () => {
 
           {!loadingCourses && courses.length === 0 && !coursesError ? (
             <p className="muted" style={{ fontSize: '0.9rem' }}>
-              Join a course with its class code first to broadcast notices to classmates.
+              You do not have a CR appointment yet. Ask a course teacher to appoint you from the course People tab.
             </p>
           ) : (
             <form onSubmit={(event) => void handleBroadcast(event)} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>

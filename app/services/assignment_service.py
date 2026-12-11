@@ -246,7 +246,7 @@ class AssignmentService:
         *,
         for_write: bool = False,
     ) -> dict:
-        if user["role"] in ("student", "cr"):
+        if user["role"] == "student":
             result = await session.execute(
                 text(
                     "SELECT c.course_id, c.teacher_id, c.is_active, "
@@ -482,7 +482,7 @@ class AssignmentService:
         pagination_sql = " LIMIT :fetch_limit OFFSET :offset" if limit is not None else ""
         page_params = {"fetch_limit": limit + 1, "offset": offset} if limit is not None else {}
 
-        if user["role"] in ("student", "cr"):
+        if user["role"] == "student":
             result = await session.execute(
                 text(
                     "SELECT a.*, s.submission_id, s.status AS submission_status, s.submitted_at, "
@@ -519,7 +519,7 @@ class AssignmentService:
             has_more = True
             raw_rows = raw_rows[:limit]
 
-        include_submission = user["role"] in ("student", "cr")
+        include_submission = user["role"] == "student"
         assignments = [
             AssignmentService.serialize_assignment(dict(row), row if include_submission else None)
             for row in raw_rows
@@ -582,10 +582,10 @@ class AssignmentService:
         limit: int = 30,
         offset: int = 0,
     ) -> tuple[list[dict], bool]:
-        if user["role"] not in ("student", "cr"):
+        if user["role"] != "student":
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only students and class representatives can view personal to-do items",
+                detail="Only students can view personal to-do items",
             )
         AssignmentService._require_database(session)
         result = await session.execute(
@@ -1066,7 +1066,7 @@ class AssignmentService:
         session: AsyncSession | None,
     ) -> None:
         AssignmentService._require_database(session)
-        if user["role"] not in ("student", "cr"):
+        if user["role"] != "student":
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Student access required")
         assignment = await session.execute(
             text(
@@ -1415,7 +1415,7 @@ class AssignmentService:
         if file_row is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment attachment not found")
         await AssignmentService.require_course_access(file_row["course_id"], user, session)
-        if user["role"] in ("student", "cr") and file_row["status"] != "PUBLISHED":
+        if user["role"] == "student" and file_row["status"] != "PUBLISHED":
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment attachment not found")
         file_content = await AssignmentService.read_private_file(dict(file_row))
         stored_hash = str(file_row["sha256_hash"]).strip() if file_row["sha256_hash"] else None
@@ -1435,7 +1435,7 @@ class AssignmentService:
         session: AsyncSession | None,
     ) -> dict:
         AssignmentService._require_database(session)
-        if user["role"] not in ("student", "cr"):
+        if user["role"] != "student":
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Student access required")
         identity_result = await session.execute(
             text(
@@ -1529,7 +1529,7 @@ class AssignmentService:
         session: AsyncSession | None,
     ) -> dict:
         AssignmentService._require_database(session)
-        if user["role"] not in ("student", "cr"):
+        if user["role"] != "student":
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Student access required")
         assignment_result = await session.execute(
             text(
@@ -1671,7 +1671,7 @@ class AssignmentService:
         session: AsyncSession | None,
     ) -> dict:
         AssignmentService._require_database(session)
-        if user["role"] not in ("student", "cr"):
+        if user["role"] != "student":
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Student access required")
         assignment_result = await session.execute(
             text(
@@ -1817,7 +1817,7 @@ class AssignmentService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found")
 
         if payload.action in ("submit", "unsubmit"):
-            if row["student_id"] != user["user_id"] or user["role"] not in ("student", "cr"):
+            if row["student_id"] != user["user_id"] or user["role"] != "student":
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Submission owner access required")
             if payload.action == "unsubmit":
                 return await AssignmentService.unsubmit_submission(submission_id, user, session)
@@ -1935,7 +1935,7 @@ class AssignmentService:
         row = result.mappings().one_or_none()
         if row is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found")
-        if user["role"] in ("student", "cr"):
+        if user["role"] == "student":
             if row["student_id"] != user["user_id"]:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found")
         elif user["role"] == "teacher":
@@ -1959,7 +1959,7 @@ class AssignmentService:
         session: AsyncSession | None,
     ) -> list[dict]:
         AssignmentService._require_database(session)
-        if user["role"] not in ("teacher", "student", "cr"):
+        if user["role"] not in ("teacher", "student"):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Submission history access required")
 
         identity_result = await session.execute(
@@ -2085,7 +2085,7 @@ class AssignmentService:
         download: bool = False,
     ):
         AssignmentService._require_database(session)
-        if user["role"] not in ("teacher", "student", "cr"):
+        if user["role"] not in ("teacher", "student"):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Submission history access required",
@@ -2164,7 +2164,7 @@ class AssignmentService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found")
         await AssignmentService.require_course_access(row["course_id"], user, session)
         data = AssignmentService.serialize_assignment(dict(row))
-        if user["role"] in ("student", "cr"):
+        if user["role"] == "student":
             own = await session.execute(
                 text(
                     "SELECT s.submission_id, s.assignment_id, s.student_id, s.status, "

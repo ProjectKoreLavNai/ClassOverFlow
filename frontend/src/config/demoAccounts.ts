@@ -20,7 +20,7 @@ export const DEMO_ENABLED: boolean = import.meta.env.DEV;
 export const DEMO_ACCOUNTS: DemoAccount[] = import.meta.env.DEV
   ? [
       { role: 'teacher', name: 'Gojo Satoru', email: 'gojo.teacher@university.edu', tag: 'Teacher' },
-      { role: 'cr', name: 'Daemon Targaryen', email: 'daemon.cr@university.edu', tag: 'Class representative' },
+      { role: 'student', name: 'Daemon Targaryen', email: 'daemon.cr@university.edu', tag: 'Student · course CR' },
       { role: 'student', name: 'Kiyotaka Ayanokoji', email: 'ayanokoji.student@university.edu', tag: 'Student' },
       { role: 'admin', name: 'Aizen Sosuke', email: 'aizen.admin@university.edu', tag: 'Admin' },
     ]

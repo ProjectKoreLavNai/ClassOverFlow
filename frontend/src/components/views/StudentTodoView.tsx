@@ -97,7 +97,7 @@ export const StudentTodoView: React.FC<Props> = ({ onOpenCourse }) => {
   }, []);
 
   useEffect(() => {
-    if (session?.role === 'student' || session?.role === 'cr') {
+    if (session?.role === 'student') {
       void loadTasks(0, false, false);
     } else {
       setIsLoading(false);
