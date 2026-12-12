@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState, useTransition } from 'react';
 import {
-  Archive, ArchiveRestore, ArrowLeft, Copy, Check, MoreVertical,
+  Archive, ArchiveRestore, ArrowLeft, Copy, Check, LogOut, MoreVertical,
   CheckCircle2, Circle, Plus,
   UserPlus, Lock, Sliders, Search,
 } from 'lucide-react';
@@ -54,6 +54,7 @@ interface Props {
   course: CourseBlueprint;
   onArchiveCourse: (course: CourseBlueprint) => Promise<void>;
   onUnarchiveCourse: (course: CourseBlueprint) => Promise<void>;
+  onLeaveCourse: (course: CourseBlueprint) => Promise<void>;
   onBack: () => void;
   onCourseUpdated: (course: CourseBlueprint) => void;
 }
@@ -92,7 +93,14 @@ const mapBackendAnnouncement = (item: BackendAnnouncement, courseCode: string): 
   likes: 0,
 });
 
-export const CourseDetailView: React.FC<Props> = ({ course, onArchiveCourse, onUnarchiveCourse, onBack, onCourseUpdated }) => {
+export const CourseDetailView: React.FC<Props> = ({
+  course,
+  onArchiveCourse,
+  onUnarchiveCourse,
+  onLeaveCourse,
+  onBack,
+  onCourseUpdated,
+}) => {
   const { session, setViolation } = useAuth();
   const facade = ClassroomAcademicFacade.getInstance();
   const isTeacher = session?.role === 'teacher';
@@ -769,7 +777,28 @@ export const CourseDetailView: React.FC<Props> = ({ course, onArchiveCourse, onU
                 )}
               </>
             ) : isLearner && isEnrolled ? (
-              <span className="pill"><Check size={12} aria-hidden="true" /> Enrolled · {course.term}</span>
+              <>
+                <span className="pill"><Check size={12} aria-hidden="true" /> Enrolled · {course.term}</span>
+                {!isArchived && (
+                  <details className="course-options">
+                    <summary className="btn btn-ghost btn-sm btn-icon" aria-label="Course options" title="Course options">
+                      <MoreVertical size={18} aria-hidden="true" />
+                    </summary>
+                    <div className="course-options-menu">
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.currentTarget.closest('details')?.removeAttribute('open');
+                          void onLeaveCourse(course);
+                        }}
+                      >
+                        <LogOut size={16} aria-hidden="true" />
+                        <span>Leave course</span>
+                      </button>
+                    </div>
+                  </details>
+                )}
+              </>
             ) : isLearner ? (
               <button onClick={() => setIsJoinOpen(true)} className="btn btn-primary btn-sm">
                 <UserPlus size={14} aria-hidden="true" />

@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
-import { Archive, ArchiveRestore, ArrowRight, Check, Copy, EyeOff, GraduationCap, LogOut, Plus, Search, UserPlus, Users } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowRight, Check, Copy, EyeOff, GraduationCap, Plus, Search, UserPlus, Users } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { SecurityBouncerProxy } from '../../patterns/proxy';
 import { ClassroomAcademicFacade } from '../../patterns/facade/ClassroomAcademicFacade';
@@ -221,6 +221,7 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
     if (!window.confirm(`Leave ${course.code}: ${course.title.replace(/^[A-Z]{2,4}[\s-]\d{3,4}:\s*/i, '')}? Your submitted work and history will be preserved.`)) return;
     try {
       await api.leaveCourse(course.courseId);
+      onSelectCode(null);
       await facade.syncWithBackend(true);
       refreshCourses();
     } catch (error) {
@@ -291,6 +292,7 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
           course={selectedCourse}
           onArchiveCourse={handleArchiveCourse}
           onUnarchiveCourse={handleUnarchiveCourse}
+          onLeaveCourse={handleLeaveCourse}
           onBack={() => {
             onSelectCode(null);
             refreshCourses();
@@ -485,7 +487,7 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
             </div>
           ) : (
             <>
-              <ul className="course-grid course-grid-compact" style={{ listStyle: 'none' }}>
+              <ul className="course-grid" style={{ listStyle: 'none' }}>
                 {paginatedCourses.map((course) => {
                   const totalTopics = course.topicsCount ?? course.units.flatMap((u) => u.topics).length;
                   const coveredTopics = course.completedTopicsCount ?? course.units.flatMap((u) => u.topics).filter((t) => t.isCompleted).length;
@@ -499,7 +501,7 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
                     .split('•')
                     .map((s) => s.trim())
                     .filter((s) => s && !/credit/i.test(s));
-                  const subtitle = sectionParts.slice(0, 2).join(' · ') || course.term;
+                  const subtitle = [...sectionParts.slice(0, 2), course.instructor].join(' · ');
                   const upcomingText = (course.duePreview || '')
                     .replace(/^Due\s+/i, '')
                     .replace(/^Upcoming:\s*/i, '');
@@ -508,31 +510,34 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
                   return (
                     <li
                       key={course.code}
-                      className="course-card course-card-compact"
+                      className="course-card"
                       data-course-card
                       onClick={() => onSelectCode(course.code)}
                     >
-                      <div className="course-banner course-banner-compact" style={{ backgroundColor: theme.banner }}>
+                      <div className="course-banner" style={{ backgroundColor: theme.banner }}>
                         <div className="course-banner-top">
                           <span className="course-code truncate">{course.code}</span>
-                          {course.cohortCode && (
-                            <button
-                              type="button"
-                              className="course-code-copy"
-                              aria-label={`Copy class code ${course.cohortCode} for ${cleanTitle}`}
-                              title={`Copy class code: ${course.cohortCode}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void handleQuickCopyCode(course);
-                              }}
-                            >
-                              {isCopied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-                              <span>{isCopied ? 'Copied' : 'Code'}</span>
-                            </button>
-                          )}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            {!course.isActive && <span className="course-code">Archived</span>}
+                            {course.cohortCode && (
+                              <button
+                                type="button"
+                                className="course-code-copy"
+                                aria-label={`Copy class code ${course.cohortCode} for ${cleanTitle}`}
+                                title={`Copy class code: ${course.cohortCode}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleQuickCopyCode(course);
+                                }}
+                              >
+                                {isCopied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                                <span>{isCopied ? 'Copied' : 'Code'}</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
 
-                        <h2 className="course-title course-title-compact">
+                        <h2 className="course-title">
                           <button
                             type="button"
                             className="course-open"
@@ -547,34 +552,30 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
                         <div className="course-meta truncate" title={subtitle}>{subtitle}</div>
                       </div>
 
-                      <div className="course-body course-body-compact">
-                        <div className="course-progress-row">
-                          <span className="course-progress-label">Syllabus</span>
-                          <span className="course-progress-val num">
-                            {pct === null ? 'No topics yet' : `${pct}% · ${coveredTopics}/${totalTopics}`}
-                          </span>
-                        </div>
-                        <div className="bar bar-sm" aria-hidden="true">
-                          {(pct ?? 0) > 0 && (
-                            <div
-                              className="bar-fill"
-                              style={{ width: `${pct ?? 0}%`, backgroundColor: theme.accent }}
-                            />
-                          )}
+                      <div className="course-body">
+                        <div className="coverage">
+                          <div style={{ minWidth: 0 }}>
+                            <h3 className="coverage-title">Syllabus coverage</h3>
+                            <p className="coverage-sub num">
+                              {totalTopics === 0 ? 'No topics in the syllabus yet' : `${coveredTopics} of ${totalTopics} topics covered`}
+                            </p>
+                          </div>
+                          <CoverageRing pct={pct} color={theme.accent} />
                         </div>
 
                         {upcomingText && (
-                          <p className="course-due-line truncate" title={upcomingText}>
-                            <strong>Due:</strong> {upcomingText}
+                          <p className="upcoming" title={upcomingText}>
+                            <strong>Upcoming:</strong>
+                            <span className="truncate">{upcomingText}</span>
                           </p>
                         )}
                       </div>
 
-                      <div className="course-foot course-foot-compact">
+                      <div className="course-foot">
                         <span className="num">
                           {course.studentsCount === 1 ? '1 student' : `${course.studentsCount} students`}
                         </span>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                           <span className="num" style={{ color: course.isActive ? 'var(--success, #2f7d32)' : 'var(--muted)' }}>
                             {course.isActive ? 'Active' : 'Archived'}
                           </span>
@@ -800,7 +801,6 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                       {isStudent && isEnrolled && course.isActive && studentClassView === 'active' && (
-                        <>
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm"
@@ -812,18 +812,6 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
                             <EyeOff size={13} aria-hidden="true" />
                             <span>Hide Course</span>
                           </button>
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handleLeaveCourse(course);
-                            }}
-                          >
-                            <LogOut size={13} aria-hidden="true" />
-                            <span>Leave Course</span>
-                          </button>
-                        </>
                       )}
                       {isStudent && isEnrolled && course.isActive && studentClassView === 'hidden' && course.courseId && (
                         <button
@@ -852,6 +840,10 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode }) 
                           <span>Join</span>
                         </button>
                       )}
+                      <span className="course-foot-open" aria-hidden="true">
+                        <span>Open</span>
+                        <ArrowRight size={13} />
+                      </span>
                     </div>
                   </div>
                 </li>
