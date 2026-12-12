@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user, require_roles
 from app.db.database import get_db_with_user_context
-from app.schemas.poll import PollCreate, PollResponse, PollVoteRequest
+from app.schemas.poll import PollCreate, PollResponse, PollResultsEmailRequest, PollVoteRequest
 from app.services.poll_service import PollService
 from app.services.streaming.service import (
     NotificationDispatcher,
@@ -83,3 +83,20 @@ async def close_poll(
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
     return {"data": await PollService.close_poll(poll_id, user, session)}
+
+
+@poll_router.post("/{poll_id}/send-results")
+async def send_poll_results(
+    poll_id: int,
+    payload: PollResultsEmailRequest,
+    user: dict = Depends(require_roles("student")),
+    session: AsyncSession | None = Depends(get_db_with_user_context),
+):
+    return {
+        "data": await PollService.send_results_email(
+            poll_id,
+            payload,
+            user,
+            session,
+        )
+    }

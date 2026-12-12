@@ -1565,6 +1565,16 @@ class ApiClient {
     return res.data;
   }
 
+  public async sendPollResultsEmail(
+    pollId: number,
+    payload: { message?: string }
+  ): Promise<void> {
+    await this.request<{ data: { sent: boolean } }>(`/api/v1/polls/${pollId}/send-results`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
   // --- MCQ Quizzes ---
   public async listCourseQuizzes(courseId: number): Promise<BackendQuiz[]> {
     const res = await this.request<{ data: BackendQuiz[] }>(`/api/v1/courses/${courseId}/quizzes`);

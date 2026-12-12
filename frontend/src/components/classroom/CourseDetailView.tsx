@@ -114,6 +114,7 @@ export const CourseDetailView: React.FC<Props> = ({ course, onArchiveCourse, onU
   // Assignments, polls & gradebook state
   const [upcoming, setUpcoming] = useState<BackendAssignment[]>([]);
   const [coursePolls, setCoursePolls] = useState<BackendPoll[]>([]);
+  const [coursePollsError, setCoursePollsError] = useState<string | null>(null);
   const [gradebook, setGradebook] = useState<BackendGradebook | null>(null);
   const [dataError, setDataError] = useState<string | null>(null);
 
@@ -305,10 +306,15 @@ export const CourseDetailView: React.FC<Props> = ({ course, onArchiveCourse, onU
     const refreshCoursePolls = (bypassCache = false) => {
       api.listCoursePolls(courseId, bypassCache)
         .then((rows) => {
-          if (active) setCoursePolls(rows);
+          if (active) {
+            setCoursePolls(rows);
+            setCoursePollsError(null);
+          }
         })
-        .catch(() => {
-          if (active) setCoursePolls([]);
+        .catch((error: unknown) => {
+          if (active) {
+            setCoursePollsError(error instanceof Error ? error.message : 'Unable to load course polls');
+          }
         });
     };
     refreshCoursePolls(false);
@@ -929,27 +935,31 @@ export const CourseDetailView: React.FC<Props> = ({ course, onArchiveCourse, onU
                 </Suspense>
               )}
 
-              {coursePolls.length > 0 && (
-                <aside className="panel panel-compact" aria-labelledby="course-polls-title">
-                  <div className="rail-head">
-                    <h2 id="course-polls-title" className="rail-title">Class polls</h2>
-                    <span className="panel-note num">{coursePolls.length}</span>
-                  </div>
-                  <div className="stack" style={{ gap: '10px' }}>
-                    {coursePolls.map((poll) => (
-                      <PollCard
-                        key={poll.poll_id}
-                        poll={poll}
-                        canVote={isLearner && !isArchived}
-                        onUpdated={(updated) => setCoursePolls((current) => current.map((p) => (p.poll_id === updated.poll_id ? updated : p)))}
-                      />
-                    ))}
-                  </div>
-                </aside>
-              )}
             </div>
 
             <div className="stack stack-compact" style={{ minWidth: 0 }}>
+              {(coursePollsError || coursePolls.length > 0) && (
+                <section className="panel panel-compact" aria-labelledby="course-polls-title">
+                  <div className="rail-head">
+                    <h2 id="course-polls-title" className="rail-title">Class polls</h2>
+                    {coursePolls.length > 0 && <span className="panel-note num">{coursePolls.length}</span>}
+                  </div>
+                  {coursePollsError && <p className="notice notice-negative" role="alert">{coursePollsError}</p>}
+                  {coursePolls.length > 0 && (
+                    <div className="stack" style={{ gap: '10px' }}>
+                      {coursePolls.map((poll) => (
+                        <PollCard
+                          key={poll.poll_id}
+                          poll={poll}
+                          canVote={isLearner && !isArchived}
+                          onUpdated={(updated) => setCoursePolls((current) => current.map((p) => (p.poll_id === updated.poll_id ? updated : p)))}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
+
               {announcementsError && (
                 <p className="notice notice-negative" role="alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
                   <span>{announcementsError}</span>

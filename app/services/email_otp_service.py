@@ -38,6 +38,27 @@ class EmailOtpService:
             )
 
     @staticmethod
+    async def send_text_email(email: str, subject: str, content: str) -> None:
+        EmailOtpService._require_brevo()
+        message = EmailMessage()
+        message["From"] = settings.brevo_sender_email.strip()
+        message["To"] = email.strip()
+        message["Subject"] = subject
+        message.set_content(content)
+        try:
+            await EmailOtpService._send_message(message)
+        except httpx.HTTPError as exc:
+            if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (400, 422):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="The email provider rejected the address or sender. Check them and try again.",
+                ) from exc
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Unable to send the email. Check the address or try again later.",
+            ) from exc
+
+    @staticmethod
     async def issue(email: str, purpose: str, session: AsyncSession | None) -> bool:
         EmailOtpService._require_brevo()
         clean_email = email.strip().casefold()

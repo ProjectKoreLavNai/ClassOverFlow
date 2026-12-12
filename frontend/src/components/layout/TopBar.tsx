@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
-import { LogOut, Menu, X } from 'lucide-react';
+import { BarChart3, LogOut, Menu, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import api from '../../services/api';
+import api, { type BackendPoll } from '../../services/api';
 import { BrandMark } from './BrandMark';
 import { getPersonTint } from '../../utils/courseTheme';
 
@@ -9,14 +9,16 @@ const ProfileModal = lazy(() => import('../profile/ProfileModal').then((m) => ({
 
 interface Props {
   onNavigateHome: () => void;
+  onOpenPoll: (courseCode: string) => void;
   isNavOpen: boolean;
   onToggleNav: () => void;
 }
 
-export const TopBar: React.FC<Props> = React.memo(({ onNavigateHome, isNavOpen, onToggleNav }) => {
+export const TopBar: React.FC<Props> = React.memo(({ onNavigateHome, onOpenPoll, isNavOpen, onToggleNav }) => {
   const { session, logout } = useAuth();
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [unvotedPollsCount, setUnvotedPollsCount] = useState(0);
+  const [firstUnvotedPoll, setFirstUnvotedPoll] = useState<BackendPoll | null>(null);
 
   const isLearner = session?.role === 'student';
 
@@ -27,7 +29,9 @@ export const TopBar: React.FC<Props> = React.memo(({ onNavigateHome, isNavOpen, 
     }
     api.listMyPolls(true)
       .then((rows) => {
-        setUnvotedPollsCount(rows.filter((poll) => poll.is_open && poll.my_vote === null).length);
+        const unvoted = rows.filter((poll) => poll.is_open && poll.my_vote === null);
+        setUnvotedPollsCount(unvoted.length);
+        setFirstUnvotedPoll(unvoted[0] ?? null);
       })
       .catch(() => {
         // Non-blocking badge fetch
@@ -69,15 +73,24 @@ export const TopBar: React.FC<Props> = React.memo(({ onNavigateHome, isNavOpen, 
 
         {/* Right: the account (opens the profile) and sign out */}
         <div className="app-account">
+          {isLearner && firstUnvotedPoll && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => onOpenPoll(firstUnvotedPoll.course_code)}
+              aria-label={`${unvotedPollsCount} ${unvotedPollsCount === 1 ? 'poll' : 'polls'} awaiting your vote. Open the first poll in ${firstUnvotedPoll.course_code}`}
+              title={`${unvotedPollsCount} class ${unvotedPollsCount === 1 ? 'poll' : 'polls'} awaiting your vote`}
+            >
+              <BarChart3 size={15} aria-hidden="true" />
+              <span>Polls</span>
+              <span className="poll-badge num">{unvotedPollsCount}</span>
+            </button>
+          )}
           <button
             type="button"
             className="account-button"
             onClick={() => setIsProfileOpen(true)}
-            aria-label={
-              unvotedPollsCount > 0
-                ? `${session.name}, ${session.getRoleLabel()}. ${unvotedPollsCount} open class ${unvotedPollsCount === 1 ? 'poll' : 'polls'} awaiting your vote. Open profile`
-                : `${session.name}, ${session.getRoleLabel()}. Open profile`
-            }
+            aria-label={`${session.name}, ${session.getRoleLabel()}. Open profile`}
           >
             <span className="avatar" style={{ backgroundColor: getPersonTint(session.name) }} aria-hidden="true">
               {session.avatar}
@@ -86,14 +99,6 @@ export const TopBar: React.FC<Props> = React.memo(({ onNavigateHome, isNavOpen, 
               <span className="account-name">{session.name}</span>
               <span className="account-role">{session.getRoleLabel()}</span>
             </span>
-            {unvotedPollsCount > 0 && (
-              <span
-                className="poll-badge num"
-                title={`${unvotedPollsCount} open ${unvotedPollsCount === 1 ? 'poll' : 'polls'} awaiting your vote`}
-              >
-                {unvotedPollsCount}
-              </span>
-            )}
           </button>
 
           <button type="button" onClick={logout} className="btn btn-ghost btn-sm" aria-label="Sign out">

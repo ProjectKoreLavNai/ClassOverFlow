@@ -14,8 +14,15 @@ from app.core.background import spawn_background
 from app.db.connection import AsyncSessionLocal
 from app.repositories.in_memory_store import InMemoryStore
 from app.repositories.streaming_repository import StreamingRepository
-from app.schemas.poll import PollCreate, PollOptionTally, PollResponse, PollVoteRequest
+from app.schemas.poll import (
+    PollCreate,
+    PollOptionTally,
+    PollResponse,
+    PollResultsEmailRequest,
+    PollVoteRequest,
+)
 from app.services.course_service import CourseService
+from app.services.email_otp_service import EmailOtpService
 from app.services.streaming.payload_factory import StreamingEvent
 from app.services.streaming.service import NotificationDispatcher, StreamingService
 
@@ -84,7 +91,7 @@ class PollService:
     def format_poll_stream_content(question: str, options: list[str]) -> str:
         lines = [f"{idx + 1}. {label}" for idx, label in enumerate(options)]
         lines.append("")
-        lines.append("Open ClassOverFlow (Profile or Course Stream) to cast your vote — 1 vote per student.")
+        lines.append("Open the course Stream in ClassOverFlow to cast your vote — 1 vote per student.")
         return "\n".join(lines)
 
     @staticmethod
@@ -559,6 +566,113 @@ class PollService:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You are no longer appointed CR for this course")
         poll["status"] = "CLOSED"
         return PollService._hydrate_memory_poll(poll, user)
+
+    @staticmethod
+    async def send_results_email(
+        poll_id: int,
+        payload: PollResultsEmailRequest,
+        user: dict,
+        session: AsyncSession | None = None,
+    ) -> dict[str, bool]:
+        if user.get("role") != "student":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only the poll's Class Representative can send results",
+            )
+
+        if session is not None:
+            try:
+                poll_res = await session.execute(
+                    text(
+                        "SELECT p.poll_id, p.course_id, c.course_code, c.course_name, "
+                        "p.created_by, COALESCE(s.full_name, 'Class Representative') AS created_by_name, "
+                        "p.question, p.options, p.status, p.closes_at, p.created_at "
+                        "FROM public.cr_polls p "
+                        "JOIN public.courses c ON c.course_id = p.course_id "
+                        "LEFT JOIN public.students s ON s.student_id = p.created_by "
+                        "WHERE p.poll_id = :poll_id"
+                    ),
+                    {"poll_id": poll_id},
+                )
+                row = poll_res.mappings().one_or_none()
+            except ProgrammingError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Poll storage is not initialized; apply migration 017_cr_polls.sql",
+                ) from exc
+
+            if row is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Poll not found")
+            poll = dict(row)
+            if (
+                int(poll["created_by"]) != int(user["user_id"])
+                or not await StreamingRepository(session).is_course_cr(
+                    int(poll["course_id"]), int(user["user_id"])
+                )
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Only the appointed CR who created this poll can send its results",
+                )
+            course = await CourseService.require_course_access(
+                int(poll["course_id"]), user, session
+            )
+            result = (await PollService._hydrate_db_polls(session, [poll], user))[0]
+        else:
+            poll = InMemoryStore.polls.get(poll_id)
+            if poll is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Poll not found")
+            course = await CourseService.require_course_access(
+                int(poll["course_id"]), user, None
+            )
+            if (
+                int(poll["created_by"]) != int(user["user_id"])
+                or InMemoryStore.course_representatives.get(int(poll["course_id"])) != user.get("email")
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Only the appointed CR who created this poll can send its results",
+                )
+            result = PollService._hydrate_memory_poll(poll, user)
+
+        if result.is_open:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Close the poll before sending its results",
+            )
+
+        teacher_email = str(course.get("teacher_email") or "").strip()
+        if not teacher_email:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="No teacher email is configured for this course",
+            )
+
+        option_lines = [
+            f"- {option.label}: {option.votes} "
+            f"{'vote' if option.votes == 1 else 'votes'} ({option.percentage:.1f}%)"
+            for option in result.options
+        ]
+        body = [
+            f"Poll results for {result.course_code}",
+            "",
+            f"Question: {result.question}",
+            f"Total votes: {result.total_votes}",
+            "",
+            "Results:",
+            *option_lines,
+            "",
+            f"Sent by {result.created_by_name}, Class Representative.",
+        ]
+        if payload.message:
+            body.extend(["", "Additional message from the CR:", payload.message])
+
+        await EmailOtpService.send_text_email(
+            teacher_email,
+            f"Poll results for {result.course_code}",
+            "\n".join(body),
+        )
+        return {"sent": True}
 
     @staticmethod
     def _hydrate_memory_poll(poll: dict, user: dict) -> PollResponse:

@@ -51,6 +51,17 @@ class PollVoteRequest(BaseModel):
     option_index: int = Field(..., ge=0, le=3)
 
 
+class PollResultsEmailRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    message: str = Field(default="", max_length=2000)
+
+    @field_validator("message")
+    @classmethod
+    def normalize_message(cls, value: str) -> str:
+        return value.strip()
+
+
 class PollOptionTally(BaseModel):
     index: int
     label: str

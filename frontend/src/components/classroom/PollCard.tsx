@@ -9,7 +9,7 @@ interface Props {
   showCourseTag?: boolean;
   isCreator?: boolean;
   onUpdated: (updated: BackendPoll) => void;
-  onForwardToTeacher?: (poll: BackendPoll) => void;
+  onSendResultsToTeacher?: (poll: BackendPoll) => void;
 }
 
 export const PollCard: React.FC<Props> = ({
@@ -18,7 +18,7 @@ export const PollCard: React.FC<Props> = ({
   showCourseTag = false,
   isCreator = false,
   onUpdated,
-  onForwardToTeacher,
+  onSendResultsToTeacher,
 }) => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -151,7 +151,7 @@ export const PollCard: React.FC<Props> = ({
           {votedLabel ? ` · Your vote: ${votedLabel}` : showVoteButtons ? ' · 1 vote per student' : ''}
         </span>
 
-        {(isCreator || onForwardToTeacher) && (
+        {(isCreator || onSendResultsToTeacher) && (
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
             {isCreator && poll.is_open && (
               <button
@@ -164,15 +164,15 @@ export const PollCard: React.FC<Props> = ({
                 <span>Close poll</span>
               </button>
             )}
-            {onForwardToTeacher && (
+            {onSendResultsToTeacher && !poll.is_open && (
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
                 disabled={busy}
-                onClick={() => onForwardToTeacher(poll)}
+                onClick={() => onSendResultsToTeacher(poll)}
               >
                 <Send size={12} aria-hidden="true" />
-                <span>Send to teacher</span>
+                <span>Send results to teacher</span>
               </button>
             )}
           </div>

@@ -32,6 +32,9 @@ export const CRDeskView: React.FC = () => {
   const [pollClosesAt, setPollClosesAt] = useState('');
   const [isCreatingPoll, setIsCreatingPoll] = useState(false);
   const [pollFeedback, setPollFeedback] = useState<{ tone: 'positive' | 'negative'; text: string } | null>(null);
+  const [pollEmailTargetId, setPollEmailTargetId] = useState<number | null>(null);
+  const [pollEmailMessage, setPollEmailMessage] = useState('');
+  const [sendingResultsFor, setSendingResultsFor] = useState<number | null>(null);
 
   const loadPolls = useCallback(async (bypassCache = false) => {
     setLoadingPolls(true);
@@ -163,7 +166,7 @@ export const CRDeskView: React.FC = () => {
       setIsPollComposerOpen(false);
       setPollFeedback({
         tone: 'positive',
-        text: `Poll streamed to ${created.course_code} students (Profile, Course Stream, Discord & Telegram).`,
+        text: `Poll published in the ${created.course_code} course Stream. Students can vote there once from their account.`,
       });
     } catch (error) {
       setPollFeedback({
@@ -179,16 +182,38 @@ export const CRDeskView: React.FC = () => {
     setPolls((current) => current.map((item) => (item.poll_id === updated.poll_id ? updated : item)));
   };
 
-  const handleForwardPollToTeacher = (poll: BackendPoll) => {
-    const sorted = [...poll.options].sort((a, b) => b.votes - a.votes);
-    const leader = sorted[0];
-    const summary = leader && poll.total_votes > 0
-      ? `Leading option: "${leader.label}" (${leader.votes}/${poll.total_votes} votes, ${leader.percentage.toFixed(0)}%)`
-      : 'No votes cast yet.';
-    alert(`[${poll.course_code}] Poll summary ready for teacher email:\n"${poll.question}"\n${summary}`);
+  const handleSendResultsToTeacher = (poll: BackendPoll) => {
+    setPollEmailTargetId(poll.poll_id);
+    setPollEmailMessage('');
+    setPollFeedback(null);
   };
 
-  const currentUserId = session?.id ? Number(session.id) : null;
+  const handleSendPollResults = async (
+    event: React.FormEvent,
+    poll: BackendPoll,
+  ) => {
+    event.preventDefault();
+    setSendingResultsFor(poll.poll_id);
+    setPollFeedback(null);
+    try {
+      await api.sendPollResultsEmail(poll.poll_id, { message: pollEmailMessage.trim() });
+      setPollEmailTargetId(null);
+      setPollEmailMessage('');
+      setPollFeedback({
+        tone: 'positive',
+        text: `Results for ${poll.course_code} were emailed to the course teacher.`,
+      });
+    } catch (error) {
+      setPollFeedback({
+        tone: 'negative',
+        text: error instanceof Error ? error.message : 'Unable to email poll results.',
+      });
+    } finally {
+      setSendingResultsFor(null);
+    }
+  };
+
+  const currentUserId = session?.id ? Number(session.id.replace(/^usr_/, '')) : null;
 
   return (
     <div className="page">
@@ -196,7 +221,7 @@ export const CRDeskView: React.FC = () => {
         <div>
           <h1 className="page-title">CR desk</h1>
           <p className="page-sub">
-            {session?.name || 'Class representative'}{session?.roll ? `, roll ${session.roll}` : ''} · Discord &amp; Telegram notice broadcasts and class polls
+            {session?.name || 'Class representative'}{session?.roll ? `, roll ${session.roll}` : ''} · Student notices and course polls
           </p>
         </div>
       </div>
@@ -321,7 +346,7 @@ export const CRDeskView: React.FC = () => {
           )}
         </section>
 
-        {/* Part 3: Live Class Polls (1 vote per student, streamed to students) */}
+        {/* Polls are published in the selected course's Stream. */}
         <section className="panel" aria-labelledby="poll-title" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <div className="quiz-header">
             <div>
@@ -330,7 +355,7 @@ export const CRDeskView: React.FC = () => {
                 Class polls
               </h2>
               <p className="panel-note">
-                Streamed to student profiles, Course Stream, Discord &amp; Telegram · 1 vote per student
+                Published in the selected course Stream · one vote per student account · alerts follow student preferences
               </p>
             </div>
             {!isPollComposerOpen && courses.length > 0 && (
@@ -471,7 +496,7 @@ export const CRDeskView: React.FC = () => {
                 </button>
                 <button type="submit" className="btn btn-primary btn-sm" disabled={isCreatingPoll}>
                   <Send size={13} aria-hidden="true" />
-                  <span>{isCreatingPoll ? 'Streaming…' : 'Create & stream poll'}</span>
+                  <span>{isCreatingPoll ? 'Publishing…' : 'Publish to Course Stream'}</span>
                 </button>
               </div>
             </form>
@@ -491,15 +516,58 @@ export const CRDeskView: React.FC = () => {
           ) : (
             <div className="stack" style={{ gap: '10px' }}>
               {polls.map((poll) => (
-                <PollCard
-                  key={poll.poll_id}
-                  poll={poll}
-                  canVote
-                  showCourseTag
-                  isCreator={currentUserId !== null && poll.created_by === currentUserId}
-                  onUpdated={handlePollUpdated}
-                  onForwardToTeacher={handleForwardPollToTeacher}
-                />
+                <div key={poll.poll_id} className="stack" style={{ gap: '8px' }}>
+                  <PollCard
+                    poll={poll}
+                    canVote={false}
+                    showCourseTag
+                    isCreator={currentUserId !== null && poll.created_by === currentUserId}
+                    onUpdated={handlePollUpdated}
+                    onSendResultsToTeacher={
+                      currentUserId !== null && poll.created_by === currentUserId
+                        ? handleSendResultsToTeacher
+                        : undefined
+                    }
+                  />
+                  {pollEmailTargetId === poll.poll_id && (
+                    <form
+                      className="quiz-gen-box"
+                      onSubmit={(event) => void handleSendPollResults(event, poll)}
+                    >
+                      <h3 className="panel-title" style={{ fontSize: '1rem' }}>Send results to course teacher</h3>
+                      <p className="panel-note">The email includes the poll question, vote totals, and percentages.</p>
+                      <label className="field">
+                        <span className="field-label">Additional message <span className="field-optional">(optional)</span></span>
+                        <textarea
+                          className="textarea"
+                          value={pollEmailMessage}
+                          onChange={(event) => setPollEmailMessage(event.target.value)}
+                          maxLength={2000}
+                          rows={4}
+                          disabled={sendingResultsFor === poll.poll_id}
+                        />
+                      </label>
+                      <div className="composer-foot" style={{ marginTop: 0 }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={sendingResultsFor === poll.poll_id}
+                          onClick={() => setPollEmailTargetId(null)}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          className="btn btn-primary btn-sm"
+                          disabled={sendingResultsFor === poll.poll_id}
+                        >
+                          <Send size={13} aria-hidden="true" />
+                          <span>{sendingResultsFor === poll.poll_id ? 'Sending…' : 'Send email'}</span>
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
               ))}
             </div>
           )}

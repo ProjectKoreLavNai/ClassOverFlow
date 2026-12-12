@@ -86,6 +86,7 @@ const MainApplication: React.FC = () => {
       {/* Top bar: product mark and scope, the account, sign out; the menu button on a phone */}
       <TopBar
         onNavigateHome={handleNavigateHome}
+        onOpenPoll={openCourse}
         isNavOpen={isNavOpen}
         onToggleNav={handleToggleNav}
       />
