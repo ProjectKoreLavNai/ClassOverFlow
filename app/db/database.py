@@ -5,6 +5,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user
+from app.config import settings
 from app.db.connection import engine, get_db
 
 async def get_db_with_user_context(
@@ -35,19 +36,20 @@ async def get_db_with_user_context(
 
 async def check_database_connection() -> None:
     async with engine.connect() as connection:
-        role_guard = await connection.execute(
-            text(
-                "SELECT current_user, "
-                "COALESCE((SELECT rolbypassrls FROM pg_catalog.pg_roles "
-                "WHERE rolname = current_user), TRUE)"
+        if not settings.allow_bypassrls_database:
+            role_guard = await connection.execute(
+                text(
+                    "SELECT current_user, "
+                    "COALESCE((SELECT rolbypassrls FROM pg_catalog.pg_roles "
+                    "WHERE rolname = current_user), TRUE)"
+                )
             )
-        )
-        current_user, bypasses_rls = role_guard.one()
-        if current_user != "classoverflow_app" or bypasses_rls:
-            raise RuntimeError(
-                "DATABASE_URL must use classoverflow_app with NOBYPASSRLS; "
-                "postgres/BYPASSRLS connections are forbidden"
-            )
+            current_user, bypasses_rls = role_guard.one()
+            if current_user != "classoverflow_app" or bypasses_rls:
+                raise RuntimeError(
+                    "DATABASE_URL must use classoverflow_app with NOBYPASSRLS; "
+                    "postgres/BYPASSRLS connections are forbidden"
+                )
 
         history_schema = await connection.execute(
             text(

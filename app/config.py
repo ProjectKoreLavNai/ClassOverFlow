@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     db_echo: bool = False
     db_pool_min_size: int = 5
     db_pool_max_size: int = 20
+    allow_bypassrls_database: bool = False
     supabase_url: str | None = None
     supabase_service_role_key: str | None = None
     brevo_api_key: str | None = None

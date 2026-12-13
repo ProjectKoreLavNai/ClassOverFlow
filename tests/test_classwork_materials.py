@@ -176,11 +176,12 @@ def test_publish_is_row_locked_and_announcement_creation_is_race_safe():
     assert "ON CONFLICT (material_id) WHERE material_id IS NOT NULL DO NOTHING" in repository_source
 
 
-def test_runtime_database_guard_rejects_postgres_and_bypass_roles():
+def test_runtime_database_guard_has_explicit_bypass_opt_in():
     database_source = (
         Path(__file__).parents[1] / "app" / "db" / "database.py"
     ).read_text(encoding="utf-8")
 
+    assert "if not settings.allow_bypassrls_database:" in database_source
     assert 'current_user != "classoverflow_app"' in database_source
     assert "bypasses_rls" in database_source
     assert "postgres/BYPASSRLS connections are forbidden" in database_source
