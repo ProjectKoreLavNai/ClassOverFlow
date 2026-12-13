@@ -144,6 +144,10 @@ export interface BackendQuiz {
   end_time: string | null;
   status: 'DRAFT' | 'PUBLISHED' | 'CLOSED';
   created_at?: string;
+  server_now?: string;
+  results_released?: boolean;
+  student_attempt_status?: 'SUBMITTED' | 'TIMED_OUT' | 'ABSENT' | null;
+  student_score?: number | null;
   questions?: BackendQuizQuestion[];
 }
 
@@ -172,6 +176,7 @@ export interface BackendQuizCandidate extends Omit<BackendQuizQuestion, 'questio
 export interface BackendQuizGeneration {
   generation_id: number;
   quiz_id: number;
+  topic_id?: number | null;
   topic: string;
   question_count: number;
   difficulty: string;
@@ -192,6 +197,7 @@ export interface BackendQuizAttempt {
   status: 'IN_PROGRESS' | 'SUBMITTED' | 'TIMED_OUT';
   score: number | null;
   total_marks: number;
+  existing_attempt?: boolean;
   review_available?: boolean;
   questions?: BackendQuizQuestion[];
   selected_answers?: Record<string, 'A' | 'B' | 'C' | 'D' | null>;
@@ -227,6 +233,8 @@ export interface BackendMark {
   total_marks: number;
   recorded_at: string;
 }
+
+export type QuizCtPolicy = 'AVERAGE' | 'LATEST' | 'SUM_CAPPED';
 
 export interface BackendGradebook {
   course_id: number;
@@ -1411,6 +1419,25 @@ class ApiClient {
     return res.data;
   }
 
+  public async getQuizCtPolicy(courseId: number): Promise<QuizCtPolicy> {
+    const res = await this.request<{ data: { policy: QuizCtPolicy } }>(
+      `/api/v1/courses/${courseId}/quiz-ct-policy`,
+      { bypassCache: true }
+    );
+    return res.data.policy;
+  }
+
+  public async saveQuizCtPolicy(
+    courseId: number,
+    policy: QuizCtPolicy
+  ): Promise<QuizCtPolicy> {
+    const res = await this.request<{ data: { policy: QuizCtPolicy } }>(
+      `/api/v1/courses/${courseId}/quiz-ct-policy`,
+      { method: 'PUT', body: JSON.stringify({ policy }) }
+    );
+    return res.data.policy;
+  }
+
 
   // --- Announcements ---
   public async listAnnouncements(courseId: number): Promise<BackendAnnouncement[]> {
@@ -1648,7 +1675,10 @@ class ApiClient {
 
   // --- MCQ Quizzes ---
   public async listCourseQuizzes(courseId: number): Promise<BackendQuiz[]> {
-    const res = await this.request<{ data: BackendQuiz[] }>(`/api/v1/courses/${courseId}/quizzes`);
+    const res = await this.request<{ data: BackendQuiz[] }>(
+      `/api/v1/courses/${courseId}/quizzes`,
+      { bypassCache: true }
+    );
     return res.data;
   }
 
@@ -1700,7 +1730,7 @@ class ApiClient {
 
   public async generateQuizQuestions(
     quizId: number,
-    payload: { topic: string; question_count: number; difficulty: string; instructions: string }
+    payload: { topic_id: number; question_count: number; difficulty: string; instructions: string }
   ): Promise<BackendQuizGeneration> {
     const res = await this.request<{ data: BackendQuizGeneration }>(
       `/api/v1/quizzes/${quizId}/generations`,
@@ -1762,6 +1792,23 @@ class ApiClient {
     return res.data;
   }
 
+  public async updateQuizTiming(
+    quizId: number,
+    payload: {
+      duration_minutes: number;
+      start_time: string | null;
+      end_time: string | null;
+    }
+  ): Promise<Pick<BackendQuiz, 'quiz_id' | 'duration_minutes' | 'start_time' | 'end_time'>> {
+    const res = await this.request<{
+      data: Pick<BackendQuiz, 'quiz_id' | 'duration_minutes' | 'start_time' | 'end_time'>;
+    }>(`/api/v1/quizzes/${quizId}/timing`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    return res.data;
+  }
+
   public async listQuizResults(courseId: number, quizId: number): Promise<BackendQuizResultSummary[]> {
     const res = await this.request<{ data: BackendQuizResultSummary[] }>(
       `/api/v1/courses/${courseId}/quizzes/${quizId}/results`
@@ -1805,9 +1852,29 @@ class ApiClient {
     return res.data;
   }
 
+  public async finalizeQuizAttempt(
+    attemptId: number,
+    answers?: Array<{ question_id: number; selected_option: 'A' | 'B' | 'C' | 'D' }>
+  ): Promise<BackendQuizAttempt> {
+    const res = await this.request<{ data: BackendQuizAttempt }>(
+      `/api/v1/quizzes/attempts/${attemptId}/finalize`,
+      {
+        method: 'POST',
+        ...(answers ? { body: JSON.stringify({ answers }) } : {}),
+      }
+    );
+    return res.data;
+  }
+
   // Syllabus Topics
-  public async listTopics(courseId: number): Promise<BackendSyllabusSummary> {
-    const res = await this.request<{ data: BackendSyllabusSummary }>(`/api/v1/courses/${courseId}/topics`);
+  public async listTopics(
+    courseId: number,
+    bypassCache = false
+  ): Promise<BackendSyllabusSummary> {
+    const res = await this.request<{ data: BackendSyllabusSummary }>(
+      `/api/v1/courses/${courseId}/topics`,
+      { bypassCache }
+    );
     return res.data;
   }
 

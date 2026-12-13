@@ -9,6 +9,7 @@ from app.schemas.gradebook import (
     MarkCreate,
     MarksDistributionSave,
     MarkUpdate,
+    QuizCTPolicyUpdate,
 )
 from app.services.gradebook_service import GradebookService
 
@@ -46,6 +47,38 @@ async def save_marks_distribution(
         "data": await GradebookService.save_marks_distribution(
             course_id,
             [item.model_dump() for item in payload.items],
+            user,
+            session,
+        )
+    }
+
+
+@router.get("/{course_id}/quiz-ct-policy")
+async def get_quiz_ct_policy(
+    course_id: int,
+    user: dict = Depends(require_roles("teacher")),
+    session: AsyncSession | None = Depends(get_db_with_user_context),
+):
+    return {
+        "data": await GradebookService.get_quiz_ct_policy(
+            course_id,
+            user,
+            session,
+        )
+    }
+
+
+@router.put("/{course_id}/quiz-ct-policy")
+async def save_quiz_ct_policy(
+    course_id: int,
+    payload: QuizCTPolicyUpdate,
+    user: dict = Depends(require_roles("teacher")),
+    session: AsyncSession | None = Depends(get_db_with_user_context),
+):
+    return {
+        "data": await GradebookService.save_quiz_ct_policy(
+            course_id,
+            payload.policy,
             user,
             session,
         )

@@ -6,6 +6,19 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
+def validate_quiz_prompt_text(value: str) -> str:
+    sensitive_patterns = (
+        r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b",
+        r"\b(?:password|secret|api[_ -]?key|access[_ -]?token|service[_ -]?role[_ -]?key)\b\s*[:=]\s*\S+",
+        r"\b(?:student|learner)\s*(?:id|name|email|grade|score|marks|attendance)\s*[:=]",
+        r"\b(?:attendance|student\s+marks|student\s+grades)\s*[:=]",
+        r"(?<!\w)\+?\d[\d(). -]{8,}\d(?!\w)",
+    )
+    if any(re.search(pattern, value, re.IGNORECASE) for pattern in sensitive_patterns):
+        raise ValueError("Do not include student records, marks, attendance, credentials, or personal contact details")
+    return value
+
+
 class QuizCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     topic_id: int | None = Field(default=None, gt=0)
@@ -36,13 +49,29 @@ class QuizCreate(BaseModel):
         return self
 
 
+class QuizTimingUpdate(BaseModel):
+    duration_minutes: int = Field(gt=0, le=600)
+    start_time: datetime | None
+    end_time: datetime | None
+
+    @model_validator(mode="after")
+    def valid_window(self) -> "QuizTimingUpdate":
+        if self.start_time and self.start_time.tzinfo is None:
+            raise ValueError("start_time must include a timezone")
+        if self.end_time and self.end_time.tzinfo is None:
+            raise ValueError("end_time must include a timezone")
+        if self.start_time and self.end_time and self.end_time <= self.start_time:
+            raise ValueError("end_time must be after start_time")
+        return self
+
+
 class QuizGenerationRequest(BaseModel):
-    topic: str = Field(min_length=1, max_length=300)
+    topic_id: int = Field(gt=0)
     question_count: int = Field(ge=1, le=100)
     difficulty: str = Field(default="medium", min_length=1, max_length=40)
     instructions: str = Field(default="", max_length=2000)
 
-    @field_validator("topic", "difficulty")
+    @field_validator("difficulty")
     @classmethod
     def strip_required_text(cls, value: str) -> str:
         value = value.strip()
@@ -50,19 +79,10 @@ class QuizGenerationRequest(BaseModel):
             raise ValueError("value cannot be blank")
         return value
 
-    @field_validator("topic", "instructions")
+    @field_validator("instructions")
     @classmethod
     def reject_private_or_secret_material(cls, value: str) -> str:
-        sensitive_patterns = (
-            r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b",
-            r"\b(?:password|secret|api[_ -]?key|access[_ -]?token|service[_ -]?role[_ -]?key)\b\s*[:=]\s*\S+",
-            r"\b(?:student|learner)\s*(?:id|name|email|grade|score|marks|attendance)\s*[:=]",
-            r"\b(?:attendance|student\s+marks|student\s+grades)\s*[:=]",
-            r"(?<!\w)\+?\d[\d(). -]{8,}\d(?!\w)",
-        )
-        if any(re.search(pattern, value, re.IGNORECASE) for pattern in sensitive_patterns):
-            raise ValueError("Do not include student records, marks, attendance, credentials, or personal contact details")
-        return value
+        return validate_quiz_prompt_text(value)
 
 
 class QuizQuestionSelection(BaseModel):

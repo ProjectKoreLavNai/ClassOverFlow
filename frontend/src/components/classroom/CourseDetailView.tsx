@@ -267,6 +267,16 @@ export const CourseDetailView: React.FC<Props> = ({
     }
   }, [course.courseId]);
 
+  useEffect(() => {
+    const handleGradebookUpdated = () => {
+      void refreshGradebook(true);
+    };
+    window.addEventListener('classoverflow:gradebook-updated', handleGradebookUpdated);
+    return () => {
+      window.removeEventListener('classoverflow:gradebook-updated', handleGradebookUpdated);
+    };
+  }, [refreshGradebook]);
+
   // Initial load for a course: 3 parallel requests instead of 25+ sequential/N+1 calls.
   useEffect(() => {
     if (!course.courseId) return;

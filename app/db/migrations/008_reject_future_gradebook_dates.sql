@@ -25,7 +25,7 @@ RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 BEGIN
-    IF NEW.recorded_at > CURRENT_TIMESTAMP THEN
+    IF NEW.recorded_at > clock_timestamp() THEN
         RAISE EXCEPTION 'Mark date cannot be in the future'
             USING ERRCODE = 'check_violation';
     END IF;

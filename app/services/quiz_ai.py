@@ -49,6 +49,7 @@ def question_fingerprint(question: AIQuestion | dict) -> str:
 def generation_cache_key(
     *,
     topic: str,
+    topic_id: int | None = None,
     question_count: int,
     difficulty: str,
     instructions: str,
@@ -57,6 +58,7 @@ def generation_cache_key(
 ) -> str:
     safe_request = {
         "topic": topic.strip(),
+        "topic_id": topic_id,
         "question_count": question_count,
         "difficulty": difficulty.strip().casefold(),
         "instructions": instructions.strip(),

@@ -25,6 +25,32 @@ class GradebookRepository:
             raise LookupError("Course not found")
         return json.loads(distribution) if isinstance(distribution, str) else distribution
 
+    async def get_quiz_ct_policy(self, course_id: int) -> str:
+        result = await self.session.execute(
+            text(
+                "SELECT quiz_ct_policy FROM public.courses "
+                "WHERE course_id = :course_id"
+            ),
+            {"course_id": course_id},
+        )
+        policy = result.scalar_one_or_none()
+        if policy is None:
+            raise LookupError("Course not found")
+        return str(policy)
+
+    async def save_quiz_ct_policy(self, course_id: int, policy: str) -> str:
+        result = await self.session.execute(
+            text(
+                "UPDATE public.courses SET quiz_ct_policy = :policy "
+                "WHERE course_id = :course_id RETURNING quiz_ct_policy"
+            ),
+            {"course_id": course_id, "policy": policy},
+        )
+        saved_policy = result.scalar_one_or_none()
+        if saved_policy is None:
+            raise LookupError("Course not found")
+        return str(saved_policy)
+
     async def save_marks_distribution(
         self,
         course_id: int,

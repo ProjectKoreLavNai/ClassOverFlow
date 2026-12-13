@@ -21,6 +21,8 @@ from app.schemas.quiz import (
     QuizGenerationRequest,
     QuizQuestionSelection,
     QuizSubmit,
+    QuizTimingUpdate,
+    validate_quiz_prompt_text,
 )
 from app.services.course_service import CourseService
 from app.services.quiz_ai import (
@@ -148,17 +150,60 @@ class QuizService:
             if enrolled.scalar_one_or_none() is None:
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Course enrollment required")
             visibility = "q.status IN ('PUBLISHED', 'CLOSED')"
+            ended_quizzes = await session.execute(
+                text(
+                    "SELECT EXISTS (SELECT 1 FROM public.quizzes "
+                    "WHERE course_id = :course_id AND status IN ('PUBLISHED', 'CLOSED') "
+                    "AND (status = 'CLOSED' OR end_time <= clock_timestamp()))"
+                ),
+                {"course_id": course_id},
+            )
+            if ended_quizzes.scalar_one():
+                await session.execute(
+                    text("SELECT public.finalize_expired_quiz_attempts()")
+                )
+                await session.commit()
+                await QuizService._restore_user_context(session, user)
         else:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Quiz access required")
+
+        if user.get("role") == "student":
+            result_fields = (
+                "quiz_release.results_released, "
+                "CASE WHEN quiz_release.results_released "
+                "THEN COALESCE(attempt.attempt_status, 'ABSENT') END "
+                "AS student_attempt_status, "
+                "CASE WHEN quiz_release.results_released "
+                "THEN COALESCE(attempt.score, 0) END AS student_score "
+            )
+            result_joins = (
+                "LEFT JOIN public.quiz_attempts attempt "
+                "ON attempt.quiz_id = q.quiz_id AND attempt.student_id = :student_id "
+                "CROSS JOIN LATERAL (SELECT "
+                "public.quiz_answer_review_released(q.quiz_id) AS results_released) quiz_release "
+            )
+            params = {"course_id": course_id, "student_id": user["user_id"]}
+        else:
+            result_fields = (
+                "FALSE AS results_released, "
+                "NULL::TEXT AS student_attempt_status, "
+                "NULL::NUMERIC AS student_score "
+            )
+            result_joins = ""
+            params = {"course_id": course_id}
 
         result = await session.execute(
             text(
                 "SELECT q.quiz_id, q.course_id, q.title, q.topic_id, q.question_count, q.total_marks, "
-                "q.duration_minutes, q.start_time, q.end_time, q.status, q.created_at "
-                "FROM public.quizzes q WHERE q.course_id = :course_id AND "
+                "q.duration_minutes, q.start_time, q.end_time, q.status, q.created_at, "
+                "clock_timestamp() AS server_now, "
+                f"{result_fields}"
+                "FROM public.quizzes q "
+                f"{result_joins}"
+                "WHERE q.course_id = :course_id AND "
                 f"{visibility} ORDER BY q.created_at DESC"
             ),
-            {"course_id": course_id},
+            params,
         )
         return [dict(row) for row in result.mappings().all()]
 
@@ -199,6 +244,33 @@ class QuizService:
         return {"quiz_id": quiz_id, "deleted": True}
 
     @staticmethod
+    async def update_quiz_timing(
+        quiz_id: int,
+        payload: QuizTimingUpdate,
+        user: dict,
+        session: AsyncSession | None,
+    ) -> dict:
+        session = QuizService._require_database(session)
+        await QuizService._require_quiz_teacher(session, quiz_id, user, lock=True)
+        result = await session.execute(
+            text(
+                "UPDATE public.quizzes SET duration_minutes = :duration_minutes, "
+                "start_time = :start_time, end_time = :end_time "
+                "WHERE quiz_id = :quiz_id "
+                "RETURNING quiz_id, duration_minutes, start_time, end_time"
+            ),
+            {
+                "quiz_id": quiz_id,
+                "duration_minutes": payload.duration_minutes,
+                "start_time": payload.start_time,
+                "end_time": payload.end_time,
+            },
+        )
+        updated = result.mappings().one()
+        await session.commit()
+        return dict(updated)
+
+    @staticmethod
     async def get_quiz(
         quiz_id: int,
         user: dict,
@@ -235,6 +307,33 @@ class QuizService:
         session = self._require_database(session)
         quiz = await self._require_quiz_teacher(session, quiz_id, user, lock=True)
         self._require_draft(quiz)
+        topic_result = await session.execute(
+            text(
+                "SELECT topic_name FROM public.topics "
+                "WHERE topic_id = :topic_id AND course_id = :course_id"
+            ),
+            {"topic_id": payload.topic_id, "course_id": quiz["course_id"]},
+        )
+        topic_row = topic_result.mappings().one_or_none()
+        if topic_row is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Select a syllabus topic from this course",
+            )
+        try:
+            generation_topic = validate_quiz_prompt_text(
+                str(topic_row["topic_name"]).strip()
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=str(exc),
+            ) from exc
+        if not generation_topic or len(generation_topic) > 300:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="The selected syllabus topic cannot be used for generation",
+            )
         await session.execute(
             text(
                 "UPDATE public.questions SET generation_data = generation_data || "
@@ -278,7 +377,8 @@ class QuizService:
         }
         excluded_texts = [row["question_text"] for row in prior_rows]
         cache_key = generation_cache_key(
-            topic=payload.topic,
+            topic=generation_topic,
+            topic_id=payload.topic_id,
             question_count=payload.question_count,
             difficulty=payload.difficulty,
             instructions=payload.instructions,
@@ -291,6 +391,7 @@ class QuizService:
                 "VALUES (:quiz_id, 'GENERATION', NULL, NULL, jsonb_build_object("
                 "'requested_by', CAST(:requested_by AS INTEGER), "
                 "'topic', CAST(:topic AS TEXT), "
+                "'topic_id', CAST(:topic_id AS INTEGER), "
                 "'question_count', CAST(:question_count AS INTEGER), "
                 "'difficulty', CAST(:difficulty AS TEXT), "
                 "'instructions', CAST(:instructions AS TEXT), "
@@ -302,7 +403,8 @@ class QuizService:
             {
                 "quiz_id": quiz_id,
                 "requested_by": user["user_id"],
-                "topic": payload.topic,
+                "topic": generation_topic,
+                "topic_id": payload.topic_id,
                 "question_count": payload.question_count,
                 "difficulty": payload.difficulty,
                 "instructions": payload.instructions,
@@ -363,7 +465,7 @@ class QuizService:
                 await session.commit()
             questions = await self.ai_proxy.generate(
                 cached_questions=cached_questions,
-                topic=payload.topic,
+                topic=generation_topic,
                 question_count=payload.question_count,
                 difficulty=payload.difficulty,
                 instructions=payload.instructions,
@@ -458,7 +560,8 @@ class QuizService:
         )
         result = await session.execute(
             text(
-                "SELECT question_id AS generation_id, quiz_id, generation_data->>'topic' AS topic, "
+                "SELECT question_id AS generation_id, quiz_id, "
+                "(generation_data->>'topic_id')::int AS topic_id, generation_data->>'topic' AS topic, "
                 "(generation_data->>'question_count')::int AS question_count, "
                 "generation_data->>'difficulty' AS difficulty, "
                 "generation_data->>'instructions' AS instructions, "
@@ -486,7 +589,8 @@ class QuizService:
         )
         generation = await session.execute(
             text(
-                "SELECT question_id AS generation_id, quiz_id, generation_data->>'topic' AS topic, "
+                "SELECT question_id AS generation_id, quiz_id, "
+                "(generation_data->>'topic_id')::int AS topic_id, generation_data->>'topic' AS topic, "
                 "(generation_data->>'question_count')::int AS question_count, "
                 "generation_data->>'difficulty' AS difficulty, "
                 "generation_data->>'instructions' AS instructions, "
@@ -982,7 +1086,8 @@ class QuizService:
         )
         existing_attempt_id = existing_attempt.scalar_one_or_none()
         if existing_attempt_id is not None:
-            return await self.get_attempt(int(existing_attempt_id), user, session)
+            existing = await self.get_attempt(int(existing_attempt_id), user, session)
+            return {**existing, "existing_attempt": True}
         CourseService.require_course_active(quiz)
         if quiz["status"] != "PUBLISHED":
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Quiz is not published")
@@ -1054,6 +1159,70 @@ class QuizService:
             await self._restore_user_context(session, user)
             attempt, quiz = await QuizService._get_attempt_for_user(session, attempt_id, user)
         return await self._attempt_response(session, attempt, quiz, user)
+
+    async def finalize_saved_attempt(
+        self,
+        attempt_id: int,
+        user: dict,
+        session: AsyncSession | None,
+        payload: QuizSubmit | None = None,
+    ) -> dict:
+        session = QuizService._require_database(session)
+        attempt, quiz = await QuizService._get_attempt_for_user(
+            session, attempt_id, user, lock=True
+        )
+        if attempt["submitted_at"] is not None:
+            return await QuizService._attempt_response(session, attempt, quiz, user)
+
+        CourseService.require_course_active(quiz)
+        now_result = await session.execute(text("SELECT clock_timestamp()"))
+        timed_out = (
+            attempt["expires_at"] is not None
+            and now_result.scalar_one() >= attempt["expires_at"]
+        )
+        questions = await QuizService._questions_for_grading(session, quiz["quiz_id"])
+        if timed_out or payload is None:
+            selected_answers = QuizService._stored_answers(attempt)
+        else:
+            valid_question_ids = {int(question["question_id"]) for question in questions}
+            selected_answers = {
+                answer.question_id: answer.selected_option
+                for answer in payload.answers
+            }
+            if not set(selected_answers).issubset(valid_question_ids):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="An answer refers to a question outside this quiz",
+                )
+        graded = await self._grade_attempt(
+            session,
+            attempt,
+            quiz,
+            selected_answers,
+            timed_out=timed_out,
+            questions=questions,
+        )
+        if not graded:
+            await session.rollback()
+            await QuizService._restore_user_context(session, user)
+            attempt, quiz = await QuizService._get_attempt_for_user(
+                session, attempt_id, user, lock=True
+            )
+            if attempt["submitted_at"] is None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Attempt could not be finalized",
+                )
+            return await QuizService._attempt_response(session, attempt, quiz, user)
+
+        await session.commit()
+        await QuizService._restore_user_context(session, user)
+        completed_attempt, completed_quiz = await QuizService._get_attempt_for_user(
+            session, attempt_id, user
+        )
+        return await QuizService._attempt_response(
+            session, completed_attempt, completed_quiz, user
+        )
 
     async def submit_attempt(
         self,
