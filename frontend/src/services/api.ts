@@ -48,6 +48,37 @@ export interface UpcomingTodoAssignment {
   submitted_at?: string | null;
 }
 
+export interface CalendarEvent {
+  event_type: 'ASSIGNMENT' | 'QUIZ' | 'CLASS';
+  event_id: number;
+  course_id: number;
+  course_code: string;
+  course_name: string;
+  title: string;
+  start_at: string | null;
+  end_at: string | null;
+  status: string | null;
+  submission_status: string | null;
+  room: string | null;
+}
+
+export interface CalendarNote {
+  note_id: number;
+  note_date: string;
+  title: string;
+  body: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CalendarWeek {
+  week_start: string;
+  week_end: string;
+  timezone: string;
+  events: CalendarEvent[];
+  notes: CalendarNote[];
+}
+
 export interface BackendUser {
   user_id?: number;
   email: string;
@@ -1089,6 +1120,46 @@ class ApiClient {
       data: res.data,
       meta: res.meta ?? { limit: options.limit ?? 30, offset: options.offset ?? 0, has_more: false },
     };
+  }
+
+  public async getCalendarWeek(
+    weekStart: string,
+    timezone: string,
+    options: { bypassCache?: boolean; signal?: AbortSignal } = {}
+  ): Promise<CalendarWeek> {
+    const params = new URLSearchParams({ week_start: weekStart, timezone });
+    const response = await this.request<{ data: CalendarWeek }>(
+      `/api/v1/calendar/week?${params.toString()}`,
+      { ...options, cacheTtlMs: 0 }
+    );
+    return response.data;
+  }
+
+  public async createCalendarNote(payload: {
+    note_date: string;
+    title: string;
+    body: string;
+  }): Promise<CalendarNote> {
+    const response = await this.request<{ data: CalendarNote }>(
+      '/api/v1/calendar/notes',
+      { method: 'POST', body: JSON.stringify(payload) }
+    );
+    return response.data;
+  }
+
+  public async updateCalendarNote(
+    noteId: number,
+    payload: Partial<Pick<CalendarNote, 'note_date' | 'title' | 'body'>>
+  ): Promise<CalendarNote> {
+    const response = await this.request<{ data: CalendarNote }>(
+      `/api/v1/calendar/notes/${noteId}`,
+      { method: 'PATCH', body: JSON.stringify(payload) }
+    );
+    return response.data;
+  }
+
+  public async deleteCalendarNote(noteId: number): Promise<void> {
+    await this.request<void>(`/api/v1/calendar/notes/${noteId}`, { method: 'DELETE' });
   }
 
   public async createAssignment(

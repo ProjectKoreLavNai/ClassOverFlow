@@ -30,6 +30,7 @@ interface Props {
   isLearner: boolean;
   mode?: 'studio' | 'classwork';
   readOnly?: boolean;
+  focusQuizId?: number;
 }
 
 const errorMessage = (error: unknown) => (
@@ -89,6 +90,7 @@ export const QuizPanel: React.FC<Props> = ({
   isLearner,
   mode,
   readOnly = false,
+  focusQuizId,
 }) => {
   const effectiveMode = readOnly ? 'classwork' : mode ?? (canManage ? 'studio' : 'classwork');
   const isTeacher = canManage;
@@ -111,6 +113,7 @@ export const QuizPanel: React.FC<Props> = ({
 
   // Teacher studio workspace
   const [activeQuizId, setActiveQuizId] = useState<number | null>(null);
+  const handledCalendarQuizId = useRef<number | null>(null);
   const [quizDetail, setQuizDetail] = useState<BackendQuiz | null>(null);
   const [generations, setGenerations] = useState<BackendQuizGeneration[]>([]);
   const [selectedCandidates, setSelectedCandidates] = useState<BackendQuizCandidate[]>([]);
@@ -207,6 +210,25 @@ export const QuizPanel: React.FC<Props> = ({
     // The course ID defines the data scope of this panel.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [courseId]);
+
+  useEffect(() => {
+    if (
+      focusQuizId === undefined
+      || loading
+      || handledCalendarQuizId.current === focusQuizId
+      || !quizzes.some((quiz) => quiz.quiz_id === focusQuizId)
+    ) {
+      return;
+    }
+    handledCalendarQuizId.current = focusQuizId;
+    const frame = window.requestAnimationFrame(() => {
+      document.getElementById(`calendar-quiz-${focusQuizId}`)?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusQuizId, loading, quizzes]);
 
   useEffect(() => {
     if (!isTeacher || effectiveMode !== 'studio' || activeQuizId === null) {
@@ -762,7 +784,7 @@ export const QuizPanel: React.FC<Props> = ({
 
               return (
                 <li key={quiz.quiz_id}>
-                  <article className="panel assignment" aria-labelledby={`student-quiz-${quiz.quiz_id}`}>
+                  <article id={`calendar-quiz-${quiz.quiz_id}`} className="panel assignment" aria-labelledby={`student-quiz-${quiz.quiz_id}`}>
                     <header className="assignment-head">
                       <div className="assignment-head-main">
                         <div className="assignment-title-line">
@@ -1079,7 +1101,7 @@ export const QuizPanel: React.FC<Props> = ({
             const pill = quizStatusPill(quiz.status);
             const isSelected = activeQuizId === quiz.quiz_id;
             return (
-              <div key={quiz.quiz_id} className={`quiz-list-row${isSelected ? ' is-active' : ''}`}>
+              <div id={`calendar-quiz-${quiz.quiz_id}`} key={quiz.quiz_id} className={`quiz-list-row${isSelected ? ' is-active' : ''}`}>
                 <div className="quiz-list-main">
                   <div className="quiz-list-title">
                     <span>{quiz.title}</span>

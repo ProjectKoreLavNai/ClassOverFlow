@@ -25,6 +25,7 @@ import api, {
   type BackendMark,
   type BackendPoll,
   type BackendTopic,
+  type CalendarEvent,
 } from '../../services/api';
 import { formatDue } from '../../utils/assignmentFormat';
 import { AnnouncementCard } from './AnnouncementCard';
@@ -52,6 +53,7 @@ const AddTopicModal = lazy(() =>
 
 interface Props {
   course: CourseBlueprint;
+  calendarTarget?: CalendarEvent | null;
   onArchiveCourse: (course: CourseBlueprint) => Promise<void>;
   onUnarchiveCourse: (course: CourseBlueprint) => Promise<void>;
   onLeaveCourse: (course: CourseBlueprint) => Promise<void>;
@@ -95,6 +97,7 @@ const mapBackendAnnouncement = (item: BackendAnnouncement, courseCode: string): 
 
 export const CourseDetailView: React.FC<Props> = ({
   course,
+  calendarTarget,
   onArchiveCourse,
   onUnarchiveCourse,
   onLeaveCourse,
@@ -108,7 +111,9 @@ export const CourseDetailView: React.FC<Props> = ({
   const canEditCourseGrades = !isArchived && Boolean(session?.canEditGrades());
   const theme = getCourseTheme(course);
 
-  const [activeTab, setActiveTab] = useState<CourseTab>('stream');
+  const [activeTab, setActiveTab] = useState<CourseTab>(() => (
+    calendarTarget && calendarTarget.event_type !== 'CLASS' ? 'classwork' : 'stream'
+  ));
   const [, startTabTransition] = useTransition();
 
   // Stream / announcements state (paginated + batched comments)
@@ -1120,6 +1125,8 @@ export const CourseDetailView: React.FC<Props> = ({
               canManage={isCourseTeacher}
               topics={topics}
               readOnly={isArchived}
+              focusAssignmentId={calendarTarget?.event_type === 'ASSIGNMENT' ? calendarTarget.event_id : undefined}
+              focusQuizId={calendarTarget?.event_type === 'QUIZ' ? calendarTarget.event_id : undefined}
               onRefresh={refreshAssignments}
               onMaterialsChanged={refreshStreamForMaterials}
             />

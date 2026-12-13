@@ -132,16 +132,16 @@ export const Sidebar: React.FC<Props> = React.memo(({
         allowed: session ? session.role !== 'admin' : true
       },
       {
-        id: 'calendar',
-        label: 'Calendar',
-        icon: Calendar,
-        allowed: isTeacher
-      },
-      {
         id: 'todo',
         label: 'To-do',
         icon: CheckSquare,
         allowed: session ? session.canSubmitWork() : false
+      },
+      {
+        id: 'calendar',
+        label: 'Calendar',
+        icon: Calendar,
+        allowed: isTeacher || isLearner
       },
       {
         id: 'crdesk',

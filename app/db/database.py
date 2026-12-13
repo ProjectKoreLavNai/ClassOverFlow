@@ -66,6 +66,15 @@ async def check_database_connection() -> None:
                 "app/db/migrations/020_assignment_submission_history.sql"
             )
 
+        calendar_schema = await connection.execute(
+            text("SELECT to_regclass('public.calendar_notes') IS NOT NULL")
+        )
+        if not calendar_schema.scalar_one():
+            raise RuntimeError(
+                "Personal calendar-notes migration 028 is missing; apply "
+                "app/db/migrations/028_personal_calendar_notes.sql"
+            )
+
         course_representative_schema = await connection.execute(
             text(
                 "SELECT to_regclass('public.course_representatives') IS NOT NULL "
