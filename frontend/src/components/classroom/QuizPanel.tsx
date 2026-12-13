@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
-  Clock,
   Eye,
   EyeOff,
   Plus,
@@ -12,17 +11,24 @@ import {
   X,
 } from 'lucide-react';
 import {
-  ApiError,
+  type BackendTopic,
   type BackendQuiz,
   type BackendQuizAttempt,
   type BackendQuizCandidate,
   type BackendQuizGeneration,
   type BackendQuizQuestion,
   type BackendQuizResultSummary,
+  type QuizCtPolicy,
   api,
 } from '../../services/api';
-import { formatDue } from '../../utils/assignmentFormat';
+import {
+  formatQuizDue,
+  QUIZ_TIME_ZONE,
+  quizDateTimeFromIso,
+  quizDateTimeToIso,
+} from '../../utils/quizTime';
 import { getInitials, getPersonTint } from '../../utils/courseTheme';
+import { StudentQuizAttempt } from './StudentQuizAttempt';
 
 interface Props {
   courseId?: number;
@@ -30,13 +36,12 @@ interface Props {
   isLearner: boolean;
   mode?: 'studio' | 'classwork';
   readOnly?: boolean;
+  focusQuizId?: number;
 }
 
 const errorMessage = (error: unknown) => (
   error instanceof Error ? error.message : 'The quiz request could not be completed.'
 );
-
-const attemptStorageKey = (quizId: number) => `classoverflow:quiz-attempt:${quizId}`;
 
 const optionEntries = (question: {
   option_a: string;
@@ -61,8 +66,6 @@ const loadGenerationDetails = (
   )),
 );
 
-const localDateToIso = (value: string) => (value ? new Date(value).toISOString() : null);
-
 const formatMarks = (value: number) => (value === 1 ? '1 mark' : `${value} marks`);
 
 const quizStatusPill = (status: BackendQuiz['status']) => {
@@ -77,18 +80,13 @@ const attemptStatusPill = (status: BackendQuizResultSummary['attempt_status']) =
   return { label: 'In progress', tone: 'pill-data' };
 };
 
-const formatTimer = (seconds: number) => {
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
-  return `${mins}:${String(secs).padStart(2, '0')}`;
-};
-
 export const QuizPanel: React.FC<Props> = ({
   courseId,
   canManage,
   isLearner,
   mode,
   readOnly = false,
+  focusQuizId,
 }) => {
   const effectiveMode = readOnly ? 'classwork' : mode ?? (canManage ? 'studio' : 'classwork');
   const isTeacher = canManage;
@@ -111,6 +109,11 @@ export const QuizPanel: React.FC<Props> = ({
 
   // Teacher studio workspace
   const [activeQuizId, setActiveQuizId] = useState<number | null>(null);
+  const [editingTimingQuizId, setEditingTimingQuizId] = useState<number | null>(null);
+  const [timingDuration, setTimingDuration] = useState('');
+  const [timingStartsAt, setTimingStartsAt] = useState('');
+  const [timingEndsAt, setTimingEndsAt] = useState('');
+  const handledCalendarQuizId = useRef<number | null>(null);
   const [quizDetail, setQuizDetail] = useState<BackendQuiz | null>(null);
   const [generations, setGenerations] = useState<BackendQuizGeneration[]>([]);
   const [selectedCandidates, setSelectedCandidates] = useState<BackendQuizCandidate[]>([]);
@@ -119,25 +122,28 @@ export const QuizPanel: React.FC<Props> = ({
   const [teacherAttemptReview, setTeacherAttemptReview] = useState<BackendQuizAttempt | null>(null);
 
   // Generation controls
-  const [generationTopic, setGenerationTopic] = useState('');
+  const [generationTopicId, setGenerationTopicId] = useState('');
+  const [syllabusTopics, setSyllabusTopics] = useState<BackendTopic[]>([]);
+  const [syllabusTopicsLoading, setSyllabusTopicsLoading] = useState(false);
+  const [syllabusTopicsError, setSyllabusTopicsError] = useState<string | null>(null);
   const [generationCount, setGenerationCount] = useState('5');
   const [difficulty, setDifficulty] = useState('medium');
   const [instructions, setInstructions] = useState('');
+  const [quizCtPolicy, setQuizCtPolicy] = useState<QuizCtPolicy>('AVERAGE');
+  const [quizCtPolicyLoading, setQuizCtPolicyLoading] = useState(false);
+  const [quizCtPolicySaving, setQuizCtPolicySaving] = useState(false);
+  const [quizCtPolicyError, setQuizCtPolicyError] = useState<string | null>(null);
 
   // Teacher classwork preview (student-facing MCQ without answers)
   const [previewQuizId, setPreviewQuizId] = useState<number | null>(null);
   const [previewQuestions, setPreviewQuestions] = useState<Record<number, BackendQuizQuestion[]>>({});
   const [loadingPreviewId, setLoadingPreviewId] = useState<number | null>(null);
 
-  // Student attempt state
-  const [studentQuizId, setStudentQuizId] = useState<number | null>(null);
-  const [attempt, setAttempt] = useState<BackendQuizAttempt | null>(null);
-  const [answers, setAnswers] = useState<Record<number, 'A' | 'B' | 'C' | 'D'>>({});
-  const [answersReadyForAttempt, setAnswersReadyForAttempt] = useState<number | null>(null);
-  const [clock, setClock] = useState(Date.now());
-
+  const [serverTimeOffsetMs, setServerTimeOffsetMs] = useState(0);
   const quizLoadSequence = useRef(0);
-  const answerSaveQueue = useRef<Promise<void>>(Promise.resolve());
+  const selectedGenerationTopic = syllabusTopics.find(
+    (topic) => String(topic.topic_id) === generationTopicId,
+  );
 
   const activeQuiz = quizzes.find((quiz) => quiz.quiz_id === activeQuizId) ?? null;
   const visibleGenerations = useMemo(
@@ -164,26 +170,26 @@ export const QuizPanel: React.FC<Props> = ({
     () => quizzes.filter((quiz) => quiz.status !== 'DRAFT'),
     [quizzes],
   );
-  const remainingSeconds = attempt?.expires_at
-    ? Math.max(0, Math.ceil((Date.parse(attempt.expires_at) - clock) / 1000))
-    : 0;
-  const answeredCount = useMemo(
-    () => Object.values(answers).filter(Boolean).length,
-    [answers],
-  );
-
   const loadQuizzes = async () => {
     const requestId = ++quizLoadSequence.current;
     if (!courseId) {
       setQuizzes([]);
+      setServerTimeOffsetMs(0);
       setLoading(false);
       return;
     }
     setLoading(true);
     setError(null);
     try {
+      const requestStartedAt = Date.now();
       const rows = await api.listCourseQuizzes(courseId);
-      if (requestId === quizLoadSequence.current) setQuizzes(rows);
+      const responseReceivedAt = Date.now();
+      if (requestId === quizLoadSequence.current) {
+        setQuizzes(rows);
+        const serverNow = rows[0]?.server_now ? Date.parse(rows[0].server_now) : Number.NaN;
+        const clientMidpoint = (requestStartedAt + responseReceivedAt) / 2;
+        setServerTimeOffsetMs(Number.isFinite(serverNow) ? serverNow - clientMidpoint : 0);
+      }
     } catch (loadError) {
       if (requestId === quizLoadSequence.current) setError(errorMessage(loadError));
     } finally {
@@ -197,9 +203,7 @@ export const QuizPanel: React.FC<Props> = ({
     setIsComposerOpen(false);
     setPreviewQuizId(null);
     setPreviewQuestions({});
-    setStudentQuizId(null);
-    setAttempt(null);
-    setAnswersReadyForAttempt(null);
+    setServerTimeOffsetMs(0);
     setNotice(null);
     return () => {
       quizLoadSequence.current += 1;
@@ -207,6 +211,90 @@ export const QuizPanel: React.FC<Props> = ({
     // The course ID defines the data scope of this panel.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [courseId]);
+
+  useEffect(() => {
+    if (!courseId || !isTeacher || effectiveMode !== 'studio') {
+      setSyllabusTopics([]);
+      setGenerationTopicId('');
+      setSyllabusTopicsError(null);
+      setSyllabusTopicsLoading(false);
+      return;
+    }
+
+    let active = true;
+    setSyllabusTopics([]);
+    setGenerationTopicId('');
+    setSyllabusTopicsLoading(true);
+    setSyllabusTopicsError(null);
+    void api.listTopics(courseId, true)
+      .then(({ topics }) => {
+        if (!active) return;
+        setSyllabusTopics(topics);
+        setGenerationTopicId((current) => (
+          topics.some((topic) => String(topic.topic_id) === current)
+            ? current
+            : String(topics[0]?.topic_id ?? '')
+        ));
+      })
+      .catch((topicError: unknown) => {
+        if (!active) return;
+        setSyllabusTopics([]);
+        setGenerationTopicId('');
+        setSyllabusTopicsError(errorMessage(topicError));
+      })
+      .finally(() => {
+        if (active) setSyllabusTopicsLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [courseId, effectiveMode, isTeacher]);
+
+  useEffect(() => {
+    if (!courseId || !isTeacher || effectiveMode !== 'studio') {
+      setQuizCtPolicyLoading(false);
+      setQuizCtPolicyError(null);
+      return;
+    }
+
+    let active = true;
+    setQuizCtPolicyLoading(true);
+    setQuizCtPolicyError(null);
+    void api.getQuizCtPolicy(courseId)
+      .then((policy) => {
+        if (active) setQuizCtPolicy(policy);
+      })
+      .catch((policyError: unknown) => {
+        if (active) setQuizCtPolicyError(errorMessage(policyError));
+      })
+      .finally(() => {
+        if (active) setQuizCtPolicyLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [courseId, effectiveMode, isTeacher]);
+
+  useEffect(() => {
+    if (
+      focusQuizId === undefined
+      || loading
+      || handledCalendarQuizId.current === focusQuizId
+      || !quizzes.some((quiz) => quiz.quiz_id === focusQuizId)
+    ) {
+      return;
+    }
+    handledCalendarQuizId.current = focusQuizId;
+    const frame = window.requestAnimationFrame(() => {
+      document.getElementById(`calendar-quiz-${focusQuizId}`)?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusQuizId, loading, quizzes]);
 
   useEffect(() => {
     if (!isTeacher || effectiveMode !== 'studio' || activeQuizId === null) {
@@ -235,7 +323,6 @@ export const QuizPanel: React.FC<Props> = ({
         setGenerations(generationDetails);
         setSelectedCandidates(selected);
         setResults(quizResults);
-        setGenerationTopic(detail.title);
         setPublishedTab(quizResults.length > 0 ? 'results' : 'answer-script');
       } catch (loadError) {
         if (active) setError(errorMessage(loadError));
@@ -251,78 +338,6 @@ export const QuizPanel: React.FC<Props> = ({
     if (activeQuizId === null || !quizDetail) return;
     setGenerationCount(String(Math.max(1, Math.min(remainingCount || 1, 100))));
   }, [activeQuizId, quizDetail?.quiz_id, remainingCount]);
-
-  useEffect(() => {
-    if (!attempt || attempt.status !== 'IN_PROGRESS') return;
-    const timer = window.setInterval(() => setClock(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [attempt?.attempt_id, attempt?.status]);
-
-  useEffect(() => {
-    if (!isLearner || studentQuizId !== null) return;
-    const timer = window.setInterval(() => setClock(Date.now()), 5000);
-    return () => window.clearInterval(timer);
-  }, [isLearner, studentQuizId]);
-
-  useEffect(() => {
-    if (readOnly || !attempt || attempt.status !== 'IN_PROGRESS' || remainingSeconds > 0) return;
-    let active = true;
-    let timer: number | undefined;
-    const pollExpiredAttempt = async (): Promise<void> => {
-      try {
-        const updated = await api.getQuizAttempt(attempt.attempt_id);
-        if (!active) return;
-        setAttempt(updated);
-        if (updated.status === 'IN_PROGRESS' && active) {
-          timer = window.setTimeout(() => void pollExpiredAttempt(), 3000);
-        }
-      } catch (pollError) {
-        if (active) setError(errorMessage(pollError));
-        if (active) timer = window.setTimeout(() => void pollExpiredAttempt(), 3000);
-      }
-    };
-    void pollExpiredAttempt();
-    return () => {
-      active = false;
-      if (timer !== undefined) window.clearTimeout(timer);
-    };
-  }, [attempt?.attempt_id, attempt?.status, readOnly, remainingSeconds]);
-
-  useEffect(() => {
-    if (
-      !attempt ||
-      readOnly ||
-      attempt.status !== 'IN_PROGRESS' ||
-      answersReadyForAttempt !== attempt.attempt_id ||
-      busy
-    ) return;
-    const timer = window.setTimeout(() => {
-      const payload = Object.entries(answers).map(([questionId, selectedOption]) => ({
-        question_id: Number(questionId),
-        selected_option: selectedOption,
-      }));
-      const save = answerSaveQueue.current
-        .catch(() => undefined)
-        .then(() => api.saveQuizAttemptAnswers(attempt.attempt_id, payload));
-      answerSaveQueue.current = save.then(
-        () => undefined,
-        async (saveError) => {
-          try {
-            const updated = await api.getQuizAttempt(attempt.attempt_id);
-            setAttempt(updated);
-            setError(
-              updated.status === 'IN_PROGRESS'
-                ? errorMessage(saveError)
-                : null,
-            );
-          } catch {
-            setError(errorMessage(saveError));
-          }
-        },
-      );
-    }, 350);
-    return () => window.clearTimeout(timer);
-  }, [answers, answersReadyForAttempt, attempt?.attempt_id, attempt?.status, busy, readOnly]);
 
   const loadTeacherDetails = async () => {
     if (!activeQuizId || !courseId) return;
@@ -365,8 +380,8 @@ export const QuizPanel: React.FC<Props> = ({
         question_count: Number(requiredCount),
         total_marks: Number(totalMarks),
         duration_minutes: Number(duration),
-        start_time: localDateToIso(startsAt),
-        end_time: localDateToIso(endsAt),
+        start_time: quizDateTimeToIso(startsAt),
+        end_time: quizDateTimeToIso(endsAt),
       });
       resetComposer();
       setIsComposerOpen(false);
@@ -396,8 +411,8 @@ export const QuizPanel: React.FC<Props> = ({
   };
 
   const runGeneration = async () => {
-    if (!activeQuizId || !generationTopic.trim()) {
-      setError('Enter a topic for question generation.');
+    if (!activeQuizId || syllabusTopicsLoading || !selectedGenerationTopic) {
+      setError('Select a topic from the course syllabus before generating questions.');
       return;
     }
     setBusy(true);
@@ -405,7 +420,7 @@ export const QuizPanel: React.FC<Props> = ({
     setNotice(null);
     try {
       await api.generateQuizQuestions(activeQuizId, {
-        topic: generationTopic.trim(),
+        topic_id: selectedGenerationTopic.topic_id,
         question_count: Number(generationCount),
         difficulty,
         instructions,
@@ -420,6 +435,22 @@ export const QuizPanel: React.FC<Props> = ({
       }
     } finally {
       setBusy(false);
+    }
+  };
+
+  const updateQuizCtPolicy = async (policy: QuizCtPolicy) => {
+    if (!courseId) return;
+    setQuizCtPolicySaving(true);
+    setQuizCtPolicyError(null);
+    try {
+      const savedPolicy = await api.saveQuizCtPolicy(courseId, policy);
+      setQuizCtPolicy(savedPolicy);
+      window.dispatchEvent(new Event('classoverflow:gradebook-updated'));
+      setNotice('CT marks will use the selected quiz score calculation.');
+    } catch (policyError) {
+      setQuizCtPolicyError(errorMessage(policyError));
+    } finally {
+      setQuizCtPolicySaving(false);
     }
   };
 
@@ -512,6 +543,38 @@ export const QuizPanel: React.FC<Props> = ({
     }
   };
 
+  const editQuizTiming = (quiz: BackendQuiz) => {
+    setActiveQuizId(quiz.quiz_id);
+    setEditingTimingQuizId(quiz.quiz_id);
+    setTimingDuration(String(quiz.duration_minutes ?? 15));
+    setTimingStartsAt(quizDateTimeFromIso(quiz.start_time));
+    setTimingEndsAt(quizDateTimeFromIso(quiz.end_time));
+    setError(null);
+    setNotice(null);
+  };
+
+  const saveQuizTiming = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!activeQuiz || !courseId) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await api.updateQuizTiming(activeQuiz.quiz_id, {
+        duration_minutes: Number(timingDuration),
+        start_time: quizDateTimeToIso(timingStartsAt),
+        end_time: quizDateTimeToIso(timingEndsAt),
+      });
+      setEditingTimingQuizId(null);
+      await loadQuizzes();
+      setNotice('Quiz timing updated. Existing attempts keep their original expiry time.');
+    } catch (timingError) {
+      setError(errorMessage(timingError));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const toggleClassworkPreview = async (quizId: number) => {
     if (previewQuizId === quizId) {
       setPreviewQuizId(null);
@@ -535,73 +598,6 @@ export const QuizPanel: React.FC<Props> = ({
     }
   };
 
-  const openStudentAttempt = async (quiz: BackendQuiz) => {
-    if (readOnly) return;
-    setBusy(true);
-    setError(null);
-    setStudentQuizId(quiz.quiz_id);
-    setAttempt(null);
-    setAnswers({});
-    setAnswersReadyForAttempt(null);
-    try {
-      const storageKey = attemptStorageKey(quiz.quiz_id);
-      const storedAttemptId = window.sessionStorage.getItem(storageKey);
-      let started: BackendQuizAttempt;
-      if (storedAttemptId) {
-        try {
-          started = await api.getQuizAttempt(Number(storedAttemptId));
-        } catch (attemptError) {
-          if (!(attemptError instanceof ApiError) || attemptError.status !== 404) throw attemptError;
-          window.sessionStorage.removeItem(storageKey);
-          started = await api.startQuizAttempt(quiz.quiz_id);
-        }
-      } else {
-        started = await api.startQuizAttempt(quiz.quiz_id);
-      }
-      window.sessionStorage.setItem(attemptStorageKey(quiz.quiz_id), String(started.attempt_id));
-      const savedAnswers: Record<number, 'A' | 'B' | 'C' | 'D'> = {};
-      Object.entries(started.selected_answers ?? {}).forEach(([questionId, option]) => {
-        if (option) savedAnswers[Number(questionId)] = option;
-      });
-      setAnswers(savedAnswers);
-      setAttempt(started);
-      setAnswersReadyForAttempt(started.attempt_id);
-      setClock(Date.now());
-    } catch (startError) {
-      setError(errorMessage(startError));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const submitAnswers = async () => {
-    if (readOnly || !attempt) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await answerSaveQueue.current.catch(() => undefined);
-      const submitted = await api.submitQuizAttempt(
-        attempt.attempt_id,
-        Object.entries(answers).map(([questionId, selectedOption]) => ({
-          question_id: Number(questionId),
-          selected_option: selectedOption,
-        })),
-      );
-      setAttempt(submitted);
-    } catch (submitError) {
-      setError(errorMessage(submitError));
-      try {
-        const current = await api.getQuizAttempt(attempt.attempt_id);
-        setAttempt(current);
-        if (current.status !== 'IN_PROGRESS') setError(null);
-      } catch {
-        setError(errorMessage(submitError));
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const viewTeacherAttempt = async (result: BackendQuizResultSummary) => {
     if (teacherAttemptReview?.attempt_id === result.attempt_id) {
       setTeacherAttemptReview(null);
@@ -616,14 +612,6 @@ export const QuizPanel: React.FC<Props> = ({
     } finally {
       setBusy(false);
     }
-  };
-
-  const closeStudentAttempt = () => {
-    setStudentQuizId(null);
-    setAttempt(null);
-    setAnswers({});
-    setAnswersReadyForAttempt(null);
-    setError(null);
   };
 
   if (!courseId || (!canManage && !isLearner)) return null;
@@ -669,7 +657,7 @@ export const QuizPanel: React.FC<Props> = ({
                           <span>{quiz.question_count} questions</span>
                           <span>{formatMarks(quiz.total_marks)}</span>
                           <span>{quiz.duration_minutes} min</span>
-                          {quiz.end_time && <span>Closes {formatDue(quiz.end_time)}</span>}
+                          {quiz.end_time && <span>Closes {formatQuizDue(quiz.end_time)}</span>}
                         </p>
                       </div>
                       <button
@@ -724,178 +712,13 @@ export const QuizPanel: React.FC<Props> = ({
       );
     }
 
-    // Learner Classwork View
-    const activeStudentQuiz = publishedQuizzes.find((quiz) => quiz.quiz_id === studentQuizId) ?? null;
-
     return (
-      <section className="quiz-section" aria-labelledby="course-quizzes-title">
-        <div className="page-head" style={{ marginBottom: 0 }}>
-          <div>
-            <h2 id="course-quizzes-title" className="section-title" style={{ marginBottom: 0 }}>Quizzes</h2>
-            <p className="page-sub">
-              {loading
-                ? 'Loading quizzes…'
-                : publishedQuizzes.length === 0
-                  ? 'No quizzes have been published yet.'
-                  : `${publishedQuizzes.length} ${publishedQuizzes.length === 1 ? 'quiz' : 'quizzes'} · timed and graded automatically`}
-            </p>
-          </div>
-        </div>
-
-        {error && <p className="notice notice-negative" role="alert">{error}</p>}
-
-        {!loading && publishedQuizzes.length > 0 && (
-          <ol className="assignment-list" aria-label="Quizzes">
-            {publishedQuizzes.map((quiz) => {
-              const start = quiz.start_time ? Date.parse(quiz.start_time) : Number.NEGATIVE_INFINITY;
-              const end = quiz.end_time ? Date.parse(quiz.end_time) : Number.POSITIVE_INFINITY;
-              const now = clock;
-              const notStarted = now < start;
-              const ended = now > end;
-              const withinWindow = !notStarted && !ended;
-              const hasStoredAttempt = Boolean(window.sessionStorage.getItem(attemptStorageKey(quiz.quiz_id)));
-              const pill = quiz.status === 'CLOSED' || ended
-                ? { label: 'Closed', tone: '' }
-                : notStarted
-                  ? { label: 'Scheduled', tone: 'pill-warning' }
-                  : { label: 'Open', tone: 'pill-positive' };
-
-              return (
-                <li key={quiz.quiz_id}>
-                  <article className="panel assignment" aria-labelledby={`student-quiz-${quiz.quiz_id}`}>
-                    <header className="assignment-head">
-                      <div className="assignment-head-main">
-                        <div className="assignment-title-line">
-                          <h3 className="assignment-title" id={`student-quiz-${quiz.quiz_id}`}>{quiz.title}</h3>
-                          <span className={`pill ${pill.tone}`}>{pill.label}</span>
-                        </div>
-                        <p className="assignment-meta num">
-                          <span>{quiz.question_count} questions</span>
-                          <span>{formatMarks(quiz.total_marks)}</span>
-                          <span>{quiz.duration_minutes} min</span>
-                          {quiz.start_time && notStarted && <span>Opens {formatDue(quiz.start_time)}</span>}
-                          {quiz.end_time && <span>Closes {formatDue(quiz.end_time)}</span>}
-                        </p>
-                      </div>
-                      <button
-                        className="btn btn-primary btn-sm"
-                        type="button"
-                        disabled={readOnly || busy || (quiz.status !== 'PUBLISHED' && !hasStoredAttempt) || (!withinWindow && !hasStoredAttempt)}
-                        onClick={() => void openStudentAttempt(quiz)}
-                        title={withinWindow ? undefined : 'Outside the available quiz window'}
-                      >
-                        {hasStoredAttempt ? 'Resume / score' : 'Start quiz'}
-                      </button>
-                    </header>
-                  </article>
-                </li>
-              );
-            })}
-          </ol>
-        )}
-
-        {studentQuizId !== null && (
-          <section className="panel stack" aria-labelledby="student-attempt-title">
-            <div className="composer-head" style={{ marginBottom: 0 }}>
-              <h3 id="student-attempt-title" className="panel-title">
-                {activeStudentQuiz?.title ?? 'Quiz attempt'}
-              </h3>
-              <button type="button" className="btn btn-ghost btn-sm btn-icon" aria-label="Close quiz" onClick={closeStudentAttempt}>
-                <X size={16} aria-hidden="true" />
-              </button>
-            </div>
-
-            {!attempt && <p className="muted">Opening your quiz…</p>}
-
-            {attempt?.status === 'IN_PROGRESS' && (
-              <>
-                <div className="quiz-timer-bar">
-                  <span
-                    className={`quiz-timer-value num${remainingSeconds <= 60 ? ' is-urgent' : ''}`}
-                    aria-live="polite"
-                  >
-                    <Clock size={15} aria-hidden="true" />
-                    <span>Time left {formatTimer(remainingSeconds)}</span>
-                  </span>
-                  <span className="block-note num">
-                    {answeredCount} of {(attempt.questions ?? []).length} answered · saved automatically
-                  </span>
-                </div>
-
-                <div className="stack">
-                  {(attempt.questions ?? []).map((question, index) => (
-                    <article key={question.question_id} className="quiz-q-card">
-                      <div className="quiz-q-head">
-                        <h4 className="quiz-q-stem">
-                          {index + 1}. {question.question_text}
-                        </h4>
-                        <span className="pill num">{formatMarks(question.marks)}</span>
-                      </div>
-                      <div className="stack" style={{ gap: '8px' }}>
-                        {optionEntries(question).map(([option, value]) => {
-                          const chosen = answers[question.question_id] === option;
-                          return (
-                            <label
-                              key={option}
-                              className={`quiz-option-choice${chosen ? ' is-chosen' : ''}`}
-                            >
-                              <input
-                                type="radio"
-                                name={`question-${question.question_id}`}
-                                value={option}
-                                checked={chosen}
-                                disabled={readOnly || remainingSeconds === 0 || busy}
-                                onChange={() => setAnswers((current) => ({ ...current, [question.question_id]: option }))}
-                              />
-                              <span>
-                                <span className="quiz-option-key">{option}.</span>
-                                {value}
-                              </span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </article>
-                  ))}
-                </div>
-
-                <div className="composer-foot" style={{ marginTop: 0 }}>
-                  <span className="block-note">
-                    {remainingSeconds === 0
-                      ? 'Time expired — finalizing your submission…'
-                      : 'Review your selections before submitting.'}
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={readOnly || busy || remainingSeconds === 0}
-                    onClick={() => void submitAnswers()}
-                  >
-                    {busy ? 'Submitting…' : 'Submit answers'}
-                  </button>
-                </div>
-              </>
-            )}
-
-            {attempt && attempt.status !== 'IN_PROGRESS' && (
-              <div className="stack">
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
-                  <p className="grade-score num">
-                    {attempt.score ?? 0}
-                    <span> / {attempt.total_marks}</span>
-                  </p>
-                  <span className={`pill ${attempt.status === 'TIMED_OUT' ? 'pill-warning' : 'pill-positive'}`}>
-                    {attempt.status === 'TIMED_OUT' ? 'Time expired' : 'Submitted'}
-                  </span>
-                </div>
-                <p className="muted" style={{ fontSize: '0.9rem' }}>
-                  Your attempt has been submitted and graded automatically.
-                </p>
-              </div>
-            )}
-          </section>
-        )}
-      </section>
+      <StudentQuizAttempt
+        quizzes={publishedQuizzes}
+        loading={loading}
+        readOnly={readOnly}
+        serverTimeOffsetMs={serverTimeOffsetMs}
+      />
     );
   }
 
@@ -943,6 +766,34 @@ export const QuizPanel: React.FC<Props> = ({
 
       {error && <p className="notice notice-negative" role="alert">{error}</p>}
       {notice && <p className="notice notice-positive" role="status">{notice}</p>}
+
+      {isTeacher && effectiveMode === 'studio' && (
+        <>
+          <div className="quiz-action-bar" style={{ marginBottom: '16px' }}>
+            <label className="field" style={{ maxWidth: '420px' }}>
+              <span className="field-label">Quiz scores in the CT mark</span>
+              <select
+                className="select input"
+                value={quizCtPolicy}
+                disabled={quizCtPolicyLoading || quizCtPolicySaving}
+                onChange={(event) => {
+                  const { value } = event.target;
+                  if (value === 'AVERAGE' || value === 'LATEST' || value === 'SUM_CAPPED') {
+                    void updateQuizCtPolicy(value);
+                  }
+                }}
+              >
+                <option value="AVERAGE">Average quiz percentages, scaled to CT maximum</option>
+                <option value="LATEST">Latest completed quiz, scaled to CT maximum</option>
+                <option value="SUM_CAPPED">Sum quiz scores, capped at CT maximum</option>
+              </select>
+            </label>
+            {quizCtPolicyLoading && <span className="block-note">Loading CT policy…</span>}
+            {quizCtPolicySaving && <span className="block-note">Updating CT marks…</span>}
+          </div>
+          {quizCtPolicyError && <p className="notice notice-negative" role="alert">{quizCtPolicyError}</p>}
+        </>
+      )}
 
       {isComposerOpen && (
         <form className="quiz-gen-box" onSubmit={(event) => void createQuiz(event)}>
@@ -1031,13 +882,14 @@ export const QuizPanel: React.FC<Props> = ({
           {showSchedule && (
             <div className="split">
               <label className="field">
-                <span className="field-label">Available from</span>
+                <span className="field-label">Available from ({QUIZ_TIME_ZONE})</span>
                 <input className="input num" type="datetime-local" value={startsAt} onChange={(event) => setStartsAt(event.target.value)} />
               </label>
               <label className="field">
-                <span className="field-label">Available until</span>
+                <span className="field-label">Available until ({QUIZ_TIME_ZONE})</span>
                 <input className="input num" type="datetime-local" value={endsAt} onChange={(event) => setEndsAt(event.target.value)} />
               </label>
+              <p className="block-note">Quiz schedule times are interpreted in {QUIZ_TIME_ZONE}.</p>
             </div>
           )}
 
@@ -1079,7 +931,7 @@ export const QuizPanel: React.FC<Props> = ({
             const pill = quizStatusPill(quiz.status);
             const isSelected = activeQuizId === quiz.quiz_id;
             return (
-              <div key={quiz.quiz_id} className={`quiz-list-row${isSelected ? ' is-active' : ''}`}>
+              <div id={`calendar-quiz-${quiz.quiz_id}`} key={quiz.quiz_id} className={`quiz-list-row${isSelected ? ' is-active' : ''}`}>
                 <div className="quiz-list-main">
                   <div className="quiz-list-title">
                     <span>{quiz.title}</span>
@@ -1087,7 +939,7 @@ export const QuizPanel: React.FC<Props> = ({
                   </div>
                   <div className="quiz-list-meta num">
                     {quiz.question_count} questions · {formatMarks(quiz.total_marks)} · {quiz.duration_minutes} min
-                    {quiz.end_time ? ` · Closes ${formatDue(quiz.end_time)}` : ''}
+                    {quiz.end_time ? ` · Closes ${formatQuizDue(quiz.end_time)}` : ''}
                   </div>
                 </div>
                 <div className="quiz-action-group">
@@ -1096,6 +948,7 @@ export const QuizPanel: React.FC<Props> = ({
                     type="button"
                     onClick={() => {
                       setNotice(null);
+                      setEditingTimingQuizId(null);
                       setActiveQuizId(isSelected ? null : quiz.quiz_id);
                     }}
                   >
@@ -1135,6 +988,14 @@ export const QuizPanel: React.FC<Props> = ({
               </p>
             </div>
             <div className="quiz-action-group">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={busy}
+                onClick={() => editQuizTiming(activeQuiz)}
+              >
+                Edit timing
+              </button>
               {activeQuiz.status === 'PUBLISHED' && (
                 <button
                   type="button"
@@ -1149,12 +1010,69 @@ export const QuizPanel: React.FC<Props> = ({
                 type="button"
                 className="btn btn-ghost btn-sm btn-icon"
                 aria-label="Close quiz workspace"
-                onClick={() => setActiveQuizId(null)}
+                onClick={() => {
+                  setEditingTimingQuizId(null);
+                  setActiveQuizId(null);
+                }}
               >
                 <X size={16} aria-hidden="true" />
               </button>
             </div>
           </div>
+
+          {editingTimingQuizId === activeQuiz.quiz_id && (
+            <form className="quiz-gen-box" onSubmit={(event) => void saveQuizTiming(event)}>
+              <h4 className="panel-title">Edit quiz timing</h4>
+              <div className="quiz-field-row">
+                <label className="field">
+                  <span className="field-label">Duration (min)</span>
+                  <input
+                    className="input num"
+                    type="number"
+                    min="1"
+                    max="600"
+                    value={timingDuration}
+                    onChange={(event) => setTimingDuration(event.target.value)}
+                    required
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">Available from ({QUIZ_TIME_ZONE})</span>
+                  <input
+                    className="input num"
+                    type="datetime-local"
+                    value={timingStartsAt}
+                    onChange={(event) => setTimingStartsAt(event.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">Available until ({QUIZ_TIME_ZONE})</span>
+                  <input
+                    className="input num"
+                    type="datetime-local"
+                    value={timingEndsAt}
+                    onChange={(event) => setTimingEndsAt(event.target.value)}
+                  />
+                </label>
+              </div>
+              <p className="block-note">
+                Leave either availability time blank for no limit. Existing attempts keep their original expiry.
+              </p>
+              <div className="quiz-action-group">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={busy}
+                  onClick={() => setEditingTimingQuizId(null)}
+                >
+                  Cancel
+                </button>
+                <button className="btn btn-primary btn-sm" type="submit" disabled={busy}>
+                  {busy ? 'Saving…' : 'Save timing'}
+                </button>
+              </div>
+            </form>
+          )}
 
           {/* DRAFT WORKSPACE */}
           {activeQuiz.status === 'DRAFT' && !isFinalized && (
@@ -1162,14 +1080,22 @@ export const QuizPanel: React.FC<Props> = ({
               <div className="quiz-gen-box">
                 <div className="quiz-gen-grid">
                   <label className="field">
-                    <span className="field-label">Topic</span>
-                    <input
-                      className="input"
-                      value={generationTopic}
-                      onChange={(event) => setGenerationTopic(event.target.value)}
-                      placeholder="Topic or lecture focus"
-                      maxLength={300}
-                    />
+                    <span className="field-label">Syllabus topic</span>
+                    <select
+                      className="select input"
+                      value={generationTopicId}
+                      onChange={(event) => setGenerationTopicId(event.target.value)}
+                      disabled={syllabusTopicsLoading || syllabusTopics.length === 0}
+                    >
+                      <option value="">
+                        {syllabusTopicsLoading ? 'Loading syllabus topics…' : 'Select a syllabus topic'}
+                      </option>
+                      {syllabusTopics.map((topic) => (
+                        <option key={topic.topic_id} value={topic.topic_id}>
+                          {topic.sequence_no}. {topic.topic_name}
+                        </option>
+                      ))}
+                    </select>
                   </label>
                   <label className="field">
                     <span className="field-label">Generate</span>
@@ -1204,12 +1130,22 @@ export const QuizPanel: React.FC<Props> = ({
                   />
                 </label>
 
+                {syllabusTopicsError ? (
+                  <p className="notice notice-negative" role="alert">{syllabusTopicsError}</p>
+                ) : syllabusTopics.length === 0 && !syllabusTopicsLoading ? (
+                  <p className="block-note">Add topics to the course syllabus before generating quiz questions.</p>
+                ) : (
+                  <p className="block-note">
+                    Generate more batches from other syllabus topics to include multiple topics in this quiz.
+                  </p>
+                )}
+
                 <div className="quiz-action-bar">
                   <div className="quiz-action-group">
                     <button
                       type="button"
                       className={`btn btn-sm ${canPublishDraft ? 'btn-secondary' : 'btn-primary'}`}
-                      disabled={busy || remainingCount === 0 || !generationTopic.trim()}
+                      disabled={busy || syllabusTopicsLoading || remainingCount === 0 || !selectedGenerationTopic}
                       onClick={() => void runGeneration()}
                     >
                       <Sparkles size={14} aria-hidden="true" />
@@ -1428,7 +1364,7 @@ export const QuizPanel: React.FC<Props> = ({
                             <div className="roster-who">
                               <span className="roster-name">{result.student_name}</span>
                               <span className="roster-when num">
-                                {result.submitted_at ? `Submitted ${formatDue(result.submitted_at)}` : 'Attempt in progress'}
+                                {result.submitted_at ? `Submitted ${formatQuizDue(result.submitted_at)}` : 'Attempt in progress'}
                               </span>
                             </div>
                             <span className={`pill ${statusBadge.tone}`}>{statusBadge.label}</span>

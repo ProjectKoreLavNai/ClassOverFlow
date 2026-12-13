@@ -66,6 +66,15 @@ async def check_database_connection() -> None:
                 "app/db/migrations/020_assignment_submission_history.sql"
             )
 
+        calendar_schema = await connection.execute(
+            text("SELECT to_regclass('public.calendar_notes') IS NOT NULL")
+        )
+        if not calendar_schema.scalar_one():
+            raise RuntimeError(
+                "Personal calendar-notes migration 028 is missing; apply "
+                "app/db/migrations/028_personal_calendar_notes.sql"
+            )
+
         course_representative_schema = await connection.execute(
             text(
                 "SELECT to_regclass('public.course_representatives') IS NOT NULL "
@@ -76,6 +85,48 @@ async def check_database_connection() -> None:
             raise RuntimeError(
                 "Course representative migration 027 is missing; apply "
                 "app/db/migrations/027_course_specific_representatives.sql"
+            )
+
+        quiz_ct_gradebook_schema = await connection.execute(
+            text(
+                "SELECT "
+                "to_regprocedure('public.sync_quiz_ct_mark_for_student(integer,integer)') IS NOT NULL "
+                "AND to_regprocedure('public.sync_quiz_ct_mark_after_attempt()') IS NOT NULL "
+                "AND to_regprocedure('public.sync_quiz_ct_marks_after_course_change()') IS NOT NULL "
+                "AND EXISTS (SELECT 1 FROM pg_catalog.pg_trigger "
+                "WHERE tgrelid = 'public.quiz_attempts'::regclass "
+                "AND tgname = 'quiz_attempt_ct_gradebook_sync' AND NOT tgisinternal) "
+                "AND EXISTS (SELECT 1 FROM pg_catalog.pg_trigger "
+                "WHERE tgrelid = 'public.courses'::regclass "
+                "AND tgname = 'course_quiz_ct_gradebook_sync' AND NOT tgisinternal) "
+                "AND EXISTS (SELECT 1 FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'courses' "
+                "AND column_name = 'quiz_ct_policy')"
+            )
+        )
+        if not quiz_ct_gradebook_schema.scalar_one():
+            raise RuntimeError(
+                "Quiz-to-CT gradebook migration 025 is missing; apply "
+                "app/db/migrations/025_quiz_attempt_ct_gradebook_sync.sql"
+            )
+
+        quiz_timing_schema = await connection.execute(
+            text(
+                "SELECT "
+                "position('clock_timestamp()' IN "
+                "pg_get_functiondef('public.reject_future_mark_recorded_at()'::regprocedure)) > 0 "
+                "AND position('OLD.duration_minutes IS DISTINCT FROM NEW.duration_minutes' IN "
+                "pg_get_functiondef('public.guard_published_quiz_mutation()'::regprocedure)) = 0 "
+                "AND position('OLD.start_time IS DISTINCT FROM NEW.start_time' IN "
+                "pg_get_functiondef('public.guard_published_quiz_mutation()'::regprocedure)) = 0 "
+                "AND position('OLD.end_time IS DISTINCT FROM NEW.end_time' IN "
+                "pg_get_functiondef('public.guard_published_quiz_mutation()'::regprocedure)) = 0"
+            )
+        )
+        if not quiz_timing_schema.scalar_one():
+            raise RuntimeError(
+                "Quiz timing and mark timestamp migration 029 is missing; apply "
+                "app/db/migrations/029_quiz_timing_edits_and_mark_timestamp.sql"
             )
 
         result = await connection.execute(

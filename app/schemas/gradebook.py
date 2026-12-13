@@ -54,6 +54,10 @@ class MarksDistributionSave(BaseModel):
         return self
 
 
+class QuizCTPolicyUpdate(BaseModel):
+    policy: Literal["AVERAGE", "LATEST", "SUM_CAPPED"]
+
+
 class MarkCreate(BaseModel):
     student_id: int = Field(gt=0)
     assessment_name: str = Field(min_length=1, max_length=150)

@@ -3,6 +3,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { TopBar } from './components/layout/TopBar';
 import { Sidebar } from './components/layout/Sidebar';
 import { PageSkeleton } from './components/ui/Skeleton';
+import type { CalendarEvent } from './services/api';
 import {
   DEFAULT_ADMIN_ACCOUNT_FILTER,
   type AdminAccountFilter,
@@ -14,6 +15,7 @@ const ForbiddenModal = lazy(() => import('./components/security/ForbiddenModal')
 const ClassroomsHome = lazy(() => import('./components/views/ClassroomsHome').then((m) => ({ default: m.ClassroomsHome })));
 const CRDeskView = lazy(() => import('./components/views/CRDeskView').then((m) => ({ default: m.CRDeskView })));
 const StudentTodoView = lazy(() => import('./components/views/StudentTodoView').then((m) => ({ default: m.StudentTodoView })));
+const CalendarView = lazy(() => import('./components/views/CalendarView').then((m) => ({ default: m.CalendarView })));
 const AdminAccountsView = lazy(() => import('./components/views/AdminAccountsView').then((m) => ({ default: m.AdminAccountsView })));
 const AdminCoursesView = lazy(() => import('./components/views/AdminCoursesView').then((m) => ({ default: m.AdminCoursesView })));
 const AIStudioView = lazy(() => import('./components/views/AIStudioView').then((m) => ({ default: m.AIStudioView })));
@@ -23,10 +25,12 @@ const MainApplication: React.FC = () => {
   const [activeTab, setActiveTab] = useState<string>('classrooms');
   const [isNavOpen, setIsNavOpen] = useState(false);
   const [openCourseCode, setOpenCourseCode] = useState<string | null>(null);
+  const [calendarTarget, setCalendarTarget] = useState<CalendarEvent | null>(null);
   const [adminAccountFilter, setAdminAccountFilter] = useState<AdminAccountFilter>(DEFAULT_ADMIN_ACCOUNT_FILTER);
   const [, startTransition] = useTransition();
 
   const selectCourseCode = useCallback((code: string | null) => {
+    if (code === null) setCalendarTarget(null);
     startTransition(() => setOpenCourseCode(code));
   }, []);
 
@@ -35,6 +39,7 @@ const MainApplication: React.FC = () => {
     if (session) {
       setActiveTab(session.getLandingRoute());
       setOpenCourseCode(null);
+      setCalendarTarget(null);
       setAdminAccountFilter(DEFAULT_ADMIN_ACCOUNT_FILTER);
     }
   }, [session?.id, session?.role]);
@@ -44,6 +49,7 @@ const MainApplication: React.FC = () => {
     startTransition(() => {
       setActiveTab(tab);
       setOpenCourseCode(null);
+      setCalendarTarget(null);
     });
   }, []);
 
@@ -58,9 +64,19 @@ const MainApplication: React.FC = () => {
 
   const openCourse = useCallback((code: string) => {
     setIsNavOpen(false);
+    setCalendarTarget(null);
     startTransition(() => {
       setActiveTab('classrooms');
       setOpenCourseCode(code);
+    });
+  }, []);
+
+  const openCalendarEvent = useCallback((event: CalendarEvent) => {
+    setIsNavOpen(false);
+    startTransition(() => {
+      setActiveTab('classrooms');
+      setOpenCourseCode(event.course_code);
+      setCalendarTarget(event);
     });
   }, []);
 
@@ -106,26 +122,14 @@ const MainApplication: React.FC = () => {
         {/* Dynamic Workspace View */}
         <main className="app-main" id="main">
           <Suspense fallback={<PageSkeleton />}>
-            {activeTab === 'classrooms' && <ClassroomsHome selectedCode={openCourseCode} onSelectCode={selectCourseCode} />}
-            {activeTab === 'calendar' && (
-              <div className="page page-teacher">
-                <div className="page-head page-head-compact">
-                  <div>
-                    <h1 className="page-title">Calendar</h1>
-                    <p className="page-sub">Upcoming classes and deadlines across your courses</p>
-                  </div>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => selectTab('classrooms')}>
-                    Back to Home
-                  </button>
-                </div>
-                <div className="panel panel-compact" style={{ maxWidth: '560px' }}>
-                  <h2 className="panel-title">Calendar view coming soon</h2>
-                  <p className="muted" style={{ marginTop: '6px', fontSize: '0.9rem' }}>
-                    Scheduled class sessions, assignment due dates, and quiz windows will appear here.
-                  </p>
-                </div>
-              </div>
+            {activeTab === 'classrooms' && (
+              <ClassroomsHome
+                selectedCode={openCourseCode}
+                onSelectCode={selectCourseCode}
+                calendarTarget={calendarTarget}
+              />
             )}
+            {activeTab === 'calendar' && <CalendarView onOpenEvent={openCalendarEvent} />}
             {activeTab === 'todo' && <StudentTodoView onOpenCourse={openCourse} />}
             {activeTab === 'crdesk' && <CRDeskView />}
             {activeTab === 'admin-accounts' && (

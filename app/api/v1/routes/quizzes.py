@@ -9,6 +9,7 @@ from app.schemas.quiz import (
     QuizGenerationRequest,
     QuizQuestionSelection,
     QuizSubmit,
+    QuizTimingUpdate,
 )
 from app.services.quiz_service import QuizService
 
@@ -67,6 +68,20 @@ async def delete_draft_quiz(
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
     return {"data": await _service.delete_draft_quiz(quiz_id, user, session)}
+
+
+@quiz_router.put("/{quiz_id}/timing")
+async def update_quiz_timing(
+    quiz_id: int,
+    payload: QuizTimingUpdate,
+    user: dict = Depends(require_roles("teacher")),
+    session: AsyncSession | None = Depends(get_db_with_user_context),
+):
+    return {
+        "data": await _service.update_quiz_timing(
+            quiz_id, payload, user, session
+        )
+    }
 
 
 @quiz_router.post("/{quiz_id}/generations", status_code=status.HTTP_201_CREATED)
@@ -178,6 +193,20 @@ async def get_quiz_attempt(
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
     return {"data": await _service.get_attempt(attempt_id, user, session)}
+
+
+@quiz_router.post("/attempts/{attempt_id}/finalize")
+async def finalize_quiz_attempt(
+    attempt_id: int,
+    user: dict = Depends(require_roles("student")),
+    payload: QuizSubmit | None = None,
+    session: AsyncSession | None = Depends(get_db_with_user_context),
+):
+    return {
+        "data": await _service.finalize_saved_attempt(
+            attempt_id, user, session, payload
+        )
+    }
 
 
 @quiz_router.post("/attempts/{attempt_id}/submit")

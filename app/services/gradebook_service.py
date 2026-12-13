@@ -95,6 +95,34 @@ class GradebookService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
     @staticmethod
+    async def get_quiz_ct_policy(
+        course_id: int,
+        user: dict,
+        session: AsyncSession | None,
+    ) -> dict:
+        repository = await GradebookService._get_owned_repository(course_id, user, session)
+        try:
+            return {"policy": await repository.get_quiz_ct_policy(course_id)}
+        except LookupError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    @staticmethod
+    async def save_quiz_ct_policy(
+        course_id: int,
+        policy: str,
+        user: dict,
+        session: AsyncSession | None,
+    ) -> dict:
+        repository = await GradebookService._get_owned_repository(course_id, user, session)
+        try:
+            saved_policy = await repository.save_quiz_ct_policy(course_id, policy)
+            await session.commit()
+        except LookupError as exc:
+            await session.rollback()
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        return {"policy": saved_policy}
+
+    @staticmethod
     async def save_marks_distribution(
         course_id: int,
         items: list[dict],

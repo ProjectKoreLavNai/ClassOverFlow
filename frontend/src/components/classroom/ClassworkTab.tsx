@@ -38,6 +38,8 @@ interface Props {
   canManage: boolean;
   topics: BackendTopic[];
   readOnly?: boolean;
+  focusAssignmentId?: number;
+  focusQuizId?: number;
   onMaterialsChanged?: () => void;
   onRefresh: () => Promise<void>;
 }
@@ -246,6 +248,8 @@ export const ClassworkTab: React.FC<Props> = ({
   canManage,
   topics,
   readOnly = false,
+  focusAssignmentId,
+  focusQuizId,
   onMaterialsChanged,
   onRefresh,
 }) => {
@@ -307,10 +311,25 @@ export const ClassworkTab: React.FC<Props> = ({
     past: false,
   });
   const [selectedAssignmentId, setSelectedAssignmentId] = useState<number | null>(null);
+  const handledCalendarAssignmentId = useRef<number | null>(null);
   const [gradeMarks, setGradeMarks] = useState<Record<number, string>>({});
   const [gradeFeedback, setGradeFeedback] = useState<Record<number, string>>({});
   const [overrideChecks, setOverrideChecks] = useState<Record<number, boolean>>({});
   const [overrideReasons, setOverrideReasons] = useState<Record<number, string>>({});
+
+  useEffect(() => {
+    if (
+      focusAssignmentId === undefined
+      || handledCalendarAssignmentId.current === focusAssignmentId
+      || !assignments.some((assignment) => assignment.assignment_id === focusAssignmentId)
+    ) {
+      return;
+    }
+    handledCalendarAssignmentId.current = focusAssignmentId;
+    setVisibleAssignmentsCount(assignments.length);
+    setCollapsedAssignmentGroups({ current: false, past: false });
+    setSelectedAssignmentId(focusAssignmentId);
+  }, [assignments, focusAssignmentId]);
 
   // Confirmations fade after a few seconds; problems stay until the next action replaces them.
   const say = (key: number, text: string, tone: Tone = 'neutral') => {
@@ -1608,6 +1627,7 @@ export const ClassworkTab: React.FC<Props> = ({
           canManage={canManage}
           isLearner={isLearner}
           mode="studio"
+          focusQuizId={focusQuizId}
         />
       )}
 
@@ -1618,6 +1638,7 @@ export const ClassworkTab: React.FC<Props> = ({
           isLearner={isLearner}
           mode="classwork"
           readOnly={readOnly}
+          focusQuizId={focusQuizId}
         />
       )}
       {submissionHistory && (
