@@ -40,6 +40,7 @@ export class AuthSessionManager {
 
   private currentSession: IUserSession | null = null;
   private listeners: AuthListener[] = [];
+  private logoutInFlight: Promise<void> | null = null;
 
   // Chain of Responsibility Pipeline. Email format and password rules are not
   // checked here: the backend validates them and its error is shown as-is.
@@ -171,6 +172,7 @@ export class AuthSessionManager {
     try {
       const profile = await api.getProfile();
       const current = this.currentSession;
+      if (!current) return;
       const user = this.toAcademicUser(profile, {
         id: current.id,
         email: current.email,
@@ -183,6 +185,7 @@ export class AuthSessionManager {
       this.startSession(user, current.token);
       this.notify('profile_update');
     } catch (err) {
+      if (!this.currentSession) return;
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         api.setTokens(null, null);
         this.currentSession = null;
@@ -209,6 +212,7 @@ export class AuthSessionManager {
 
     try {
       const authData = await api.login({ email: cleanEmail, password });
+      this.logoutInFlight = null;
       this.rateLimiter.resetAttempts(cleanEmail);
       const user = this.toAcademicUser(authData.user, { email: cleanEmail });
       const session = this.startSession(user, authData.access_token);
@@ -259,15 +263,37 @@ export class AuthSessionManager {
     }
   }
 
-  public async logout(): Promise<void> {
-    try {
-      await api.logout();
-    } catch (e) {
-      console.warn('API logout error:', e);
+  public async logout(delayMs = 0): Promise<void> {
+    if (this.logoutInFlight) {
+      return this.logoutInFlight;
     }
+
+    // Clear local session credentials immediately so no further authenticated
+    // requests can be sent, while optionally holding the UI transition briefly.
     this.currentSession = null;
     this.clearProfile();
-    this.notify('logout');
+
+    const wait = delayMs > 0
+      ? new Promise<void>((resolve) => setTimeout(resolve, delayMs))
+      : Promise.resolve();
+
+    const run = Promise.all([
+      api.logout().catch((e) => {
+        console.warn('API logout error:', e);
+      }),
+      wait,
+    ])
+      .then(() => {
+        this.notify('logout');
+      })
+      .finally(() => {
+        if (this.logoutInFlight === run) {
+          this.logoutInFlight = null;
+        }
+      });
+
+    this.logoutInFlight = run;
+    return run;
   }
 
   public async updateProfile(values: {

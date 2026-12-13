@@ -483,6 +483,7 @@ class ApiClient {
   private refreshToken: string | null = null;
   private getCache = new Map<string, CacheEntry>();
   private inFlightGets = new Map<string, Promise<unknown>>();
+  private logoutPromise: Promise<void> | null = null;
 
   constructor() {
     // Wipe credentials that older builds left in localStorage.
@@ -508,6 +509,9 @@ class ApiClient {
   }
 
   public setTokens(accessToken: string | null, refreshToken: string | null = null) {
+    if (accessToken) {
+      this.logoutPromise = null;
+    }
     this.token = accessToken;
     writeSession(ACCESS_KEY, accessToken);
     this.getCache.clear();
@@ -752,19 +756,40 @@ class ApiClient {
   }
 
   public async logout(): Promise<void> {
-    const refreshToken = this.getRefreshToken();
-    try {
-      if (refreshToken && this.token) {
-        await this.request('/api/v1/auth/logout', {
-          method: 'POST',
-          body: JSON.stringify({ refresh_token: refreshToken }),
-        });
-      }
-    } catch (e) {
-      console.warn('Backend logout encountered error, clearing tokens locally:', e);
-    } finally {
-      this.setTokens(null, null);
+    if (this.logoutPromise) {
+      return this.logoutPromise;
     }
+
+    const accessToken = this.token;
+    const refreshToken = this.getRefreshToken();
+
+    // Clear local tokens synchronously so no further authenticated requests can be
+    // sent and a subsequent sign-in cannot be overwritten when this completes.
+    this.setTokens(null, null);
+
+    if (!refreshToken || !accessToken) {
+      return;
+    }
+
+    const run = this.request('/api/v1/auth/logout', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    })
+      .then(() => undefined)
+      .catch((e) => {
+        console.warn('Backend logout encountered error, clearing tokens locally:', e);
+      })
+      .finally(() => {
+        if (this.logoutPromise === run) {
+          this.logoutPromise = null;
+        }
+      });
+
+    this.logoutPromise = run;
+    return run;
   }
 
   public async getProfile(): Promise<BackendUser> {

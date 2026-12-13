@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { AcademicRole, FilterResult, IUserSession } from '../types/auth';
 import { AuthSessionManager } from '../patterns/singleton';
 import type { SecurityCheckResult, SecurityViolation } from '../patterns/proxy';
@@ -26,6 +26,7 @@ interface AuthContextValue {
   verifyRegistrationEmail: (email: string, otp: string) => Promise<FilterResult>;
   updateProfile: (data: { fullName: string; username: string; phone?: string }) => Promise<IUserSession>;
   logout: () => Promise<void>;
+  isLoggingOut: boolean;
   /** Development only: signs in as a seeded demo account. Fails in production builds. */
   switchPersona: (role: AcademicRole) => Promise<AuthResult>;
   verifyResetEmail: (email: string) => Promise<{ success: boolean; message?: string; retryAfter?: number }>;
@@ -41,6 +42,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [session, setSession] = useState<IUserSession | null>(authManager.getCurrentSession());
   const [securityViolation, setSecurityViolation] = useState<SecurityViolation | null>(null);
   const [isBackendConnected, setIsBackendConnected] = useState<boolean>(false);
+  const [isLoggingOut, setIsLoggingOut] = useState<boolean>(false);
+  const isLoggingOutRef = useRef<boolean>(false);
 
   useEffect(() => {
     let active = true;
@@ -101,9 +104,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [authManager]);
 
   const logout = useCallback(async () => {
-    ClassroomAcademicFacade.getInstance().clearCache();
-    await authManager.logout();
-    setSession(null);
+    if (isLoggingOutRef.current) return;
+    isLoggingOutRef.current = true;
+    setIsLoggingOut(true);
+    try {
+      ClassroomAcademicFacade.getInstance().clearCache();
+      await authManager.logout(1000);
+      setSession(null);
+    } finally {
+      isLoggingOutRef.current = false;
+      setIsLoggingOut(false);
+    }
   }, [authManager]);
 
   const switchPersona = useCallback(async (role: AcademicRole): Promise<AuthResult> => {
@@ -140,6 +151,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       verifyRegistrationEmail,
       updateProfile,
       logout,
+      isLoggingOut,
       switchPersona,
       verifyResetEmail,
       resetPassword,
@@ -156,6 +168,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       verifyRegistrationEmail,
       updateProfile,
       logout,
+      isLoggingOut,
       switchPersona,
       verifyResetEmail,
       resetPassword,

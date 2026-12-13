@@ -15,8 +15,9 @@ interface Props {
 }
 
 export const TopBar: React.FC<Props> = React.memo(({ onNavigateHome, onOpenPoll, isNavOpen, onToggleNav }) => {
-  const { session, logout } = useAuth();
+  const { session, logout, isLoggingOut } = useAuth();
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [isLogoutConfirmOpen, setIsLogoutConfirmOpen] = useState(false);
   const [unvotedPollsCount, setUnvotedPollsCount] = useState(0);
   const [firstUnvotedPoll, setFirstUnvotedPoll] = useState<BackendPoll | null>(null);
 
@@ -45,6 +46,17 @@ export const TopBar: React.FC<Props> = React.memo(({ onNavigateHome, onOpenPoll,
     window.addEventListener('classoverflow:polls-updated', handler);
     return () => window.removeEventListener('classoverflow:polls-updated', handler);
   }, [session, isLearner, refreshPollBadge]);
+
+  useEffect(() => {
+    if (!isLogoutConfirmOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isLoggingOut) {
+        setIsLogoutConfirmOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isLogoutConfirmOpen, isLoggingOut]);
 
   if (!session) return null;
 
@@ -101,9 +113,15 @@ export const TopBar: React.FC<Props> = React.memo(({ onNavigateHome, onOpenPoll,
             </span>
           </button>
 
-          <button type="button" onClick={logout} className="btn btn-ghost btn-sm" aria-label="Sign out">
+          <button
+            type="button"
+            onClick={() => setIsLogoutConfirmOpen(true)}
+            disabled={isLoggingOut}
+            className="btn btn-ghost btn-sm"
+            aria-label={isLoggingOut ? 'Signing out' : 'Sign out'}
+          >
             <LogOut size={15} aria-hidden="true" />
-            <span className="signout-label">Sign out</span>
+            <span className="signout-label">{isLoggingOut ? 'Signing out…' : 'Sign out'}</span>
           </button>
         </div>
       </header>
@@ -113,6 +131,66 @@ export const TopBar: React.FC<Props> = React.memo(({ onNavigateHome, onOpenPoll,
         <Suspense fallback={null}>
           <ProfileModal isOpen={isProfileOpen} onClose={() => setIsProfileOpen(false)} />
         </Suspense>
+      )}
+
+      {/* Logout Confirmation Modal */}
+      {isLogoutConfirmOpen && (
+        <div
+          className="modal-overlay"
+          onClick={() => {
+            if (!isLoggingOut) setIsLogoutConfirmOpen(false);
+          }}
+        >
+          <div
+            className="modal"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="logout-confirm-title"
+            aria-describedby="logout-confirm-desc"
+            onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: '400px' }}
+          >
+            <button
+              type="button"
+              onClick={() => setIsLogoutConfirmOpen(false)}
+              disabled={isLoggingOut}
+              className="btn btn-ghost btn-sm btn-icon modal-close"
+              aria-label="Close"
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
+              <LogOut size={20} style={{ color: 'var(--negative)', flexShrink: 0 }} aria-hidden="true" />
+              <h2 id="logout-confirm-title" className="modal-title" style={{ margin: 0 }}>
+                Are you sure you want to log out?
+              </h2>
+            </div>
+
+            <p id="logout-confirm-desc" className="modal-desc" style={{ marginBottom: '20px' }}>
+              You will be signed out of your current session.
+            </p>
+
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setIsLogoutConfirmOpen(false)}
+                disabled={isLoggingOut}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => void logout()}
+                disabled={isLoggingOut}
+              >
+                {isLoggingOut ? 'Logging out…' : 'Log out'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </>
   );
