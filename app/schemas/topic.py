@@ -3,10 +3,12 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class TopicCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     topic_name: str = Field(..., min_length=1, max_length=200)
     description: Optional[str] = Field(default=None, max_length=2000)
     weightage_pct: float = Field(default=10.0, ge=0.0, le=100.0)
@@ -25,6 +27,8 @@ class TopicCreate(BaseModel):
 
 
 class TopicUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     topic_name: Optional[str] = Field(default=None, min_length=1, max_length=200)
     description: Optional[str] = Field(default=None, max_length=2000)
     weightage_pct: Optional[float] = Field(default=None, ge=0.0, le=100.0)
@@ -36,7 +40,9 @@ class TopicUpdate(BaseModel):
             if self.topic_name is None or not self.topic_name.strip():
                 raise ValueError("topic_name cannot be null or blank")
             self.topic_name = self.topic_name.strip()
-        if "description" in self.model_fields_set and self.description is not None:
+        if "description" in self.model_fields_set:
+            if self.description is None:
+                raise ValueError("description cannot be null")
             cleaned = self.description.strip()
             self.description = cleaned if cleaned else None
         if "weightage_pct" in self.model_fields_set:
