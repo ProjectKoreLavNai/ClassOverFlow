@@ -2,12 +2,20 @@ from __future__ import annotations
 
 import logging
 import uuid
+import hashlib
+import io
+import json
+import re
+import unicodedata
+import asyncio
 from pathlib import Path
 from typing import Sequence
 from urllib.parse import quote
 
 from fastapi import HTTPException, UploadFile, status
 from fastapi.responses import Response
+import httpx
+from pypdf import PdfReader
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,6 +24,8 @@ from app.repositories.class_material_repository import ClassMaterialRepository
 from app.repositories.topic_repository import TopicRepository
 from app.services.assignment_service import AssignmentService
 from app.services.course_service import CourseService
+from app.services.quiz_ai import MCQGenerationProxy
+from app.schemas.lecture_summary import LectureSummary
 from app.services.supabase_storage import ASSIGNMENT_STORAGE_BUCKET, SupabaseStorage
 
 logger = logging.getLogger(__name__)
@@ -362,6 +372,251 @@ class ClassMaterialService:
                 detail="The file record was removed, but its storage object could not be deleted.",
             ) from exc
         return {"deleted": True, "file_id": file_id}
+
+    @staticmethod
+    def _normalize_pdf_text(pages: list[str]) -> str:
+        cleaned_pages = []
+        for page in pages:
+            text = unicodedata.normalize("NFKC", page or "")
+            text = re.sub(r"[ \t]+", " ", text)
+            text = re.sub(r"\n{3,}", "\n\n", text)
+            cleaned_pages.append(text.strip())
+
+        repeated_lines: set[str] = set()
+        line_counts: dict[str, int] = {}
+        for page in cleaned_pages:
+            lines = [line.strip() for line in page.splitlines() if line.strip()]
+            candidates = lines[:3] + lines[-3:]
+            for line in candidates:
+                key = line.casefold()
+                line_counts[key] = line_counts.get(key, 0) + 1
+        for line, count in line_counts.items():
+            if count >= 2:
+                repeated_lines.add(line)
+
+        result_lines: list[str] = []
+        seen: set[str] = set()
+        for page in cleaned_pages:
+            for line in page.splitlines():
+                line = re.sub(r"\s+", " ", line).strip()
+                if not line or line.casefold() in repeated_lines:
+                    continue
+                key = line.casefold()
+                if key not in seen:
+                    seen.add(key)
+                    result_lines.append(line)
+        return "\n".join(result_lines).strip()
+
+    @staticmethod
+    def _sanitize_academic_text(text: str) -> str:
+        text = unicodedata.normalize("NFKC", text)
+        text = re.sub(
+            r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b",
+            "[REDACTED]",
+            text,
+            flags=re.IGNORECASE,
+        )
+        text = re.sub(
+            r"(?:\+?\d[\d\-\s().]{7,}\d)",
+            "[REDACTED]",
+            text,
+        )
+        text = re.sub(
+            r"(?i)\b(?:student|teacher|instructor|author|creator|created\s+by|"
+            r"submitted\s+by|name|registration(?:\s+number)?|student\s*id|roll(?:\s+)?no\.?)"
+            r"\s*(?:[:\-]|\s)\s*[^\n,;]+",
+            "[REDACTED]",
+            text,
+        )
+        text = re.sub(r"\b(?:ID|ROLL|REG(?:ISTRATION)?)[-:\s]*[A-Z0-9/-]{3,}\b", "[REDACTED]", text, flags=re.IGNORECASE)
+        text = re.sub(r"[ \t]+", " ", text)
+        text = re.sub(r"\n{3,}", "\n\n", text)
+        return text.strip()[:30000]
+
+    @staticmethod
+    def _extract_pdf_text(content: bytes) -> str:
+        reader = PdfReader(io.BytesIO(content), strict=True)
+        if len(reader.pages) < 1 or len(reader.pages) > 10:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="PDF must contain 1-10 pages",
+            )
+        pages = []
+        for page in reader.pages:
+            try:
+                pages.append(page.extract_text() or "")
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="The PDF text could not be read",
+                ) from exc
+        return ClassMaterialService._normalize_pdf_text(pages)
+
+    @staticmethod
+    async def get_lecture_summary(
+        material_id: int,
+        file_id: int,
+        user: dict,
+        session: AsyncSession | None,
+    ) -> dict:
+        ClassMaterialService._require_database(session)
+        if user["role"] != "student":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Student access required")
+        repository = ClassMaterialRepository(session)
+        material = await repository.get_by_id(material_id)
+        if material is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Material not found")
+        await CourseService.require_course_access(material["course_id"], user, session)
+        if material["status"] != "PUBLISHED":
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Material not found")
+        file_row = await repository.get_file(material_id, file_id, for_update=True)
+        if file_row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Material file not found")
+        note = await repository.get_lecture_note(
+            source_file_id=file_id,
+            student_id=user["user_id"],
+        )
+        if note is None:
+            return {"data": None, "ai_generated": True, "cached": False}
+        try:
+            summary = LectureSummary.model_validate_json(note["summary_text"])
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="The stored lecture summary is invalid",
+            ) from exc
+        return {"data": summary.model_dump(), "ai_generated": True, "cached": True}
+
+    @staticmethod
+    async def generate_lecture_summary(
+        material_id: int,
+        file_id: int,
+        user: dict,
+        session: AsyncSession | None,
+    ) -> dict:
+        ClassMaterialService._require_database(session)
+        if user["role"] != "student":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Student access required")
+        repository = ClassMaterialRepository(session)
+        material = await repository.get_by_id(material_id)
+        if material is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Material not found")
+        await CourseService.require_course_access(material["course_id"], user, session, for_write=True)
+        if material["status"] != "PUBLISHED":
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Material not found")
+        file_row = await repository.get_file(material_id, file_id, for_update=True)
+        if file_row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Material file not found")
+
+        existing = await repository.get_lecture_note(
+            source_file_id=file_id,
+            student_id=user["user_id"],
+        )
+        if existing is not None:
+            try:
+                summary = LectureSummary.model_validate_json(existing["summary_text"])
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="The stored lecture summary is invalid",
+                ) from exc
+            return {"data": summary.model_dump(), "ai_generated": True, "cached": True}
+
+        if file_row["mime_type"] != "application/pdf":
+            raise HTTPException(
+                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                detail="Lecture summarization requires a PDF",
+            )
+        content = await SupabaseStorage.download_object(
+            file_row["storage_bucket"] or ASSIGNMENT_STORAGE_BUCKET,
+            file_row["storage_url"],
+            max_bytes=int(file_row["file_size"]),
+        )
+        if len(content) != int(file_row["file_size"]):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Stored file size does not match its database metadata",
+            )
+        if not content.startswith(b"%PDF-"):
+            raise HTTPException(
+                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                detail="The stored lecture file is not a valid PDF",
+            )
+        try:
+            raw_text = await asyncio.to_thread(ClassMaterialService._extract_pdf_text, content)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="The PDF text could not be read",
+            ) from exc
+        sanitized = ClassMaterialService._sanitize_academic_text(raw_text)
+        if len(sanitized) < 40:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="The PDF is empty or image-only; no readable lecture text was found",
+            )
+
+        proxy = MCQGenerationProxy()
+        try:
+            summary_data = await proxy.generate_lecture_summary(
+                sanitized_lecture_text=sanitized,
+            )
+            summary = LectureSummary.model_validate(summary_data)
+        except httpx.TimeoutException:
+            raise HTTPException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                detail="AI summary generation timed out; please retry later",
+            )
+        except RuntimeError as exc:
+            message = str(exc)
+            if "timeout" in message.casefold():
+                raise HTTPException(
+                    status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                    detail="AI summary generation timed out; please retry later",
+                ) from exc
+            if "429" in message or "quota" in message.casefold():
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="AI summary generation is temporarily unavailable; please retry later",
+                ) from exc
+            if "temporarily" in message.casefold() or "HTTP 5" in message:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="AI summary generation is temporarily unavailable; please retry later",
+                ) from exc
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="AI summary generation could not be completed; please retry later",
+            ) from exc
+        except (ValueError, TypeError, KeyError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="The AI returned an invalid summary; please retry later",
+            ) from exc
+
+        note = await repository.insert_lecture_note(
+            course_id=material["course_id"],
+            topic_id=material["topic_id"],
+            source_file_id=file_id,
+            student_id=user["user_id"],
+            summary_text=summary.model_dump_json(),
+        )
+        await session.commit()
+        if note is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The AI summary could not be stored; please retry later",
+            )
+        try:
+            stored = LectureSummary.model_validate_json(note["summary_text"])
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="The AI summary could not be validated",
+            ) from exc
+        return {"data": stored.model_dump(), "ai_generated": True, "cached": False}
 
     @staticmethod
     async def get_file_url(

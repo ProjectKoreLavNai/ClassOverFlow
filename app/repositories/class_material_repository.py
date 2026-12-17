@@ -181,6 +181,67 @@ class ClassMaterialRepository:
         row = result.mappings().one_or_none()
         return dict(row) if row is not None else None
 
+    async def get_lecture_note(
+        self,
+        *,
+        source_file_id: int,
+        student_id: int,
+    ) -> dict | None:
+        result = await self.session.execute(
+            text(
+                "SELECT note_id, course_id, topic_id, source_file_id, created_by, "
+                "summary_text, created_at "
+                "FROM public.lecture_notes "
+                "WHERE source_file_id = :source_file_id AND created_by = :student_id"
+            ),
+            {"source_file_id": source_file_id, "student_id": student_id},
+        )
+        row = result.mappings().one_or_none()
+        return dict(row) if row is not None else None
+
+    async def insert_lecture_note(
+        self,
+        *,
+        course_id: int,
+        topic_id: int | None,
+        source_file_id: int,
+        student_id: int,
+        summary_text: str,
+    ) -> dict | None:
+        result = await self.session.execute(
+            text(
+                "INSERT INTO public.lecture_notes "
+                "(course_id, topic_id, source_file_id, created_by, summary_text) "
+                "VALUES (:course_id, :topic_id, :source_file_id, :student_id, :summary_text) "
+                "ON CONFLICT (created_by, source_file_id) "
+                "WHERE source_file_id IS NOT NULL DO NOTHING "
+                "RETURNING note_id"
+            ),
+            {
+                "course_id": course_id,
+                "topic_id": topic_id,
+                "source_file_id": source_file_id,
+                "student_id": student_id,
+                "summary_text": summary_text,
+            },
+        )
+        inserted = result.scalar_one_or_none()
+        if inserted is None:
+            return await self.get_lecture_note(
+                source_file_id=source_file_id,
+                student_id=student_id,
+            )
+        note = await self.session.execute(
+            text(
+                "SELECT note_id, course_id, topic_id, source_file_id, created_by, "
+                "summary_text, created_at "
+                "FROM public.lecture_notes WHERE note_id = :note_id"
+            ),
+            {"note_id": inserted},
+        )
+        row = note.mappings().one_or_none()
+        return dict(row) if row is not None else None
+
     async def insert_file(
         self,
         *,

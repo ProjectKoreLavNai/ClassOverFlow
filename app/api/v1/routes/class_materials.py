@@ -108,6 +108,36 @@ async def get_material_file_url(
     }
 
 
+@material_router.get("/{material_id}/files/{file_id}/summary")
+async def get_lecture_summary(
+    material_id: int,
+    file_id: int,
+    user: dict = Depends(require_roles("student")),
+    session: AsyncSession | None = Depends(get_db_with_user_context),
+):
+    return await ClassMaterialService.get_lecture_summary(
+        material_id,
+        file_id,
+        user,
+        session,
+    )
+
+
+@material_router.post("/{material_id}/files/{file_id}/summary")
+async def generate_lecture_summary(
+    material_id: int,
+    file_id: int,
+    user: dict = Depends(require_roles("student")),
+    session: AsyncSession | None = Depends(get_db_with_user_context),
+):
+    return await ClassMaterialService.generate_lecture_summary(
+        material_id,
+        file_id,
+        user,
+        session,
+    )
+
+
 @material_router.get("/{material_id}/files/{file_id}/download")
 async def download_material_file(
     material_id: int,

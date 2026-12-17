@@ -4,7 +4,11 @@ import { CourseBlueprint } from '../../patterns/prototype/CoursePrototype';
 import { SecurityBouncerProxy } from '../../patterns/proxy';
 import type { IUserSession } from '../../types/auth';
 import type { SecurityCheckResult } from '../../patterns/proxy';
-import api, { type BackendTopic } from '../../services/api';
+import api, {
+  type BackendLectureSummary,
+  type BackendMaterial,
+  type BackendTopic,
+} from '../../services/api';
 
 interface Props {
   course: CourseBlueprint;
@@ -37,23 +41,45 @@ export const CourseAIStudioTab: React.FC<Props> = ({
   const [planError, setPlanError] = useState<string | null>(null);
 
   // Tool 2: Slide & Lecture Summarizer (Available for Students)
-  const [slideDeck, setSlideDeck] = useState(`${course.code} Lecture 01-04: Software Architecture & Requirements`);
+  const [materials, setMaterials] = useState<BackendMaterial[]>([]);
+  const [selectedMaterialId, setSelectedMaterialId] = useState<number | ''>('');
+  const [selectedFileId, setSelectedFileId] = useState<number | ''>('');
   const [isGeneratingSummary, setIsGeneratingSummary] = useState(false);
-  const [generatedSummary, setGeneratedSummary] = useState<{
-    overview: string;
-    keyTakeaways: string[];
-    definitions: Array<{ term: string; definition: string }>;
-    examFocus: string[];
-  } | null>(null);
+  const [generatedSummary, setGeneratedSummary] = useState<BackendLectureSummary | null>(null);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
+  const [summaryCached, setSummaryCached] = useState(false);
   const [copiedSummary, setCopiedSummary] = useState(false);
 
   const syllabusOutline = topics
     .map((topic) => `${topic.topic_name}${topic.description ? `: ${topic.description}` : ''}`)
     .join('\n');
+  const selectedMaterial = materials.find((item) => item.material_id === selectedMaterialId) ?? null;
 
   useEffect(() => {
     if (!outlineEdited && syllabusOutline) setCourseOutline(syllabusOutline);
   }, [outlineEdited, syllabusOutline]);
+
+  useEffect(() => {
+    if (isTeacher || !course.courseId) return;
+    void api.listCourseMaterials(course.courseId)
+      .then((items) => setMaterials(items.filter((item) => item.status === 'PUBLISHED')))
+      .catch((error) => setSummaryError(error instanceof Error ? error.message : 'Unable to load lecture materials'));
+  }, [course.courseId, isTeacher]);
+
+  useEffect(() => {
+    if (!selectedMaterialId || !selectedFileId) {
+      setGeneratedSummary(null);
+      setSummaryCached(false);
+      return;
+    }
+    setSummaryError(null);
+    void api.getLectureSummary(selectedMaterialId, selectedFileId)
+      .then((response) => {
+        setGeneratedSummary(response.data);
+        setSummaryCached(response.cached);
+      })
+      .catch((error) => setSummaryError(error instanceof Error ? error.message : 'Unable to load the saved summary'));
+  }, [selectedMaterialId, selectedFileId]);
 
   const handleGeneratePlan = () => {
     if (!courseOutline.trim()) {
@@ -121,34 +147,27 @@ export const CourseAIStudioTab: React.FC<Props> = ({
     }
   };
 
-  const handleGenerateSummary = () => {
+  const handleGenerateSummary = async () => {
+    if (!selectedMaterialId || !selectedFileId) {
+      setSummaryError('Select a lecture PDF before generating a summary.');
+      return;
+    }
+    setSummaryError(null);
     setIsGeneratingSummary(true);
-    window.setTimeout(() => {
+    try {
+      const response = await api.generateLectureSummary(selectedMaterialId, selectedFileId);
+      setGeneratedSummary(response.data);
+      setSummaryCached(response.cached);
+    } catch (error) {
+      setSummaryError(error instanceof Error ? error.message : 'Unable to generate the lecture summary.');
+    } finally {
       setIsGeneratingSummary(false);
-      setGeneratedSummary({
-        overview: `Revision brief for ${course.code} from the slide deck "${slideDeck}", focused on the exam's learning objectives and structural design principles.`,
-        keyTakeaways: [
-          'Creational vs Structural Patterns: Factory and Prototype manage object creation; Proxy and Facade manage architectural composition and security.',
-          'RBAC Security Proxy: Protects critical course assets (grades, quizzes, lecture plans) from unauthorized execution (HTTP 403 Forbidden).',
-          'Academic Facade: Consolidates syllabus coverage, student roster, and automated attendance registers into a unified interface.',
-          'Exam Weightage: 70% of midterm questions test UML diagrams, GoF structural patterns, and architectural trade-offs.',
-        ],
-        definitions: [
-          { term: 'Proxy Pattern', definition: 'A structural pattern that provides a surrogate or placeholder to control and authenticate access to another resource.' },
-          { term: 'Facade Pattern', definition: 'A pattern that provides a simplified, higher-level interface to a complex library or subsystem.' },
-          { term: 'Prototype Pattern', definition: 'A pattern that allows cloning existing course objects without coupling code to their specific classes.' },
-        ],
-        examFocus: [
-          'Be prepared to diagram Proxy vs Facade interactions using standard UML notation.',
-          'Explain why separating Teacher, Student, CR, and Admin personas using the Factory Method pattern prevents privilege escalation.',
-        ],
-      });
-    }, 350);
+    }
   };
 
   const handleCopySummary = () => {
     if (!generatedSummary) return;
-    const text = `CLASS REVISION BRIEF: ${course.code} - ${slideDeck}\n\nOVERVIEW:\n${generatedSummary.overview}\n\nKEY TAKEAWAYS:\n${generatedSummary.keyTakeaways.map((k) => `• ${k}`).join('\n')}\n\nEXAM FOCUS:\n${generatedSummary.examFocus.map((f) => `• ${f}`).join('\n')}`;
+    const text = `AI-GENERATED CLASS REVISION BRIEF: ${course.code}\n\nOVERVIEW:\n${generatedSummary.overview}\n\nKEY CONCEPTS:\n${generatedSummary.key_concepts.map((item) => `• ${item}`).join('\n')}\n\nMAIN TAKEAWAYS:\n${generatedSummary.main_takeaways.map((item) => `• ${item}`).join('\n')}`;
     void navigator.clipboard.writeText(text);
     setCopiedSummary(true);
     window.setTimeout(() => setCopiedSummary(false), 3000);
@@ -238,33 +257,63 @@ export const CourseAIStudioTab: React.FC<Props> = ({
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '20px', alignItems: 'start' }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxWidth: '400px' }}>
               <label className="field">
-                <span className="field-label">Slide deck</span>
-                <select className="select" value={slideDeck} onChange={(e) => setSlideDeck(e.target.value)}>
-                  <option value={`${course.code} Lecture 01-04: Software Architecture & Requirements`}>
-                    {course.code} Lecture 01-04: Software Architecture &amp; Requirements
-                  </option>
-                  <option value={`${course.code} Lecture 05-08: GoF Creational & Structural Patterns`}>
-                    {course.code} Lecture 05-08: GoF Creational &amp; Structural Patterns
-                  </option>
-                  <option value={`${course.code} Lecture 09-12: Behavioral Patterns & State Machines`}>
-                    {course.code} Lecture 09-12: Behavioral Patterns &amp; State Machines
-                  </option>
-                  <option value={`${course.code} Lecture 13-15: Database Transactions & ACID Boundaries`}>
-                    {course.code} Lecture 13-15: Database Transactions &amp; ACID Boundaries
-                  </option>
+                <span className="field-label">Lecture material</span>
+                <select
+                  className="select"
+                  value={selectedMaterialId}
+                  onChange={(event) => {
+                    const materialId = Number(event.target.value) || '';
+                    setSelectedMaterialId(materialId);
+                    const material = materials.find((item) => item.material_id === materialId);
+                    const firstPdf = material?.files.find((file) => file.mime_type === 'application/pdf');
+                    setSelectedFileId(firstPdf?.file_id ?? '');
+                    setGeneratedSummary(null);
+                  }}
+                >
+                  <option value="">Select published material</option>
+                  {materials.map((material) => (
+                    <option key={material.material_id} value={material.material_id}>{material.title}</option>
+                  ))}
                 </select>
               </label>
 
-              <button className="btn btn-primary" disabled={isGeneratingSummary} onClick={handleGenerateSummary} style={{ alignSelf: 'flex-start' }}>
-                {isGeneratingSummary ? 'Summarising…' : 'Summarise deck'}
+              {selectedMaterial && (
+                <label className="field">
+                  <span className="field-label">PDF file</span>
+                  <select
+                    className="select"
+                    value={selectedFileId}
+                    onChange={(event) => setSelectedFileId(Number(event.target.value) || '')}
+                  >
+                    <option value="">Select PDF</option>
+                    {selectedMaterial.files
+                      .filter((file) => file.mime_type === 'application/pdf')
+                      .map((file) => (
+                        <option key={file.file_id} value={file.file_id}>{file.file_name}</option>
+                      ))}
+                  </select>
+                </label>
+              )}
+
+              <button
+                className="btn btn-primary"
+                disabled={isGeneratingSummary || !selectedMaterialId || !selectedFileId}
+                onClick={() => void handleGenerateSummary()}
+                style={{ alignSelf: 'flex-start' }}
+              >
+                {isGeneratingSummary ? 'Generating summary…' : 'Generate summary'}
               </button>
+              {summaryError && <p className="notice notice-negative" role="alert">{summaryError}</p>}
             </div>
 
             <div>
               {generatedSummary ? (
                 <div style={{ padding: '16px', backgroundColor: 'var(--color-surface-sunken)', borderRadius: 'var(--radius-card)' }}>
                   <div className="panel-head">
-                    <h3 className="panel-title" style={{ fontSize: '1.1rem' }}>{slideDeck}</h3>
+                    <div>
+                      <h3 className="panel-title" style={{ fontSize: '1.1rem' }}>{selectedMaterial?.title ?? 'Lecture summary'}</h3>
+                      <span className="pill pill-neutral">AI-generated{summaryCached ? ' · Saved summary' : ''}</span>
+                    </div>
                     <button onClick={handleCopySummary} className="btn btn-ghost btn-sm">
                       {copiedSummary ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
                       <span aria-live="polite">{copiedSummary ? 'Copied' : 'Copy notes'}</span>
@@ -273,33 +322,49 @@ export const CourseAIStudioTab: React.FC<Props> = ({
 
                   <p style={{ fontSize: '0.85rem', marginBottom: '14px', maxWidth: '72ch' }}>{generatedSummary.overview}</p>
 
-                  <h4 style={{ fontFamily: 'var(--font-display)', fontSize: '0.82rem', marginBottom: '4px' }}>Key takeaways</h4>
+                  <h4 style={{ fontFamily: 'var(--font-display)', fontSize: '0.82rem', marginBottom: '4px' }}>Key concepts</h4>
                   <ul style={{ paddingLeft: '18px', fontSize: '0.82rem', lineHeight: 1.55, marginBottom: '14px' }}>
-                    {generatedSummary.keyTakeaways.map((item, idx) => (
+                    {generatedSummary.key_concepts.map((item, idx) => (
                       <li key={idx} style={{ marginBottom: '4px' }}>{item}</li>
                     ))}
                   </ul>
 
-                  <h4 style={{ fontFamily: 'var(--font-display)', fontSize: '0.82rem', marginBottom: '4px' }}>For the exam</h4>
+                  <h4 style={{ fontFamily: 'var(--font-display)', fontSize: '0.82rem', marginBottom: '4px' }}>Main takeaways</h4>
                   <ul style={{ paddingLeft: '18px', fontSize: '0.82rem', lineHeight: 1.55, marginBottom: '14px' }}>
-                    {generatedSummary.examFocus.map((f, idx) => (
-                      <li key={idx} style={{ marginBottom: '4px' }}>{f}</li>
+                    {generatedSummary.main_takeaways.map((item, idx) => (
+                      <li key={idx} style={{ marginBottom: '4px' }}>{item}</li>
                     ))}
                   </ul>
 
-                  <h4 style={{ fontFamily: 'var(--font-display)', fontSize: '0.82rem', marginBottom: '6px' }}>Terms</h4>
-                  <dl style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '8px' }}>
-                    {generatedSummary.definitions.map((d, idx) => (
-                      <div key={idx} style={{ padding: '10px 12px', backgroundColor: 'var(--surface)', borderRadius: 'var(--radius-control)', fontSize: '0.78rem' }}>
-                        <dt style={{ fontWeight: 500 }}>{d.term}</dt>
-                        <dd className="muted">{d.definition}</dd>
-                      </div>
-                    ))}
-                  </dl>
+                  {generatedSummary.important_definitions.length > 0 && (
+                    <>
+                      <h4 style={{ fontFamily: 'var(--font-display)', fontSize: '0.82rem', marginBottom: '6px' }}>Important definitions</h4>
+                      <dl style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '8px' }}>
+                        {generatedSummary.important_definitions.map((definition, idx) => (
+                          <div key={idx} style={{ padding: '10px 12px', backgroundColor: 'var(--surface)', borderRadius: 'var(--radius-control)', fontSize: '0.78rem' }}>
+                            {Object.entries(definition).map(([term, meaning]) => (
+                              <div key={term}>
+                                <dt style={{ fontWeight: 500 }}>{term}</dt>
+                                <dd className="muted">{meaning}</dd>
+                              </div>
+                            ))}
+                          </div>
+                        ))}
+                      </dl>
+                    </>
+                  )}
+                  {generatedSummary.formulas_rules.length > 0 && (
+                    <>
+                      <h4 style={{ fontFamily: 'var(--font-display)', fontSize: '0.82rem', marginBottom: '4px' }}>Formulas and rules</h4>
+                      <ul style={{ paddingLeft: '18px', fontSize: '0.82rem', lineHeight: 1.55 }}>
+                        {generatedSummary.formulas_rules.map((item, idx) => <li key={idx}>{item}</li>)}
+                      </ul>
+                    </>
+                  )}
                 </div>
               ) : (
                 <p style={{ padding: '16px', border: '1px dashed var(--control)', borderRadius: 'var(--radius-card)', color: 'var(--muted)', fontSize: '0.88rem' }}>
-                  Pick a deck and choose <strong style={{ color: 'var(--text)', fontWeight: 500 }}>Summarise deck</strong>. Your notes appear here.
+                  Select a published lecture PDF and choose <strong style={{ color: 'var(--text)', fontWeight: 500 }}>Generate summary</strong>. Existing AI-generated notes will load automatically.
                 </p>
               )}
             </div>

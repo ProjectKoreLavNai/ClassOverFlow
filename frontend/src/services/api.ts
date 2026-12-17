@@ -386,6 +386,21 @@ export interface BackendMaterial {
   files: BackendMaterialFile[];
 }
 
+export interface BackendLectureSummary {
+  overview: string;
+  key_concepts: string[];
+  important_definitions: Array<{ term?: string; definition?: string }>;
+  formulas_rules: string[];
+  key_examples: string[];
+  main_takeaways: string[];
+}
+
+export interface BackendLectureSummaryResponse {
+  data: BackendLectureSummary | null;
+  ai_generated: boolean;
+  cached: boolean;
+}
+
 export interface BackendComment {
   comment_id: number;
   announcement_id: number;
@@ -1117,6 +1132,25 @@ class ApiClient {
 
   public async downloadMaterialFile(materialId: number, fileId: number): Promise<Blob> {
     return this.requestBlob(`/api/v1/materials/${materialId}/files/${fileId}/download`);
+  }
+
+  public async getLectureSummary(
+    materialId: number,
+    fileId: number,
+  ): Promise<BackendLectureSummaryResponse> {
+    return this.request<BackendLectureSummaryResponse>(
+      `/api/v1/materials/${materialId}/files/${fileId}/summary`
+    );
+  }
+
+  public async generateLectureSummary(
+    materialId: number,
+    fileId: number,
+  ): Promise<BackendLectureSummaryResponse> {
+    return this.request<BackendLectureSummaryResponse>(
+      `/api/v1/materials/${materialId}/files/${fileId}/summary`,
+      { method: 'POST' }
+    );
   }
 
   public async listCourseAssignmentsPage(

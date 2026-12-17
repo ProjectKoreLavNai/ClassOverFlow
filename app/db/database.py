@@ -129,6 +129,21 @@ async def check_database_connection() -> None:
                 "app/db/migrations/029_quiz_timing_edits_and_mark_timestamp.sql"
             )
 
+        lecture_summary_schema = await connection.execute(
+            text(
+                "SELECT to_regclass('public.lecture_notes') IS NOT NULL "
+                "AND EXISTS (SELECT 1 FROM pg_catalog.pg_indexes "
+                "WHERE schemaname = 'public' "
+                "AND tablename = 'lecture_notes' "
+                "AND indexname = 'uq_lecture_notes_student_source_file')"
+            )
+        )
+        if not lecture_summary_schema.scalar_one():
+            raise RuntimeError(
+                "Lecture-summary RLS migration 030 is missing; apply "
+                "app/db/migrations/030_lecture_notes_summary_rls.sql"
+            )
+
         result = await connection.execute(
             text(
                 "SELECT "
