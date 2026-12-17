@@ -144,6 +144,23 @@ async def check_database_connection() -> None:
                 "app/db/migrations/030_lecture_notes_summary_rls.sql"
             )
 
+        lecture_plan_schema = await connection.execute(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'lecture_plans' "
+                "AND column_name = 'draft_json') "
+                "AND EXISTS (SELECT 1 FROM pg_catalog.pg_indexes "
+                "WHERE schemaname = 'public' "
+                "AND tablename = 'lecture_plans' "
+                "AND indexname = 'idx_lecture_plans_course_owner')"
+            )
+        )
+        if not lecture_plan_schema.scalar_one():
+            raise RuntimeError(
+                "Lecture-plan draft migration 031 is missing; apply "
+                "app/db/migrations/031_lecture_plan_drafts.sql"
+            )
+
         result = await connection.execute(
             text(
                 "SELECT "

@@ -401,6 +401,51 @@ export interface BackendLectureSummaryResponse {
   cached: boolean;
 }
 
+export interface BackendLecturePlanSequenceItem {
+  minutes: number;
+  phase: string;
+  teaching_points: string[];
+  activities: string[];
+}
+
+export interface BackendLecturePlanDraft {
+  lecture_title: string;
+  course_context: string;
+  topic_context: string;
+  learning_objectives: string[];
+  prerequisites: string[];
+  key_concepts: string[];
+  sequence: BackendLecturePlanSequenceItem[];
+  teaching_points: string[];
+  activities: string[];
+  assessment: string[];
+  recap: string[];
+  homework: string[];
+}
+
+export interface BackendLecturePlanDraftResponse {
+  plan_id: number;
+  course_id: number;
+  topic_id: number | null;
+  plan_status: 'DRAFT';
+  created_at: string;
+  draft: BackendLecturePlanDraft;
+  duration_minutes: number;
+  ai_generated: boolean;
+  published: boolean;
+}
+
+export interface BackendLecturePlanOutlineFile {
+  file_id: number;
+  course_id: number;
+  material_id: number;
+  file_name: string;
+  file_size: number;
+  uploaded_at?: string;
+  mime_type: string;
+  material_type: 'COURSE_OUTLINE' | 'LECTURE_SLIDES';
+}
+
 export interface BackendComment {
   comment_id: number;
   announcement_id: number;
@@ -1151,6 +1196,82 @@ class ApiClient {
       `/api/v1/materials/${materialId}/files/${fileId}/summary`,
       { method: 'POST' }
     );
+  }
+
+  public async listLecturePlanOutlineFiles(
+    courseId: number,
+  ): Promise<BackendLecturePlanOutlineFile[]> {
+    const res = await this.request<{ data: BackendLecturePlanOutlineFile[] }>(
+      `/api/v1/courses/${courseId}/lecture-plan-drafts/outline-files`,
+      { bypassCache: true }
+    );
+    return res.data;
+  }
+
+  public async generateLecturePlanDraft(
+    courseId: number,
+    payload: {
+      topic_id?: number | null;
+      topic_name?: string | null;
+      duration_minutes: number;
+      instructions?: string;
+      outline_file_id?: number | null;
+    },
+  ): Promise<{ data: BackendLecturePlanDraft; ai_generated: boolean; published: boolean; duration_minutes: number }> {
+    return this.request(
+      `/api/v1/courses/${courseId}/lecture-plan-drafts/generate`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    );
+  }
+
+  public async saveLecturePlanDraft(
+    courseId: number,
+    payload: {
+      topic_id?: number | null;
+      duration_minutes: number;
+      instructions?: string;
+      draft: BackendLecturePlanDraft;
+    },
+  ): Promise<BackendLecturePlanDraftResponse> {
+    const res = await this.request<{ data: BackendLecturePlanDraftResponse }>(
+      `/api/v1/courses/${courseId}/lecture-plan-drafts`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    );
+    return res.data;
+  }
+
+  public async listLecturePlanDrafts(
+    courseId: number,
+  ): Promise<BackendLecturePlanDraftResponse[]> {
+    const res = await this.request<{ data: BackendLecturePlanDraftResponse[] }>(
+      `/api/v1/courses/${courseId}/lecture-plan-drafts`,
+      { bypassCache: true }
+    );
+    return res.data;
+  }
+
+  public async updateLecturePlanDraft(
+    courseId: number,
+    planId: number,
+    draft: BackendLecturePlanDraft,
+  ): Promise<BackendLecturePlanDraftResponse> {
+    const res = await this.request<{ data: BackendLecturePlanDraftResponse }>(
+      `/api/v1/courses/${courseId}/lecture-plan-drafts/${planId}`,
+      { method: 'PATCH', body: JSON.stringify({ draft }) }
+    );
+    return res.data;
+  }
+
+  public async regenerateLecturePlanSection(
+    courseId: number,
+    planId: number,
+    section: string,
+  ): Promise<BackendLecturePlanDraftResponse> {
+    const res = await this.request<{ data: BackendLecturePlanDraftResponse }>(
+      `/api/v1/courses/${courseId}/lecture-plan-drafts/${planId}/regenerate`,
+      { method: 'POST', body: JSON.stringify({ section }) }
+    );
+    return res.data;
   }
 
   public async listCourseAssignmentsPage(

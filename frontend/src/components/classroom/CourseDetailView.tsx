@@ -32,6 +32,7 @@ import { AnnouncementCard } from './AnnouncementCard';
 import { PollCard } from './PollCard';
 import { ListRowsSkeleton } from '../ui/Skeleton';
 import { CourseEmailDomainSettings } from './CourseEmailDomainSettings';
+import { SavedLectureDraftsPanel } from './SavedLectureDraftsPanel';
 
 // Lazy-load heavy tabs and modals so opening a course only evaluates the active Stream tab.
 const ClassworkTab = lazy(() => import('./ClassworkTab').then((m) => ({ default: m.ClassworkTab })));
@@ -114,6 +115,7 @@ export const CourseDetailView: React.FC<Props> = ({
   const [activeTab, setActiveTab] = useState<CourseTab>(() => (
     calendarTarget && calendarTarget.event_type !== 'CLASS' ? 'classwork' : 'stream'
   ));
+  const [lectureDraftsRefreshKey, setLectureDraftsRefreshKey] = useState(0);
   const [, startTabTransition] = useTransition();
 
   // Stream / announcements state (paginated + batched comments)
@@ -1152,10 +1154,16 @@ export const CourseDetailView: React.FC<Props> = ({
                 session={session}
                 isTeacher={canManageCourse}
                 topics={topics}
-                onTopicCreated={handleTopicCreated}
                 onViolation={setViolation}
+                onDraftsChanged={() => setLectureDraftsRefreshKey((key) => key + 1)}
               />
             </Suspense>
+            {canManageCourse && (
+              <SavedLectureDraftsPanel
+                courseId={course.courseId}
+                refreshKey={lectureDraftsRefreshKey}
+              />
+            )}
             <section className="panel panel-compact" aria-labelledby="topics-title">
               <div className="panel-head" style={{ alignItems: 'center', marginBottom: '12px' }}>
                 <div>

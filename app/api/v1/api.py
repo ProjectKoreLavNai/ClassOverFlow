@@ -26,6 +26,7 @@ from app.api.v1.routes.topics import router as topics_router
 from app.api.v1.routes.quizzes import course_quiz_router, quiz_router
 from app.api.v1.routes.polls import course_poll_router, poll_router
 from app.api.v1.routes.calendar import router as calendar_router
+from app.api.v1.routes.lecture_plans import lecture_plan_router
 
 api_router = APIRouter()
 api_router.include_router(auth_router)
@@ -48,3 +49,4 @@ api_router.include_router(quiz_router)
 api_router.include_router(course_poll_router)
 api_router.include_router(poll_router)
 api_router.include_router(calendar_router)
+api_router.include_router(lecture_plan_router)

@@ -7,6 +7,8 @@ import type { SecurityCheckResult } from '../../patterns/proxy';
 import api, {
   type BackendLectureSummary,
   type BackendMaterial,
+  type BackendLecturePlanDraft,
+  type BackendLecturePlanOutlineFile,
   type BackendTopic,
 } from '../../services/api';
 
@@ -15,8 +17,8 @@ interface Props {
   session: IUserSession | null;
   isTeacher: boolean;
   topics: BackendTopic[];
-  onTopicCreated: (topic: BackendTopic) => void;
   onViolation: (check: SecurityCheckResult) => void;
+  onDraftsChanged?: () => void;
 }
 
 export const CourseAIStudioTab: React.FC<Props> = ({
@@ -24,19 +26,18 @@ export const CourseAIStudioTab: React.FC<Props> = ({
   session,
   isTeacher,
   topics,
-  onTopicCreated,
   onViolation,
+  onDraftsChanged,
 }) => {
-  const [planTopic, setPlanTopic] = useState(`${course.code}: Lecture plan`);
-  const [courseOutline, setCourseOutline] = useState(() => topics
-    .map((topic) => `${topic.topic_name}${topic.description ? `: ${topic.description}` : ''}`)
-    .join('\n'));
-  const [outlineEdited, setOutlineEdited] = useState(false);
-  const [weightagePct, setWeightagePct] = useState('10');
+  const [planTopic, setPlanTopic] = useState(() => topics[0]?.topic_name ?? '');
+  const [durationMinutes, setDurationMinutes] = useState('60');
+  const [planInstructions, setPlanInstructions] = useState('');
+  const [outlineFiles, setOutlineFiles] = useState<BackendLecturePlanOutlineFile[]>([]);
+  const [outlineFileId, setOutlineFileId] = useState<number | ''>('');
   const [isGeneratingPlan, setIsGeneratingPlan] = useState(false);
-  const [generatedPlan, setGeneratedPlan] = useState<string | null>(null);
-  const [isAddingToSyllabus, setIsAddingToSyllabus] = useState(false);
-  const [planAdded, setPlanAdded] = useState(false);
+  const [generatedPlan, setGeneratedPlan] = useState<BackendLecturePlanDraft | null>(null);
+  const [isSavingPlan, setIsSavingPlan] = useState(false);
+  const [savedPlanId, setSavedPlanId] = useState<number | null>(null);
   const [planNotice, setPlanNotice] = useState<string | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
 
@@ -50,14 +51,26 @@ export const CourseAIStudioTab: React.FC<Props> = ({
   const [summaryCached, setSummaryCached] = useState(false);
   const [copiedSummary, setCopiedSummary] = useState(false);
 
-  const syllabusOutline = topics
-    .map((topic) => `${topic.topic_name}${topic.description ? `: ${topic.description}` : ''}`)
-    .join('\n');
   const selectedMaterial = materials.find((item) => item.material_id === selectedMaterialId) ?? null;
 
   useEffect(() => {
-    if (!outlineEdited && syllabusOutline) setCourseOutline(syllabusOutline);
-  }, [outlineEdited, syllabusOutline]);
+    if (!isTeacher || !course.courseId) return;
+    let active = true;
+    setOutlineFiles([]);
+    setSavedPlanId(null);
+    setGeneratedPlan(null);
+    setPlanNotice(null);
+    void api.listLecturePlanOutlineFiles(course.courseId)
+      .then((files) => {
+        if (active) setOutlineFiles(files);
+      })
+      .catch((error) => {
+        if (active) setPlanError(error instanceof Error ? error.message : 'Unable to load course-outline PDFs');
+      });
+    return () => {
+      active = false;
+    };
+  }, [course.courseId, isTeacher]);
 
   useEffect(() => {
     if (isTeacher || !course.courseId) return;
@@ -81,69 +94,96 @@ export const CourseAIStudioTab: React.FC<Props> = ({
       .catch((error) => setSummaryError(error instanceof Error ? error.message : 'Unable to load the saved summary'));
   }, [selectedMaterialId, selectedFileId]);
 
-  const handleGeneratePlan = () => {
-    if (!courseOutline.trim()) {
-      setPlanError('Add a course outline before drafting the lecture plan.');
-      return;
-    }
+  const handleGeneratePlan = async () => {
     const check = SecurityBouncerProxy.inspectAction('draft_lecture_plan', session);
     if (!check.allowed) {
       onViolation(check);
       return;
     }
+    if (!planTopic.trim()) {
+      setPlanError('Select or enter a lecture topic.');
+      return;
+    }
+    const duration = Number(durationMinutes);
+    if (!Number.isFinite(duration) || duration < 10 || duration > 600) {
+      setPlanError('Class duration must be between 10 and 600 minutes.');
+      return;
+    }
     setPlanError(null);
     setPlanNotice(null);
-    setPlanAdded(false);
-    setOutlineEdited(true);
+    setSavedPlanId(null);
     setIsGeneratingPlan(true);
-    window.setTimeout(() => {
+    try {
+      const matchingTopic = topics.find((topic) => topic.topic_name === planTopic.trim());
+      const response = await api.generateLecturePlanDraft(course.courseId as number, {
+        topic_id: matchingTopic?.topic_id ?? null,
+        topic_name: planTopic.trim(),
+        duration_minutes: duration,
+        instructions: planInstructions,
+        outline_file_id: outlineFileId || null,
+      });
+      setGeneratedPlan(response.data);
+      setPlanNotice('AI-generated draft ready for review. It has not been published.');
+    } catch (error) {
+      setPlanError(error instanceof Error ? error.message : 'Unable to generate the lecture-plan draft.');
+    } finally {
       setIsGeneratingPlan(false);
-      const outlinePoints = courseOutline.split('\n').map((line) => line.trim()).filter(Boolean);
-      setGeneratedPlan([
-        `Lecture plan: ${planTopic.trim() || course.title}`,
-        '',
-        'Course outline',
-        ...outlinePoints.map((line) => `• ${line}`),
-        '',
-        'Learning goals',
-        ...outlinePoints.slice(0, 3).map((line) => `• Explain and apply ${line.replace(/^[•\-\s]+/, '')}.`),
-        '',
-        'Lesson flow',
-        '• Opening review and learning goals (10 min)',
-        '• Guided explanation with examples (25 min)',
-        '• Student practice and discussion (20 min)',
-        '• Recap and a short check for understanding (10 min)',
-      ].join('\n'));
-    }, 350);
+    }
   };
 
-  const handleAddPlanToSyllabus = async () => {
-    const parsedWeight = Number(weightagePct);
+  const handleSavePlan = async () => {
     if (!generatedPlan || !course.courseId) return;
-    if (!planTopic.trim()) {
-      setPlanError('Add a topic name before saving this plan to the syllabus.');
-      return;
-    }
-    if (!Number.isFinite(parsedWeight) || parsedWeight < 0 || parsedWeight > 100) {
-      setPlanError('Weight must be between 0 and 100.');
-      return;
-    }
-    setIsAddingToSyllabus(true);
+    setIsSavingPlan(true);
     setPlanError(null);
-    setPlanNotice(null);
     try {
-      const created = await api.createTopic(course.courseId, {
-        topic_name: planTopic.trim(),
-        description: generatedPlan.trim(),
-        weightage_pct: parsedWeight,
-      });
-      onTopicCreated(created);
-      setPlanAdded(true);
-      setPlanNotice(`“${created.topic_name}” was added to the syllabus.`);
+      const matchingTopic = topics.find((topic) => topic.topic_name === planTopic.trim());
+      let saved;
+      if (savedPlanId) {
+        saved = await api.updateLecturePlanDraft(course.courseId, savedPlanId, generatedPlan);
+      } else {
+        saved = await api.saveLecturePlanDraft(course.courseId, {
+          topic_id: matchingTopic?.topic_id ?? null,
+          duration_minutes: Number(durationMinutes),
+          instructions: planInstructions,
+          draft: generatedPlan,
+        });
+      }
+      setSavedPlanId(saved.plan_id);
+      onDraftsChanged?.();
+      setPlanNotice('Draft saved. It remains unpublished.');
     } catch (error) {
-      setPlanError(error instanceof Error ? error.message : 'Unable to add this plan to the syllabus.');
+      setPlanError(error instanceof Error ? error.message : 'Unable to save the lecture-plan draft.');
     } finally {
-      setIsAddingToSyllabus(false);
+      setIsSavingPlan(false);
+    }
+  };
+
+  const handleRegeneratePlanSection = async (section: string) => {
+    if (!generatedPlan || !course.courseId) return;
+    let planId = savedPlanId;
+    setPlanError(null);
+    setIsGeneratingPlan(true);
+    try {
+      const matchingTopic = topics.find((topic) => topic.topic_name === planTopic.trim());
+      if (!planId) {
+        const saved = await api.saveLecturePlanDraft(course.courseId, {
+          topic_id: matchingTopic?.topic_id ?? null,
+          duration_minutes: Number(durationMinutes),
+          instructions: planInstructions,
+          draft: generatedPlan,
+        });
+        planId = saved.plan_id;
+        setSavedPlanId(planId);
+        onDraftsChanged?.();
+      }
+      const regenerated = await api.regenerateLecturePlanSection(course.courseId, planId, section);
+      setGeneratedPlan(regenerated.draft);
+      onDraftsChanged?.();
+      setPlanNotice(`AI-generated ${section.replaceAll('_', ' ')} section refreshed.`);
+    } catch (error) {
+      setPlanError(error instanceof Error ? error.message : 'Unable to regenerate this section.');
+    } finally {
+      setIsGeneratingPlan(false);
     }
   };
 
@@ -180,45 +220,40 @@ export const CourseAIStudioTab: React.FC<Props> = ({
           <div className="lecture-plan-heading">
             <div>
               <h2 id="plan-title" className="section-title-compact">AI lecture plan</h2>
-              <p className="panel-desc">Add or edit the course outline, draft a lesson plan, then save it as a syllabus topic.</p>
+              <p className="panel-desc">Choose this course’s published outline, draft a lesson plan, review it, then save it privately.</p>
             </div>
             {generatedPlan && <span className="pill pill-neutral">Draft</span>}
           </div>
 
           <div className="lecture-plan-inputs">
             <label className="field">
-              <span className="field-label">Course outline</span>
-              <textarea
-                className="textarea"
-                value={courseOutline}
-                onChange={(event) => {
-                  setCourseOutline(event.target.value);
-                  setOutlineEdited(true);
-                  setPlanAdded(false);
-                }}
-                placeholder="Paste the course outline or learning outcomes…"
-                rows={5}
-              />
+              <span className="field-label">Course-outline PDF</span>
+              <select className="select" value={outlineFileId} onChange={(event) => setOutlineFileId(Number(event.target.value) || '')}>
+                <option value="">Use course syllabus text or topic context</option>
+                {outlineFiles.map((file) => (
+                  <option key={file.file_id} value={file.file_id}>{file.file_name}</option>
+                ))}
+              </select>
             </label>
             <div className="lecture-plan-options">
               <label className="field">
-                <span className="field-label">Syllabus topic name</span>
-                <input className="input" type="text" value={planTopic} onChange={(event) => {
-                  setPlanTopic(event.target.value);
-                  setPlanAdded(false);
-                }} maxLength={200} />
+                <span className="field-label">Syllabus topic</span>
+                <select className="select" value={planTopic} onChange={(event) => setPlanTopic(event.target.value)}>
+                  <option value="">Select topic</option>
+                  {topics.map((topic) => (
+                    <option key={topic.topic_id} value={topic.topic_name}>{topic.topic_name}</option>
+                  ))}
+                </select>
               </label>
               <label className="field">
-                <span className="field-label">Weight</span>
-                <span className="input-suffixed">
-                  <input className="input num" type="number" min="0" max="100" step="0.1" value={weightagePct} onChange={(event) => {
-                    setWeightagePct(event.target.value);
-                    setPlanAdded(false);
-                  }} />
-                  <span className="input-suffix" aria-hidden="true">%</span>
-                </span>
+                <span className="field-label">Class duration</span>
+                <input className="input" type="number" min="10" max="600" value={durationMinutes} onChange={(event) => setDurationMinutes(event.target.value)} />
               </label>
             </div>
+            <label className="field">
+              <span className="field-label">Optional academic instructions</span>
+              <textarea className="textarea" value={planInstructions} onChange={(event) => setPlanInstructions(event.target.value)} rows={3} maxLength={2000} />
+            </label>
           </div>
 
           <div className="lecture-plan-actions">
@@ -226,9 +261,9 @@ export const CourseAIStudioTab: React.FC<Props> = ({
               {isGeneratingPlan ? 'Drafting…' : generatedPlan ? 'Regenerate plan' : 'Draft lecture plan'}
             </button>
             {generatedPlan && (
-              <button className="btn btn-secondary btn-sm" disabled={isAddingToSyllabus || planAdded} onClick={() => void handleAddPlanToSyllabus()}>
+              <button className="btn btn-secondary btn-sm" disabled={isSavingPlan} onClick={() => void handleSavePlan()}>
                 <FilePlus2 size={14} aria-hidden="true" />
-                {isAddingToSyllabus ? 'Adding…' : planAdded ? 'Added to syllabus' : 'Add to syllabus'}
+                {isSavingPlan ? 'Saving…' : savedPlanId ? 'Update saved draft' : 'Save draft'}
               </button>
             )}
           </div>
@@ -236,13 +271,36 @@ export const CourseAIStudioTab: React.FC<Props> = ({
           {planError && <p className="notice notice-negative" role="alert">{planError}</p>}
           {planNotice && <p className="notice notice-positive" role="status">{planNotice}</p>}
           {generatedPlan && (
-            <label className="field lecture-plan-output">
-              <span className="field-label">Review and edit the lecture plan</span>
-              <textarea className="textarea" value={generatedPlan} onChange={(event) => {
-                setGeneratedPlan(event.target.value);
-                setPlanAdded(false);
-              }} rows={12} />
-            </label>
+            <div className="lecture-plan-output stack stack-compact">
+              <span className="pill pill-neutral">AI-generated draft · Not published</span>
+              <label className="field">
+                <span className="field-label">Lecture title</span>
+                <input className="input" value={generatedPlan.lecture_title} onChange={(event) => setGeneratedPlan({ ...generatedPlan, lecture_title: event.target.value })} />
+              </label>
+              <label className="field">
+                <span className="field-label">Learning objectives</span>
+                <textarea className="textarea" rows={4} value={generatedPlan.learning_objectives.join('\n')} onChange={(event) => setGeneratedPlan({ ...generatedPlan, learning_objectives: event.target.value.split('\n').filter(Boolean) })} />
+              </label>
+              <button className="btn btn-ghost btn-sm" disabled={isGeneratingPlan} onClick={() => void handleRegeneratePlanSection('learning_objectives')}>
+                Regenerate learning objectives
+              </button>
+              <label className="field">
+                <span className="field-label">Key concepts</span>
+                <textarea className="textarea" rows={4} value={generatedPlan.key_concepts.join('\n')} onChange={(event) => setGeneratedPlan({ ...generatedPlan, key_concepts: event.target.value.split('\n').filter(Boolean) })} />
+              </label>
+              <label className="field">
+                <span className="field-label">Time-based sequence</span>
+                <textarea className="textarea" rows={8} value={generatedPlan.sequence.map((item) => `${item.minutes} min — ${item.phase}\n${[...item.teaching_points, ...item.activities].join('\n')}`).join('\n\n')} onChange={(event) => setGeneratedPlan({ ...generatedPlan, sequence: [{ minutes: Number(durationMinutes), phase: 'Edited sequence', teaching_points: event.target.value.split('\n').filter(Boolean), activities: [] }] })} />
+              </label>
+              <label className="field">
+                <span className="field-label">Assessment / check for understanding</span>
+                <textarea className="textarea" rows={4} value={generatedPlan.assessment.join('\n')} onChange={(event) => setGeneratedPlan({ ...generatedPlan, assessment: event.target.value.split('\n').filter(Boolean) })} />
+              </label>
+              <label className="field">
+                <span className="field-label">Recap / takeaways</span>
+                <textarea className="textarea" rows={4} value={generatedPlan.recap.join('\n')} onChange={(event) => setGeneratedPlan({ ...generatedPlan, recap: event.target.value.split('\n').filter(Boolean) })} />
+              </label>
+            </div>
           )}
         </section>
       )}

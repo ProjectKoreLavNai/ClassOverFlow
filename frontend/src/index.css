@@ -1574,6 +1574,38 @@ input, select, textarea {
   font-family: var(--font-body);
 }
 
+.saved-lecture-draft-detail {
+  display: grid;
+  gap: 12px;
+  padding: 18px 22px;
+  border-top: 1px solid var(--border);
+  line-height: 1.55;
+}
+
+.saved-lecture-draft-detail > p {
+  margin: 0;
+}
+
+.saved-lecture-draft-section h4 {
+  margin: 0 0 6px;
+  font-family: var(--font-heading);
+}
+
+.saved-lecture-draft-section ul,
+.saved-lecture-draft-section ol {
+  margin: 0;
+  padding-left: 22px;
+}
+
+.saved-lecture-draft-section ol {
+  display: grid;
+  gap: 12px;
+}
+
+.saved-lecture-draft-section ol > li > .saved-lecture-draft-section {
+  margin-top: 8px;
+}
+
 .materials-panel {
   display: grid;
   gap: var(--gap);
