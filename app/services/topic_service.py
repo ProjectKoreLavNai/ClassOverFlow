@@ -127,6 +127,8 @@ class TopicService:
         user: dict,
         session: AsyncSession | None = None,
     ) -> dict:
+        if user.get("role") == "admin":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Course access required")
         if session is not None:
             await CourseService.require_course_access(course_id, user, session)
             topics = await TopicRepository(session).list_by_course(course_id)
