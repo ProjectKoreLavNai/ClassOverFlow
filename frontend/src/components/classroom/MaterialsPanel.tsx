@@ -90,9 +90,12 @@ export const MaterialsPanel: React.FC<Props> = ({
   }, [courseId]);
 
   useEffect(() => {
+    setMaterials([]);
+    setError(null);
+    setLoading(Boolean(courseId));
     const timer = window.setTimeout(() => void refresh(), 0);
     return () => window.clearTimeout(timer);
-  }, [refresh]);
+  }, [courseId, refresh]);
 
   const orderedTopics = useMemo(
     () => [...topics].sort((a, b) => a.sequence_no - b.sequence_no),

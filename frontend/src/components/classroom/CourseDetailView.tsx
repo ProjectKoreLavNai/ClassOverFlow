@@ -283,6 +283,16 @@ export const CourseDetailView: React.FC<Props> = ({
   useEffect(() => {
     if (!course.courseId) return;
     const courseId = course.courseId;
+    setAnnouncements([]);
+    setCommentsByAnnouncement({});
+    setHasMoreAnnouncements(false);
+    setAnnouncementsError(null);
+    setIsLoadingAnnouncements(true);
+    setUpcoming([]);
+    setCoursePolls([]);
+    setCoursePollsError(null);
+    setGradebook(null);
+    setDataError(null);
     setActiveDistribution(getStoredMarksDistribution(courseId));
     setDistributionLoadedFor(null);
     setEnrolledMembers(course.enrolledStudents ?? []);

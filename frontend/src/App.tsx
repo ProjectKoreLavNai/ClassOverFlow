@@ -31,7 +31,7 @@ const MainApplication: React.FC = () => {
 
   const selectCourseCode = useCallback((code: string | null) => {
     if (code === null) setCalendarTarget(null);
-    startTransition(() => setOpenCourseCode(code));
+    setOpenCourseCode(code);
   }, []);
 
   // Whenever a session logs in or switches, jump to their authorized landing route
@@ -65,19 +65,15 @@ const MainApplication: React.FC = () => {
   const openCourse = useCallback((code: string) => {
     setIsNavOpen(false);
     setCalendarTarget(null);
-    startTransition(() => {
-      setActiveTab('classrooms');
-      setOpenCourseCode(code);
-    });
+    setActiveTab('classrooms');
+    setOpenCourseCode(code);
   }, []);
 
   const openCalendarEvent = useCallback((event: CalendarEvent) => {
     setIsNavOpen(false);
-    startTransition(() => {
-      setActiveTab('classrooms');
-      setOpenCourseCode(event.course_code);
-      setCalendarTarget(event);
-    });
+    setActiveTab('classrooms');
+    setOpenCourseCode(event.course_code);
+    setCalendarTarget(event);
   }, []);
 
   const handleNavigateHome = useCallback(() => {

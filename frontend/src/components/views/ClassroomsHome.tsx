@@ -290,6 +290,7 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode, ca
     return (
       <Suspense fallback={<PageSkeleton title={selectedCourse.code} />}>
         <CourseDetailView
+          key={selectedCourse.courseId ?? selectedCourse.code}
           course={selectedCourse}
           calendarTarget={calendarTarget}
           onArchiveCourse={handleArchiveCourse}

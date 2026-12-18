@@ -3280,7 +3280,8 @@ input, select, textarea {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .auth-fade-in {
+  .auth-fade-in,
+  .page-course {
     animation: none;
   }
   .spinner {
@@ -4995,6 +4996,7 @@ input, select, textarea {
 /* Compact Course Detail Workspace */
 .page-course {
   padding: 14px 24px 36px;
+  animation: authFadeIn 0.16s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .course-back-btn {
