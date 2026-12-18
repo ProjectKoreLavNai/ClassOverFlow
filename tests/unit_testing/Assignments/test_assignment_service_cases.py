@@ -1,3 +1,4 @@
+#PYTHONPATH=. venv/bin/pytest -q tests/unit_testing/Assignments/test_assignment_service_cases.py
 import asyncio
 import hashlib
 import io

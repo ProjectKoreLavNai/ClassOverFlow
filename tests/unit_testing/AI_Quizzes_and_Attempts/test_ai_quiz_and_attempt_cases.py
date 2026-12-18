@@ -1,3 +1,4 @@
+#PYTHONPATH=. venv/bin/pytest -q tests/unit_testing/AI_Quizzes_and_Attempts/test_ai_quiz_and_attempt_cases.py
 import asyncio
 import json
 from datetime import datetime, timedelta, timezone
