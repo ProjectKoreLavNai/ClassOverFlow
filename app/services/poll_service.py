@@ -366,6 +366,11 @@ class PollService:
         user: dict,
         session: AsyncSession | None = None,
     ) -> list[PollResponse]:
+        if user.get("role") not in ("teacher", "student"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Course access required",
+            )
         await CourseService.require_course_access(course_id, user, session)
         if session is not None:
             try:
@@ -635,7 +640,7 @@ class PollService:
                 )
             result = PollService._hydrate_memory_poll(poll, user)
 
-        if result.is_open:
+        if result.status != "CLOSED":
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Close the poll before sending its results",

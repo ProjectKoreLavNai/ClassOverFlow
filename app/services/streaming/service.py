@@ -629,14 +629,25 @@ class StreamingService:
             author_name=f"{author_label} (CR)",
             triggered_by_user=user.get("user_id"),
         )
-        queued_targets, platforms = await StreamingService._stream_course_event_with_summary(
-            event,
-            author=user,
-            session=session,
-            dispatcher=dispatcher,
-        )
+        streaming_failed = False
+        try:
+            queued_targets, platforms = await StreamingService._stream_course_event_with_summary(
+                event,
+                author=user,
+                session=session,
+                dispatcher=dispatcher,
+            )
+        except Exception as exc:
+            logger.warning("Failed to broadcast CR notice for course %s: %s", course_id, exc)
+            queued_targets, platforms = 0, []
+            streaming_failed = True
 
-        if queued_targets > 0:
+        if streaming_failed:
+            detail = (
+                "External streaming is currently unavailable; "
+                f"no notifications were queued for {course_code}."
+            )
+        elif queued_targets > 0:
             labels = [_PLATFORM_META.get(p, {}).get("label", p.title()) for p in platforms]
             channel_text = " and ".join(labels) if len(labels) <= 2 else ", ".join(labels)
             target_word = "stream" if queued_targets == 1 else "streams"
