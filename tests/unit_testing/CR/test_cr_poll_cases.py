@@ -1,3 +1,4 @@
+#PYTHONPATH=. venv/bin/pytest -q tests/unit_testing/CR/test_cr_poll_cases.py
 import asyncio
 from datetime import datetime, timedelta, timezone
 

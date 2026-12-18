@@ -1,3 +1,4 @@
+#PYTHONPATH=. venv/bin/pytest -q tests/unit_testing/Gradebook_and_Marks_Distribution/test_gradebook_service_cases.py
 import asyncio
 import json
 from decimal import Decimal
