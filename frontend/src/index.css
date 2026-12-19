@@ -1084,6 +1084,12 @@ input, select, textarea {
   min-width: 0;
 }
 
+.todo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .todo-course {
   display: block;
   font-size: 0.75rem;
@@ -1113,7 +1119,7 @@ input, select, textarea {
   .todo-card { flex-wrap: wrap; padding: 16px; }
   .todo-main { flex-basis: calc(100% - 56px); }
   .todo-title { font-size: 1.1rem; }
-  .todo-card .btn { margin-left: 56px; }
+  .todo-actions { margin-left: 56px; }
 }
 
 /* --------------------------------------------------------------------------

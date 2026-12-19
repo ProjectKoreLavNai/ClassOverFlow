@@ -3,7 +3,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { TopBar } from './components/layout/TopBar';
 import { Sidebar } from './components/layout/Sidebar';
 import { PageSkeleton } from './components/ui/Skeleton';
-import type { CalendarEvent } from './services/api';
+import type { CalendarEvent, CourseworkTarget } from './services/api';
 import {
   DEFAULT_ADMIN_ACCOUNT_FILTER,
   type AdminAccountFilter,
@@ -25,7 +25,7 @@ const MainApplication: React.FC = () => {
   const [activeTab, setActiveTab] = useState<string>('classrooms');
   const [isNavOpen, setIsNavOpen] = useState(false);
   const [openCourseCode, setOpenCourseCode] = useState<string | null>(null);
-  const [calendarTarget, setCalendarTarget] = useState<CalendarEvent | null>(null);
+  const [calendarTarget, setCalendarTarget] = useState<CalendarEvent | CourseworkTarget | null>(null);
   const [adminAccountFilter, setAdminAccountFilter] = useState<AdminAccountFilter>(DEFAULT_ADMIN_ACCOUNT_FILTER);
   const [, startTransition] = useTransition();
 
@@ -62,9 +62,9 @@ const MainApplication: React.FC = () => {
     });
   }, []);
 
-  const openCourse = useCallback((code: string) => {
+  const openCourse = useCallback((code: string, target?: CourseworkTarget) => {
     setIsNavOpen(false);
-    setCalendarTarget(null);
+    setCalendarTarget(target ?? null);
     setActiveTab('classrooms');
     setOpenCourseCode(code);
   }, []);

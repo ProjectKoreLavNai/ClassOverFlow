@@ -26,6 +26,7 @@ import api, {
   type BackendPoll,
   type BackendTopic,
   type CalendarEvent,
+  type CourseworkTarget,
 } from '../../services/api';
 import { formatDue } from '../../utils/assignmentFormat';
 import { AnnouncementCard } from './AnnouncementCard';
@@ -54,7 +55,7 @@ const AddTopicModal = lazy(() =>
 
 interface Props {
   course: CourseBlueprint;
-  calendarTarget?: CalendarEvent | null;
+  calendarTarget?: CalendarEvent | CourseworkTarget | null;
   onArchiveCourse: (course: CourseBlueprint) => Promise<void>;
   onUnarchiveCourse: (course: CourseBlueprint) => Promise<void>;
   onLeaveCourse: (course: CourseBlueprint) => Promise<void>;
@@ -179,6 +180,7 @@ export const CourseDetailView: React.FC<Props> = ({
   const [isAddTopicOpen, setIsAddTopicOpen] = useState(false);
   const [togglingTopicId, setTogglingTopicId] = useState<number | null>(null);
   const [syllabusError, setSyllabusError] = useState<string | null>(null);
+  const [streamClock, setStreamClock] = useState(0);
 
   const isLearner = session?.role === 'student';
   const isEnrolled = isLearner
@@ -190,6 +192,26 @@ export const CourseDetailView: React.FC<Props> = ({
   const canManageCourse = isCourseTeacher && !isArchived;
   const canPostAnnouncement = canManageCourse;
   const canComment = Boolean(session && !isArchived && (isLearner ? isEnrolled : isCourseTeacher));
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setStreamClock(Date.now()), 0);
+    return () => window.clearTimeout(timeout);
+  }, []);
+
+  useEffect(() => {
+    if (!isLearner || streamClock === 0) return;
+    const nextDeadline = upcoming
+      .filter((assignment) => assignment.status === 'PUBLISHED')
+      .map((assignment) => (assignment.deadline ? Date.parse(assignment.deadline) : Number.NaN))
+      .filter((deadline) => Number.isFinite(deadline) && deadline >= streamClock)
+      .sort((left, right) => left - right)[0];
+    if (nextDeadline === undefined) return;
+    const timeout = window.setTimeout(
+      () => setStreamClock(Date.now()),
+      Math.max(0, nextDeadline - streamClock + 1),
+    );
+    return () => window.clearTimeout(timeout);
+  }, [isLearner, upcoming, streamClock]);
 
   const handleCourseRepresentativeChange = async (studentId: number | null) => {
     if (!course.courseId) return;
@@ -699,7 +721,19 @@ export const CourseDetailView: React.FC<Props> = ({
   const sectionLine = course.sectionInfo.split('•').map((s) => s.trim()).filter((s) => !/credit/i.test(s)).join(' · ');
   const discordChannel = `#${course.code.toLowerCase().replace(/[^a-z0-9]/g, '')}-announcements`;
 
-  const upcomingPreview = useMemo(() => upcoming.slice(0, 6), [upcoming]);
+  const streamUpcoming = useMemo(() => {
+    if (!isLearner) return upcoming;
+    if (streamClock === 0) return [];
+    return upcoming.filter((assignment) => {
+      const deadline = assignment.deadline ? Date.parse(assignment.deadline) : Number.NaN;
+      const isComplete = ['SUBMITTED', 'GRADED'].includes(assignment.submission?.status ?? '');
+      return assignment.status === 'PUBLISHED'
+        && Number.isFinite(deadline)
+        && deadline >= streamClock
+        && !isComplete;
+    });
+  }, [isLearner, streamClock, upcoming]);
+  const upcomingPreview = useMemo(() => streamUpcoming.slice(0, 6), [streamUpcoming]);
 
   const filteredAttendanceStudents = useMemo(() => {
     const students = gradebook?.students || [];
@@ -956,13 +990,13 @@ export const CourseDetailView: React.FC<Props> = ({
       <aside className="panel panel-compact" aria-labelledby="upcoming-title">
         <div className="rail-head">
           <h2 id="upcoming-title" className="rail-title">Upcoming</h2>
-          {upcoming.length > 0 && (
+          {streamUpcoming.length > 0 && (
             <button
               type="button"
               className="link-button rail-action-link"
               onClick={() => startTabTransition(() => setActiveTab('classwork'))}
             >
-                      {upcoming.length > upcomingPreview.length ? `View all (${upcoming.length})` : 'Classwork'}
+                      {streamUpcoming.length > upcomingPreview.length ? `View all (${streamUpcoming.length})` : 'Classwork'}
                     </button>
                   )}
                 </div>

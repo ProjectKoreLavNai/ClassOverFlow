@@ -62,6 +62,11 @@ export interface CalendarEvent {
   room: string | null;
 }
 
+export interface CourseworkTarget {
+  event_type: 'ASSIGNMENT' | 'QUIZ';
+  event_id: number;
+}
+
 export interface CalendarNote {
   note_id: number;
   note_date: string;

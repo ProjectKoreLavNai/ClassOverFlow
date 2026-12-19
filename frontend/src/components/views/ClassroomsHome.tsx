@@ -4,7 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { SecurityBouncerProxy } from '../../patterns/proxy';
 import { ClassroomAcademicFacade } from '../../patterns/facade/ClassroomAcademicFacade';
 import { CourseBlueprint } from '../../patterns/prototype/CoursePrototype';
-import api, { type CalendarEvent } from '../../services/api';
+import api, { type CalendarEvent, type CourseworkTarget } from '../../services/api';
 import { getCourseTheme } from '../../utils/courseTheme';
 import { CourseGridSkeleton, PageSkeleton } from '../ui/Skeleton';
 
@@ -75,7 +75,7 @@ interface Props {
   // The open course lives in App so the sidebar's course list can open one too.
   selectedCode: string | null;
   onSelectCode: (code: string | null) => void;
-  calendarTarget?: CalendarEvent | null;
+  calendarTarget?: CalendarEvent | CourseworkTarget | null;
 }
 
 export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode, calendarTarget }) => {
