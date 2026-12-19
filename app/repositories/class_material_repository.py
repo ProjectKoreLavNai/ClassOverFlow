@@ -249,6 +249,7 @@ class ClassMaterialRepository:
         course_id: int,
         teacher_id: int,
         file_name: str,
+        storage_bucket: str,
         object_key: str,
         mime_type: str,
         file_size: int,
@@ -259,7 +260,7 @@ class ClassMaterialRepository:
                 "(course_id, category, material_id, uploaded_by_teacher, file_name, "
                 "storage_bucket, storage_url, mime_type, file_size, is_private) "
                 "VALUES (:course_id, 'Class_material', :material_id, :teacher_id, :file_name, "
-                "'private-course-files', :object_key, :mime_type, :file_size, TRUE) "
+                ":storage_bucket, :object_key, :mime_type, :file_size, TRUE) "
                 "RETURNING file_id, file_name, mime_type, file_size, uploaded_at"
             ),
             {
@@ -267,6 +268,7 @@ class ClassMaterialRepository:
                 "material_id": material_id,
                 "teacher_id": teacher_id,
                 "file_name": file_name,
+                "storage_bucket": storage_bucket,
                 "object_key": object_key,
                 "mime_type": mime_type,
                 "file_size": file_size,

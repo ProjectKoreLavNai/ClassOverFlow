@@ -279,6 +279,14 @@ class SupabaseStorage:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Private file is unavailable in Supabase Storage.",
             )
+        if response_status in (
+            status.HTTP_413_CONTENT_TOO_LARGE,
+            status.HTTP_507_INSUFFICIENT_STORAGE,
+        ):
+            raise HTTPException(
+                status_code=response_status,
+                detail="Supabase Storage capacity is unavailable.",
+            )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Supabase Storage rejected the file operation.",

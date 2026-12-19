@@ -29,6 +29,12 @@ class Settings(BaseSettings):
     allow_bypassrls_database: bool = False
     supabase_url: str | None = None
     supabase_service_role_key: str | None = None
+    b2_endpoint: str | None = None
+    b2_region: str | None = None
+    b2_bucket_name: str | None = None
+    b2_access_key_id: str | None = None
+    b2_secret_access_key: str | None = None
+    supabase_storage_threshold_percent: int = Field(default=80, ge=1, le=100)
     brevo_api_key: str | None = None
     brevo_sender_email: str | None = None
     submission_max_file_size_bytes: int = 10 * 1024 * 1024

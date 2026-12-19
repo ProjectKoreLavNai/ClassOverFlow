@@ -22,6 +22,7 @@ from app.schemas.lecture_plan import (
 from app.services.course_service import CourseService
 from app.services.quiz_ai import MCQGenerationProxy
 from app.services.supabase_storage import ASSIGNMENT_STORAGE_BUCKET, SupabaseStorage
+from app.services.storage import StorageService
 
 
 class LecturePlanService:
@@ -168,7 +169,7 @@ class LecturePlanService:
             outline_file = await repository.get_outline_file(course_id, payload.outline_file_id)
             if outline_file is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course-outline PDF not found")
-            content = await SupabaseStorage.download_object(
+            content = await StorageService.download_object(
                 outline_file["storage_bucket"] or ASSIGNMENT_STORAGE_BUCKET,
                 outline_file["storage_url"],
                 max_bytes=int(outline_file["file_size"]),

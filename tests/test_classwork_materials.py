@@ -108,7 +108,7 @@ def test_material_file_download_uses_authorized_backend_blob_response():
     ).read_text(encoding="utf-8")
 
     assert "@material_router.get(\"/{material_id}/files/{file_id}/download\")" in route
-    assert "SupabaseStorage.download_object" in service
+    assert "StorageService.download_object" in service
     assert "Stored file size does not match" in service
 
 

@@ -28,6 +28,7 @@ from app.config import settings
 from app.db.connection import AsyncSessionLocal
 from app.services.course_service import CourseService
 from app.services.supabase_storage import ASSIGNMENT_STORAGE_BUCKET, SupabaseStorage
+from app.services.storage import StorageService
 
 logger = logging.getLogger(__name__)
 
@@ -828,7 +829,7 @@ class AssignmentService:
                 )
             contents = await asyncio.gather(
                 *(
-                    SupabaseStorage.download_object(
+                    StorageService.download_object(
                         item.get("storage_bucket") or ASSIGNMENT_STORAGE_BUCKET,
                         item["storage_url"],
                         max_bytes=min(
@@ -1216,7 +1217,7 @@ class AssignmentService:
                         "submission_id": submission_id,
                         "student_id": user["user_id"],
                         "file_name": item["file_name"],
-                        "storage_bucket": ASSIGNMENT_STORAGE_BUCKET,
+                        "storage_bucket": item.get("storage_bucket") or ASSIGNMENT_STORAGE_BUCKET,
                         "storage_url": item["object_key"],
                         "mime_type": item["mime_type"],
                         "file_size": item["file_size"],
@@ -1230,11 +1231,11 @@ class AssignmentService:
             await session.commit()
         except Exception:
             await session.rollback()
-            for object_key in uploaded_object_keys:
+            for object in uploaded_object_keys:
                 try:
-                    await SupabaseStorage.delete_object(ASSIGNMENT_STORAGE_BUCKET, object_key)
+                    await StorageService.delete_object(object["bucket"], object["object_key"])
                 except Exception:
-                    logger.exception("Could not clean up uncommitted Supabase object %s", object_key)
+                    logger.exception("Could not clean up uncommitted object %s", object["object_key"])
             raise
 
         response = {
@@ -1321,7 +1322,7 @@ class AssignmentService:
                         "assignment_id": assignment_id,
                         "teacher_id": user["user_id"],
                         "file_name": item["file_name"],
-                        "storage_bucket": ASSIGNMENT_STORAGE_BUCKET,
+                        "storage_bucket": item.get("storage_bucket") or ASSIGNMENT_STORAGE_BUCKET,
                         "storage_url": item["object_key"],
                         "mime_type": item["mime_type"],
                         "file_size": item["file_size"],
@@ -1332,31 +1333,36 @@ class AssignmentService:
             await session.commit()
         except Exception:
             await session.rollback()
-            for object_key in uploaded_object_keys:
+            for object in uploaded_object_keys:
                 try:
-                    await SupabaseStorage.delete_object(ASSIGNMENT_STORAGE_BUCKET, object_key)
+                    await StorageService.delete_object(object["bucket"], object["object_key"])
                 except Exception:
-                    logger.exception("Could not clean up uncommitted Supabase object %s", object_key)
+                    logger.exception("Could not clean up uncommitted object %s", object["object_key"])
             raise
 
         return [AssignmentService.public_file_metadata(item) for item in staged_files]
 
     @staticmethod
-    async def upload_staged_objects(staged_files: Sequence[dict], uploaded_object_keys: list[str]) -> None:
-        """Upload every staged file to Supabase Storage concurrently (previously one by one).
+    async def upload_staged_objects(staged_files: Sequence[dict], uploaded_object_keys: list[dict]) -> None:
+        """Upload every staged file concurrently, falling back to B2 only for capacity failures.
 
-        Each successful upload is recorded in ``uploaded_object_keys`` so the caller's
-        rollback path can still delete orphaned objects if anything fails.
+        Each successful upload is recorded with provider and object metadata so the caller's
+        rollback path can clean up only the newly created storage object.
         """
 
         async def upload(item: dict) -> None:
-            await SupabaseStorage.upload_object(
+            stored = await StorageService.upload_object(
                 ASSIGNMENT_STORAGE_BUCKET,
                 item["object_key"],
                 item["content"],
                 item["mime_type"],
             )
-            uploaded_object_keys.append(item["object_key"])
+            item["storage_provider"] = stored.provider
+            item["storage_bucket"] = stored.bucket
+            item["object_key"] = stored.object_key
+            uploaded_object_keys.append(
+                {"bucket": stored.bucket, "object_key": stored.object_key}
+            )
 
         results = await asyncio.gather(
             *(upload(item) for item in staged_files),
@@ -1375,7 +1381,7 @@ class AssignmentService:
             int(file_row.get("file_size") or settings.assignment_max_total_file_size_bytes),
             settings.assignment_max_total_file_size_bytes,
         )
-        content = await SupabaseStorage.download_object(
+        content = await StorageService.download_object(
             file_row.get("storage_bucket") or ASSIGNMENT_STORAGE_BUCKET,
             object_key,
             max_bytes=max_bytes,
@@ -1510,7 +1516,7 @@ class AssignmentService:
         await session.commit()
         if not keep_for_history:
             try:
-                await SupabaseStorage.delete_object(
+                await StorageService.delete_object(
                     file_row["storage_bucket"] or ASSIGNMENT_STORAGE_BUCKET,
                     file_row["storage_url"],
                 )
@@ -2118,7 +2124,7 @@ class AssignmentService:
                 detail="Historical file failed integrity verification",
             )
         expires_in = 300
-        signed_url = await SupabaseStorage.create_signed_url(
+        signed_url = await StorageService.create_signed_url(
             file_row["storage_bucket"],
             object_path,
             expires_in=expires_in,

@@ -27,6 +27,7 @@ from app.services.course_service import CourseService
 from app.services.quiz_ai import MCQGenerationProxy
 from app.schemas.lecture_summary import LectureSummary
 from app.services.supabase_storage import ASSIGNMENT_STORAGE_BUCKET, SupabaseStorage
+from app.services.storage import StorageService
 
 logger = logging.getLogger(__name__)
 
@@ -256,8 +257,8 @@ class ClassMaterialService:
         await session.commit()
         for file in files:
             try:
-                await SupabaseStorage.delete_object(
-                    ASSIGNMENT_STORAGE_BUCKET,
+                await StorageService.delete_object(
+                    file["storage_bucket"] or ASSIGNMENT_STORAGE_BUCKET,
                     file["storage_url"],
                 )
             except HTTPException:
@@ -309,16 +310,19 @@ class ClassMaterialService:
             }
             for item in validated
         ]
-        uploaded: list[str] = []
+        uploaded: list[dict] = []
         try:
             for item in staged:
-                await SupabaseStorage.upload_object(
+                stored = await StorageService.upload_object(
                     ASSIGNMENT_STORAGE_BUCKET,
                     item["object_key"],
                     item["content"],
                     item["mime_type"],
                 )
-                uploaded.append(item["object_key"])
+                item["storage_provider"] = stored.provider
+                item["storage_bucket"] = stored.bucket
+                item["object_key"] = stored.object_key
+                uploaded.append({"bucket": stored.bucket, "object_key": stored.object_key})
             inserted = []
             for item in staged:
                 inserted.append(
@@ -327,6 +331,7 @@ class ClassMaterialService:
                         course_id=material["course_id"],
                         teacher_id=user["user_id"],
                         file_name=item["file_name"],
+                        storage_bucket=item["storage_bucket"],
                         object_key=item["object_key"],
                         mime_type=item["mime_type"],
                         file_size=item["file_size"],
@@ -336,11 +341,11 @@ class ClassMaterialService:
             return inserted
         except Exception:
             await session.rollback()
-            for object_key in uploaded:
+            for object in uploaded:
                 try:
-                    await SupabaseStorage.delete_object(ASSIGNMENT_STORAGE_BUCKET, object_key)
+                    await StorageService.delete_object(object["bucket"], object["object_key"])
                 except Exception:
-                    logger.exception("Could not clean up uncommitted material object %s", object_key)
+                    logger.exception("Could not clean up uncommitted material object %s", object["object_key"])
             raise
 
     @staticmethod
@@ -362,7 +367,7 @@ class ClassMaterialService:
         await repository.delete_file(file_id)
         await session.commit()
         try:
-            await SupabaseStorage.delete_object(
+            await StorageService.delete_object(
                 file_row["storage_bucket"] or ASSIGNMENT_STORAGE_BUCKET,
                 file_row["storage_url"],
             )
@@ -527,7 +532,7 @@ class ClassMaterialService:
                 status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
                 detail="Lecture summarization requires a PDF",
             )
-        content = await SupabaseStorage.download_object(
+        content = await StorageService.download_object(
             file_row["storage_bucket"] or ASSIGNMENT_STORAGE_BUCKET,
             file_row["storage_url"],
             max_bytes=int(file_row["file_size"]),
@@ -636,7 +641,7 @@ class ClassMaterialService:
         file_row = await repository.get_file(material_id, file_id)
         if file_row is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Material file not found")
-        signed_url = await SupabaseStorage.create_signed_url(
+        signed_url = await StorageService.create_signed_url(
             file_row["storage_bucket"] or ASSIGNMENT_STORAGE_BUCKET,
             file_row["storage_url"],
             expires_in=300,
@@ -661,7 +666,7 @@ class ClassMaterialService:
         if file_row is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Material file not found")
 
-        content = await SupabaseStorage.download_object(
+        content = await StorageService.download_object(
             file_row["storage_bucket"] or ASSIGNMENT_STORAGE_BUCKET,
             file_row["storage_url"],
             max_bytes=int(file_row["file_size"]),
