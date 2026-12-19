@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
-import { Archive, ArchiveRestore, ArrowRight, Check, Copy, EyeOff, GraduationCap, Plus, Search, UserPlus, Users } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowRight, Check, Copy, EyeOff, Plus, Search, UserPlus, Users } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { SecurityBouncerProxy } from '../../patterns/proxy';
 import { ClassroomAcademicFacade } from '../../patterns/facade/ClassroomAcademicFacade';
@@ -19,7 +19,7 @@ const JoinCourseModal = lazy(() =>
 );
 
 const COURSES_PAGE_SIZE = 12;
-type TeacherCourseFilter = 'teaching' | 'archived' | 'enrolled';
+type TeacherCourseFilter = 'teaching' | 'archived';
 
 // Compact helper to copy text with clipboard fallback
 const copyText = async (text: string): Promise<boolean> => {
@@ -99,6 +99,7 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode, ca
   // Teacher workspace filter, search, and quick class-code copy
   const [teacherFilter, setTeacherFilter] = useState<TeacherCourseFilter>('teaching');
   const [teacherSearch, setTeacherSearch] = useState('');
+  const [studentSearch, setStudentSearch] = useState('');
   const [copiedCourseCode, setCopiedCourseCode] = useState<string | null>(null);
   const [copyAnnouncement, setCopyAnnouncement] = useState<string>('');
 
@@ -253,18 +254,9 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode, ca
     [displayedCourses, facade, isTeacher, session]
   );
 
-  const enrolledCourses = useMemo(
-    () => (isTeacher && session ? displayedCourses.filter((c) => !facade.isTeacherCreator(c, session)) : []),
-    [displayedCourses, facade, isTeacher, session]
-  );
-
   const filteredTeacherCourses = useMemo(() => {
     if (!isTeacher) return displayedCourses;
-    const base = teacherFilter === 'teaching'
-      ? teachingCourses
-      : teacherFilter === 'archived'
-        ? archivedTeachingCourses
-        : enrolledCourses;
+    const base = teacherFilter === 'teaching' ? teachingCourses : archivedTeachingCourses;
     const term = teacherSearch.trim().toLowerCase();
     if (!term) return base;
     return base.filter((c) => (
@@ -272,16 +264,27 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode, ca
       || c.title.toLowerCase().includes(term)
       || (c.cohortCode || '').toLowerCase().includes(term)
     ));
-  }, [archivedTeachingCourses, displayedCourses, enrolledCourses, isTeacher, teacherFilter, teacherSearch, teachingCourses]);
+  }, [archivedTeachingCourses, displayedCourses, isTeacher, teacherFilter, teacherSearch, teachingCourses]);
+
+  const filteredStudentCourses = useMemo(() => {
+    if (isTeacher) return displayedCourses;
+    const term = studentSearch.trim().toLowerCase();
+    if (!term) return displayedCourses;
+    return displayedCourses.filter((c) => (
+      c.code.toLowerCase().includes(term)
+      || c.title.toLowerCase().includes(term)
+      || (c.instructor || '').toLowerCase().includes(term)
+    ));
+  }, [displayedCourses, isTeacher, studentSearch]);
 
   const paginatedCourses = useMemo(
-    () => (isTeacher ? filteredTeacherCourses : displayedCourses).slice(0, visibleCount),
-    [displayedCourses, filteredTeacherCourses, isTeacher, visibleCount]
+    () => (isTeacher ? filteredTeacherCourses : filteredStudentCourses).slice(0, visibleCount),
+    [filteredStudentCourses, filteredTeacherCourses, isTeacher, visibleCount]
   );
 
   // If a course is selected, render the Course Detail Workspace
   const selectedCourse = selectedCode ? facade.getCourseByCode(selectedCode) ?? null : null;
-  const isBlocked = !!selectedCourse && !displayedCourses.some((item) => item.courseId === selectedCourse.courseId);
+  const isBlocked = !!selectedCourse && !courses.some((item) => item.courseId === selectedCourse.courseId);
   useEffect(() => {
     if (!isLoadingCourses && (isBlocked || (selectedCode && !selectedCourse))) onSelectCode(null);
   }, [isLoadingCourses, isBlocked, selectedCode, selectedCourse, onSelectCode]);
@@ -315,11 +318,7 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode, ca
   // TEACHER HOME WORKSPACE (simple, clean Google Classroom–inspired grid)
   // ============================================================================
   if (isTeacher) {
-    const activeGroupCourses = teacherFilter === 'teaching'
-      ? teachingCourses
-      : teacherFilter === 'archived'
-        ? archivedTeachingCourses
-        : enrolledCourses;
+    const activeGroupCourses = teacherFilter === 'teaching' ? teachingCourses : archivedTeachingCourses;
     const activeGroupCount = activeGroupCourses.length;
     const subtitleLine = isLoadingCourses
       ? 'Loading classrooms…'
@@ -327,36 +326,21 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode, ca
         ? activeGroupCount === 1
           ? '1 course you created'
           : `${activeGroupCount} courses you created`
-        : teacherFilter === 'archived'
-          ? activeGroupCount === 1
-            ? '1 archived course'
-            : `${activeGroupCount} archived courses`
-          : activeGroupCount === 1
-          ? '1 course you joined'
-          : `${activeGroupCount} courses you joined`;
+        : activeGroupCount === 1
+          ? '1 archived course'
+          : `${activeGroupCount} archived courses`;
 
     return (
       <div className="page page-teacher">
         <div className="page-head page-head-compact">
           <div>
             <h1 className="page-title">
-              {teacherFilter === 'teaching' ? 'Active Courses' : teacherFilter === 'archived' ? 'Archived Courses' : 'Enrolled'}
+              {teacherFilter === 'teaching' ? 'Teaching Courses' : 'Archived Courses'}
             </h1>
             <p className="page-sub num">{subtitleLine}</p>
           </div>
 
           <div className="page-actions">
-            {session?.canJoinCourse() && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={handleJoinCourseClick}
-                id="btn-join-course-home"
-              >
-                <UserPlus size={15} aria-hidden="true" />
-                <span>Join course</span>
-              </button>
-            )}
             {session?.canCreateCourse() && (
               <button
                 type="button"
@@ -373,9 +357,9 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode, ca
         <span className="visually-hidden" aria-live="polite">{copyAnnouncement}</span>
 
         <div className="stack stack-compact">
-          {/* Google Classroom–inspired Teaching / Enrolled switcher + search */}
+          {/* Teaching / Archived switcher + search */}
           <div className="teacher-toolbar">
-            <div className="teacher-segment" role="group" aria-label="Course membership view">
+            <div className="teacher-segment" role="group" aria-label="Course view">
               <button
                 type="button"
                 className={`teacher-segment-btn${teacherFilter === 'teaching' ? ' is-selected' : ''}`}
@@ -388,23 +372,9 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode, ca
                 {teacherFilter === 'teaching'
                   ? <Check size={14} strokeWidth={2.2} aria-hidden="true" />
                   : <Users size={14} strokeWidth={1.75} aria-hidden="true" />}
-                <span>Teaching</span>
+                <span>Teaching courses</span>
               </button>
 
-              <button
-                type="button"
-                className={`teacher-segment-btn${teacherFilter === 'enrolled' ? ' is-selected' : ''}`}
-                aria-pressed={teacherFilter === 'enrolled'}
-                onClick={() => {
-                  setTeacherFilter('enrolled');
-                  setVisibleCount(COURSES_PAGE_SIZE);
-                }}
-              >
-                {teacherFilter === 'enrolled'
-                  ? <Check size={14} strokeWidth={2.2} aria-hidden="true" />
-                  : <GraduationCap size={14} strokeWidth={1.75} aria-hidden="true" />}
-                <span>Enrolled</span>
-              </button>
               <button
                 type="button"
                 className={`teacher-segment-btn${teacherFilter === 'archived' ? ' is-selected' : ''}`}
@@ -417,7 +387,7 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode, ca
                 {teacherFilter === 'archived'
                   ? <Check size={14} strokeWidth={2.2} aria-hidden="true" />
                   : <Archive size={14} strokeWidth={1.75} aria-hidden="true" />}
-                <span>Archived Courses</span>
+                <span>Archived courses</span>
               </button>
             </div>
 
@@ -450,30 +420,21 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode, ca
                 {courseLoadError
                   ? 'Courses could not be loaded'
                   : teacherFilter === 'teaching'
-                    ? 'No courses created yet'
-                    : teacherFilter === 'archived'
-                      ? 'No archived courses'
-                      : 'No enrolled courses yet'}
+                    ? 'No teaching courses yet'
+                    : 'No archived courses'}
               </h2>
               <p className="muted" style={{ margin: '6px 0 14px', fontSize: '0.9rem' }}>
                 {courseLoadError
                   || (teacherFilter === 'teaching'
                     ? 'Create a course to share its class code and manage classwork, attendance, and grades.'
-                    : teacherFilter === 'archived'
-                      ? 'Courses you archive will appear here. Restore one to make it active for everyone again.'
-                      : 'Courses you join with a class code appear here.')}
+                    : 'Courses you archive will appear here. Restore one to make it active for everyone again.')}
               </p>
-              {teacherFilter === 'teaching' ? (
+              {teacherFilter === 'teaching' && (
                 <button type="button" className="btn btn-primary btn-sm" onClick={handleCreateCourseClick}>
                   <Plus size={15} aria-hidden="true" />
                   <span>Create course</span>
                 </button>
-              ) : session?.canJoinCourse() ? (
-                <button type="button" className="btn btn-primary btn-sm" onClick={handleJoinCourseClick}>
-                  <UserPlus size={15} aria-hidden="true" />
-                  <span>Join course</span>
-                </button>
-              ) : null}
+              )}
             </div>
           ) : paginatedCourses.length === 0 ? (
             <div className="panel panel-compact">
@@ -641,14 +602,14 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode, ca
   }
 
   // ============================================================================
-  // STUDENT & CR CLASSROOMS HOME (clean, compact)
+  // STUDENT & CR CLASSROOMS HOME (matches teacher workspace card UI & density)
   // ============================================================================
   return (
-    <div className="page">
+    <div className="page page-teacher">
       <div className="page-head page-head-compact">
         <div>
           <h1 className="page-title">{isStudent ? 'My classrooms' : 'All classrooms'}</h1>
-          <p className="page-sub">
+          <p className="page-sub num">
             {isLoadingCourses
               ? 'Loading classrooms…'
               : courseCount === 1
@@ -659,13 +620,13 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode, ca
 
         <div className="page-actions">
           {session?.canJoinCourse() && (
-            <button className="btn btn-primary btn-sm" onClick={handleJoinCourseClick} id="btn-join-course-home">
+            <button type="button" className="btn btn-primary btn-sm" onClick={handleJoinCourseClick} id="btn-join-course-home">
               <UserPlus size={15} aria-hidden="true" />
               <span>Join course</span>
             </button>
           )}
           {session?.canCreateCourse() && (
-            <button className="btn btn-primary btn-sm" onClick={handleCreateCourseClick}>
+            <button type="button" className="btn btn-primary btn-sm" onClick={handleCreateCourseClick}>
               <Plus size={15} aria-hidden="true" />
               <span>Create course</span>
             </button>
@@ -673,200 +634,275 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode, ca
         </div>
       </div>
 
-      {isStudent && (
-        <div className="teacher-segment" role="group" aria-label="Class list">
-          <button
-            type="button"
-            className={`teacher-segment-btn${studentClassView === 'active' ? ' is-selected' : ''}`}
-            aria-pressed={studentClassView === 'active'}
-            onClick={() => setStudentClassView('active')}
-          >
-            <Users size={14} aria-hidden="true" />
-            <span>Active Courses</span>
-            <span className="num">{activeStudentCourses.length}</span>
-          </button>
-          <button
-            type="button"
-            className={`teacher-segment-btn${studentClassView === 'archived' ? ' is-selected' : ''}`}
-            aria-pressed={studentClassView === 'archived'}
-            onClick={() => setStudentClassView('archived')}
-          >
-            <Archive size={14} aria-hidden="true" />
-            <span>Archived Courses</span>
-            <span className="num">{archivedStudentCourses.length}</span>
-          </button>
-          <button
-            type="button"
-            className={`teacher-segment-btn${studentClassView === 'hidden' ? ' is-selected' : ''}`}
-            aria-pressed={studentClassView === 'hidden'}
-            onClick={() => setStudentClassView('hidden')}
-          >
-            <EyeOff size={14} aria-hidden="true" />
-            <span>Hidden Courses</span>
-            <span className="num">{hiddenStudentCourses.length}</span>
-          </button>
-        </div>
-      )}
-
-      {isLoadingCourses && displayedCourses.length === 0 ? (
-        <CourseGridSkeleton count={4} />
-      ) : displayedCourses.length === 0 ? (
-        <div className="panel" style={{ maxWidth: '560px' }}>
-          <h2 className="panel-title">
-            {courseLoadError
-              ? 'Courses could not be loaded'
-              : studentClassView === 'archived'
-                ? 'No archived classes'
-                : studentClassView === 'hidden'
-                  ? 'No hidden courses'
-                  : "You haven't joined a course yet"}
-          </h2>
-          <p className="muted" style={{ margin: '6px 0 16px' }}>
-            {courseLoadError
-              || (studentClassView === 'archived'
-                ? 'Classes archived by your teacher will appear here. You remain enrolled and can still open their materials.'
-                : studentClassView === 'hidden'
-                  ? 'Courses you hide remain enrolled and can be restored to your active list anytime.'
-                  : 'Ask your teacher or CR for the class code, then join with it here.')}
-          </p>
-          {isStudent && studentClassView === 'active' && (
-            <button className="btn btn-primary" onClick={handleJoinCourseClick}>
-              <UserPlus size={16} aria-hidden="true" />
-              <span>Join with a class code</span>
-            </button>
-          )}
-        </div>
-      ) : (
-        <>
-          <ul className="course-grid" style={{ listStyle: 'none' }}>
-            {paginatedCourses.map((course) => {
-              const totalTopics = course.topicsCount ?? course.units.flatMap((u) => u.topics).length;
-              const coveredTopics = course.completedTopicsCount ?? course.units.flatMap((u) => u.topics).filter((t) => t.isCompleted).length;
-              const pct = totalTopics > 0
-                ? Math.round(course.syllabusCoveragePct ?? ((coveredTopics / totalTopics) * 100))
-                : null;
-
-              const theme = getCourseTheme(course);
-              const isEnrolled = isStudent
-                ? true
-                : session ? facade.isStudentEnrolled(course.code, session.email) : false;
-
-              const cleanTitle = course.title.replace(/^[A-Z]{2,4}[\s-]\d{3,4}:\s*/i, '');
-              const sectionParts = course.sectionInfo.split('•').map((s) => s.trim()).filter((s) => !/credit/i.test(s));
-              const subtitle = [...sectionParts.slice(0, 2), course.instructor].join(' · ');
-              const upcomingText = (course.duePreview || '').replace(/^Due\s+/i, '').replace(/^Upcoming:\s*/i, '');
-
-              return (
-                <li key={course.code} className="course-card" data-course-card onClick={() => onSelectCode(course.code)}>
-                  <div className="course-banner" style={{ backgroundColor: theme.banner }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
-                      <div className="course-code">{course.code}</div>
-                      {!course.isActive && <span className="course-code">Archived</span>}
-                    </div>
-                    <h2 className="course-title">
-                      <button
-                        type="button"
-                        className="course-open"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onSelectCode(course.code);
-                        }}
-                      >
-                        {cleanTitle}
-                      </button>
-                    </h2>
-                    <div className="course-meta truncate" title={subtitle}>{subtitle}</div>
-                  </div>
-
-                  <div className="course-body">
-                    <div className="coverage">
-                      <div style={{ minWidth: 0 }}>
-                        <h3 className="coverage-title">Syllabus coverage</h3>
-                        <p className="coverage-sub num">
-                          {totalTopics === 0 ? 'No topics in the syllabus yet' : `${coveredTopics} of ${totalTopics} topics covered`}
-                        </p>
-                      </div>
-                      <CoverageRing pct={pct} color={theme.accent} />
-                    </div>
-
-                    {upcomingText && (
-                      <p className="upcoming" title={upcomingText}>
-                        <strong>Upcoming:</strong>
-                        <span className="truncate">{upcomingText}</span>
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="course-foot">
-                    <span className="num">
-                      {course.studentsCount === 1 ? '1 student' : `${course.studentsCount} students`}
-                    </span>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      {isStudent && isEnrolled && course.isActive && studentClassView === 'active' && (
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handleHideCourse(course);
-                            }}
-                          >
-                            <EyeOff size={13} aria-hidden="true" />
-                            <span>Hide Course</span>
-                          </button>
-                      )}
-                      {isStudent && isEnrolled && course.isActive && studentClassView === 'hidden' && course.courseId && (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void handleUnhideCourse(course);
-                          }}
-                        >
-                          <ArchiveRestore size={13} aria-hidden="true" />
-                          <span>Unhide Course</span>
-                        </button>
-                      )}
-                      {isStudent && !isEnrolled && (
-                        <button
-                          type="button"
-                          className="btn btn-primary btn-sm"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setJoinPrefillCode(course.cohortCode);
-                            setIsJoinOpen(true);
-                          }}
-                        >
-                          <UserPlus size={14} aria-hidden="true" />
-                          <span>Join</span>
-                        </button>
-                      )}
-                      <span className="course-foot-open" aria-hidden="true">
-                        <span>Open</span>
-                        <ArrowRight size={13} />
-                      </span>
-                    </div>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-
-          {displayedCourses.length > visibleCount && (
-            <div className="pagination-bar" style={{ justifyContent: 'center', marginTop: '20px' }}>
+      <div className="stack stack-compact">
+        {isStudent && (
+          <div className="teacher-toolbar">
+            <div className="teacher-segment" role="group" aria-label="Class list">
               <button
                 type="button"
-                className="btn btn-secondary"
-                onClick={() => setVisibleCount((count) => count + COURSES_PAGE_SIZE)}
+                className={`teacher-segment-btn${studentClassView === 'active' ? ' is-selected' : ''}`}
+                aria-pressed={studentClassView === 'active'}
+                onClick={() => {
+                  setStudentClassView('active');
+                  setVisibleCount(COURSES_PAGE_SIZE);
+                }}
               >
-                Show more courses ({displayedCourses.length - visibleCount} remaining)
+                {studentClassView === 'active'
+                  ? <Check size={14} strokeWidth={2.2} aria-hidden="true" />
+                  : <Users size={14} strokeWidth={1.75} aria-hidden="true" />}
+                <span>Active Courses</span>
+                <span className="teacher-segment-count num">{activeStudentCourses.length}</span>
+              </button>
+              <button
+                type="button"
+                className={`teacher-segment-btn${studentClassView === 'archived' ? ' is-selected' : ''}`}
+                aria-pressed={studentClassView === 'archived'}
+                onClick={() => {
+                  setStudentClassView('archived');
+                  setVisibleCount(COURSES_PAGE_SIZE);
+                }}
+              >
+                {studentClassView === 'archived'
+                  ? <Check size={14} strokeWidth={2.2} aria-hidden="true" />
+                  : <Archive size={14} strokeWidth={1.75} aria-hidden="true" />}
+                <span>Archived Courses</span>
+                <span className="teacher-segment-count num">{archivedStudentCourses.length}</span>
+              </button>
+              <button
+                type="button"
+                className={`teacher-segment-btn${studentClassView === 'hidden' ? ' is-selected' : ''}`}
+                aria-pressed={studentClassView === 'hidden'}
+                onClick={() => {
+                  setStudentClassView('hidden');
+                  setVisibleCount(COURSES_PAGE_SIZE);
+                }}
+              >
+                {studentClassView === 'hidden'
+                  ? <Check size={14} strokeWidth={2.2} aria-hidden="true" />
+                  : <EyeOff size={14} strokeWidth={1.75} aria-hidden="true" />}
+                <span>Hidden Courses</span>
+                <span className="teacher-segment-count num">{hiddenStudentCourses.length}</span>
               </button>
             </div>
-          )}
-        </>
-      )}
+
+            {displayedCourses.length > 3 && (
+              <label className="search-field teacher-search">
+                <Search size={14} aria-hidden="true" className="search-icon" />
+                <input
+                  className="input"
+                  type="search"
+                  name="student-course-search"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={studentSearch}
+                  onChange={(e) => {
+                    setStudentSearch(e.target.value);
+                    setVisibleCount(COURSES_PAGE_SIZE);
+                  }}
+                  placeholder="Search courses…"
+                  aria-label="Search your courses"
+                />
+              </label>
+            )}
+          </div>
+        )}
+
+        {isLoadingCourses && displayedCourses.length === 0 ? (
+          <CourseGridSkeleton count={6} />
+        ) : displayedCourses.length === 0 ? (
+          <div className="panel panel-compact" style={{ maxWidth: '520px' }}>
+            <h2 className="panel-title">
+              {courseLoadError
+                ? 'Courses could not be loaded'
+                : studentClassView === 'archived'
+                  ? 'No archived classes'
+                  : studentClassView === 'hidden'
+                    ? 'No hidden courses'
+                    : "You haven't joined a course yet"}
+            </h2>
+            <p className="muted" style={{ margin: '6px 0 14px', fontSize: '0.9rem' }}>
+              {courseLoadError
+                || (studentClassView === 'archived'
+                  ? 'Classes archived by your teacher will appear here. You remain enrolled and can still open their materials.'
+                  : studentClassView === 'hidden'
+                    ? 'Courses you hide remain enrolled and can be restored to your active list anytime.'
+                    : 'Ask your teacher or CR for the class code, then join with it here.')}
+            </p>
+            {isStudent && studentClassView === 'active' && (
+              <button type="button" className="btn btn-primary btn-sm" onClick={handleJoinCourseClick}>
+                <UserPlus size={15} aria-hidden="true" />
+                <span>Join with a class code</span>
+              </button>
+            )}
+          </div>
+        ) : paginatedCourses.length === 0 ? (
+          <div className="panel panel-compact">
+            <p className="muted" style={{ fontSize: '0.9rem' }}>
+              No courses match your search.{' '}
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => setStudentSearch('')}
+              >
+                Clear search
+              </button>
+            </p>
+          </div>
+        ) : (
+          <>
+            <ul className="course-grid" style={{ listStyle: 'none' }}>
+              {paginatedCourses.map((course) => {
+                const totalTopics = course.topicsCount ?? course.units.flatMap((u) => u.topics).length;
+                const coveredTopics = course.completedTopicsCount ?? course.units.flatMap((u) => u.topics).filter((t) => t.isCompleted).length;
+                const pct = totalTopics > 0
+                  ? Math.round(course.syllabusCoveragePct ?? ((coveredTopics / totalTopics) * 100))
+                  : null;
+
+                const theme = getCourseTheme(course);
+                const isEnrolled = isStudent
+                  ? true
+                  : session ? facade.isStudentEnrolled(course.code, session.email) : false;
+
+                const cleanTitle = course.title.replace(/^[A-Z]{2,4}[\s-]\d{3,4}:\s*/i, '');
+                const sectionParts = course.sectionInfo
+                  .split('•')
+                  .map((s) => s.trim())
+                  .filter((s) => s && !/credit/i.test(s));
+                const subtitle = [...sectionParts.slice(0, 2), course.instructor].join(' · ');
+                const upcomingText = (course.duePreview || '')
+                  .replace(/^Due\s+/i, '')
+                  .replace(/^Upcoming:\s*/i, '');
+
+                return (
+                  <li
+                    key={course.code}
+                    className="course-card"
+                    data-course-card
+                    onClick={() => onSelectCode(course.code)}
+                  >
+                    <div className="course-banner" style={{ backgroundColor: theme.banner }}>
+                      <div className="course-banner-top">
+                        <span className="course-code truncate">{course.code}</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          {!course.isActive && <span className="course-code">Archived</span>}
+                          {isStudent && isEnrolled && course.isActive && studentClassView === 'active' && (
+                            <button
+                              type="button"
+                              className="course-code-copy"
+                              aria-label={`Hide ${cleanTitle}`}
+                              title="Hide course from active list"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleHideCourse(course);
+                              }}
+                            >
+                              <EyeOff size={12} aria-hidden="true" />
+                              <span>Hide</span>
+                            </button>
+                          )}
+                          {isStudent && isEnrolled && course.isActive && studentClassView === 'hidden' && course.courseId && (
+                            <button
+                              type="button"
+                              className="course-code-copy"
+                              aria-label={`Unhide ${cleanTitle}`}
+                              title="Restore course to active list"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleUnhideCourse(course);
+                              }}
+                            >
+                              <ArchiveRestore size={12} aria-hidden="true" />
+                              <span>Unhide</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <h2 className="course-title">
+                        <button
+                          type="button"
+                          className="course-open"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectCode(course.code);
+                          }}
+                        >
+                          {cleanTitle}
+                        </button>
+                      </h2>
+                      <div className="course-meta truncate" title={subtitle}>{subtitle}</div>
+                    </div>
+
+                    <div className="course-body">
+                      <div className="coverage">
+                        <div style={{ minWidth: 0 }}>
+                          <h3 className="coverage-title">Syllabus coverage</h3>
+                          <p className="coverage-sub num">
+                            {totalTopics === 0 ? 'No topics in the syllabus yet' : `${coveredTopics} of ${totalTopics} topics covered`}
+                          </p>
+                        </div>
+                        <CoverageRing pct={pct} color={theme.accent} />
+                      </div>
+
+                      {upcomingText && (
+                        <p className="upcoming" title={upcomingText}>
+                          <strong>Upcoming:</strong>
+                          <span className="truncate">{upcomingText}</span>
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="course-foot">
+                      <span className="num">
+                        {course.studentsCount === 1 ? '1 student' : `${course.studentsCount} students`}
+                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        {isStudent && !isEnrolled ? (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setJoinPrefillCode(course.cohortCode);
+                              setIsJoinOpen(true);
+                            }}
+                          >
+                            <UserPlus size={14} aria-hidden="true" />
+                            <span>Join</span>
+                          </button>
+                        ) : (
+                          <span
+                            className="num"
+                            style={{ color: course.isActive && !course.isHidden ? 'var(--success, #2f7d32)' : 'var(--muted)' }}
+                          >
+                            {!course.isActive ? 'Archived' : course.isHidden ? 'Hidden' : 'Active'}
+                          </span>
+                        )}
+                        <span className="course-foot-open" aria-hidden="true">
+                          <span>Open</span>
+                          <ArrowRight size={13} />
+                        </span>
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+
+            {filteredStudentCourses.length > visibleCount && (
+              <div className="pagination-bar" style={{ justifyContent: 'center' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setVisibleCount((count) => count + COURSES_PAGE_SIZE)}
+                >
+                  Show more courses ({filteredStudentCourses.length - visibleCount} remaining)
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </div>
 
       {isCreateOpen && (
         <Suspense fallback={null}>
