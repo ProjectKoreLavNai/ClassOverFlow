@@ -810,7 +810,7 @@ class AssignmentService:
         """Build the signed manifest for a submission's files.
 
         With ``verify_contents`` every file is downloaded and re-hashed. Downloads run
-        concurrently (they used to run one after another, so 5 files cost 5 round trips).
+        concurrently (they used to run one after another, so multiple files cost multiple round trips).
         When ``content_sink`` is given, the verified bytes are stored in it keyed by file_id
         so callers that go on to serve the files do not download them a second time.
         """
@@ -832,10 +832,7 @@ class AssignmentService:
                     StorageService.download_object(
                         item.get("storage_bucket") or ASSIGNMENT_STORAGE_BUCKET,
                         item["storage_url"],
-                        max_bytes=min(
-                            int(item.get("file_size") or settings.assignment_max_total_file_size_bytes),
-                            settings.assignment_max_total_file_size_bytes,
-                        ),
+                        max_bytes=settings.submission_max_file_size_bytes,
                     )
                     for item in sorted_files
                 )
@@ -978,10 +975,10 @@ class AssignmentService:
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail="PDF is corrupted or malformed",
                 ) from exc
-            if page_count < 1 or page_count > settings.submission_max_pdf_pages:
+            if page_count < 1:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                    detail=f"PDF must contain 1-{settings.submission_max_pdf_pages} pages",
+                    detail="PDF must contain at least one page",
                 )
         elif extension in (".jpg", ".jpeg") and not content.startswith(b"\xff\xd8\xff"):
             raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail="Invalid JPEG file")
@@ -1043,7 +1040,7 @@ class AssignmentService:
             if max_bytes <= 0:
                 raise HTTPException(
                     status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                    detail="Combined assignment files exceed 10 MB",
+                    detail="Combined files exceed the configured total upload limit",
                 )
             item = await AssignmentService.validate_assignment_file_upload(file, max_bytes)
             total_size += item["file_size"]
@@ -1197,7 +1194,10 @@ class AssignmentService:
             ):
                 raise HTTPException(
                     status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                    detail="Submission would exceed the 5-file or 10 MB combined limit",
+                    detail=(
+                        f"Submission would exceed the {settings.assignment_max_upload_files}-file "
+                        f"or {settings.assignment_max_total_file_size_bytes // (1024 * 1024)} MB combined limit"
+                    ),
                 )
 
             await AssignmentService.upload_staged_objects(staged_files, uploaded_object_keys)
@@ -1379,7 +1379,7 @@ class AssignmentService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Private file is unavailable")
         max_bytes = min(
             int(file_row.get("file_size") or settings.assignment_max_total_file_size_bytes),
-            settings.assignment_max_total_file_size_bytes,
+            settings.submission_max_file_size_bytes,
         )
         content = await StorageService.download_object(
             file_row.get("storage_bucket") or ASSIGNMENT_STORAGE_BUCKET,

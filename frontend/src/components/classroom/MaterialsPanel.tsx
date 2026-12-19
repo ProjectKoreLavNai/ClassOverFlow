@@ -9,13 +9,14 @@ import api, {
 import {
   ATTACHMENT_ACCEPT,
   ATTACHMENT_TYPES_LABEL,
-  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENT_FILE_MB,
   MAX_ATTACHMENT_FILES,
+  MAX_ATTACHMENT_TOTAL_MB,
   formatBytes,
   stageFiles,
 } from '../../utils/assignmentFormat';
 import { FilePreview } from './FilePreview';
-import { saveDownload } from '../../utils/fileDownload';
+import { downloadFileUrl } from '../../utils/fileDownload';
 
 interface Props {
   courseId?: number;
@@ -71,7 +72,7 @@ export const MaterialsPanel: React.FC<Props> = ({
   const [selectedMaterialId, setSelectedMaterialId] = useState<number | null>(null);
   const [preview, setPreview] = useState<{
     fileName: string;
-    blob: Blob;
+    sourceUrl: string;
     onDownload: () => void;
   } | null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
@@ -242,14 +243,20 @@ export const MaterialsPanel: React.FC<Props> = ({
     setBusyId(material.material_id);
     setError(null);
     try {
-      const blob = await api.downloadMaterialFile(material.material_id, file.file_id);
+      const { url } = await api.getMaterialFileUrl(
+        material.material_id,
+        file.file_id,
+        download,
+      );
       if (download) {
-        saveDownload(blob, file.file_name);
+        downloadFileUrl(url);
       } else {
         setPreview({
           fileName: file.file_name,
-          blob,
-          onDownload: () => saveDownload(blob, file.file_name),
+          sourceUrl: url,
+          onDownload: () => {
+            void openFile(material, file, true);
+          },
         });
       }
     } catch (requestError) {
@@ -416,7 +423,7 @@ export const MaterialsPanel: React.FC<Props> = ({
                     />
                   </label>
                   <span className="field-hint">
-                    {ATTACHMENT_TYPES_LABEL}, up to {MAX_ATTACHMENT_FILES} files and {MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB.
+                    {ATTACHMENT_TYPES_LABEL}, up to {MAX_ATTACHMENT_FILE_MB} MB per file, {MAX_ATTACHMENT_FILES} files and {MAX_ATTACHMENT_TOTAL_MB} MB total.
                   </span>
                   {fileError && <span className="field-error" role="alert">{fileError}</span>}
               </div>

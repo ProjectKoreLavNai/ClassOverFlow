@@ -6,8 +6,12 @@
 
 export const ATTACHMENT_ACCEPT = '.pdf,.jpg,.jpeg,.png,.docx,.pptx,.zip';
 export const ATTACHMENT_TYPES_LABEL = 'PDF, JPG, PNG, DOCX, PPTX or ZIP';
-export const MAX_ATTACHMENT_FILES = 5;
-export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+export const MAX_ATTACHMENT_FILES = 10;
+const BYTES_PER_MEGABYTE = 1024 * 1024;
+export const MAX_ATTACHMENT_FILE_MB = 50;
+export const MAX_ATTACHMENT_TOTAL_MB = 200;
+export const MAX_ATTACHMENT_FILE_BYTES = MAX_ATTACHMENT_FILE_MB * BYTES_PER_MEGABYTE;
+export const MAX_ATTACHMENT_BYTES = MAX_ATTACHMENT_TOTAL_MB * BYTES_PER_MEGABYTE;
 
 const ACCEPTED_EXTENSIONS = ATTACHMENT_ACCEPT.split(',');
 
@@ -76,11 +80,15 @@ export const stageFiles = (
       continue;
     }
     if (existing.count + files.length >= MAX_ATTACHMENT_FILES) {
-      error = `Only ${MAX_ATTACHMENT_FILES} files fit on one assignment. Remove one to add another.`;
+      error = `Only ${MAX_ATTACHMENT_FILES} files can be attached. Remove one to add another.`;
       break;
     }
+    if (file.size > MAX_ATTACHMENT_FILE_BYTES) {
+      error = `${file.name} exceeds the ${MAX_ATTACHMENT_FILE_MB} MB per-file limit. Choose a smaller file.`;
+      continue;
+    }
     if (bytes + file.size > MAX_ATTACHMENT_BYTES) {
-      error = `${file.name} would take the total past 10 MB. Remove a file or compress this one.`;
+      error = `${file.name} would take the total past ${MAX_ATTACHMENT_TOTAL_MB} MB. Remove a file or compress this one.`;
       continue;
     }
     files.push(file);

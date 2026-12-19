@@ -4,8 +4,9 @@ import type { BackendAssignmentFile } from '../../services/api';
 import {
   ATTACHMENT_ACCEPT,
   ATTACHMENT_TYPES_LABEL,
-  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENT_FILE_MB,
   MAX_ATTACHMENT_FILES,
+  MAX_ATTACHMENT_TOTAL_MB,
   formatBytes,
   stageFiles,
 } from '../../utils/assignmentFormat';
@@ -66,7 +67,7 @@ export const AttachmentPicker: React.FC<Props> = ({
       <div className="attach-head">
         <span className="field-label" id={`${id}-label`}>{label}</span>
         <span className="attach-usage num" aria-live="polite">
-          {usedCount} of {MAX_ATTACHMENT_FILES} files · {formatBytes(usedBytes)} of 10&nbsp;MB
+          {usedCount} of {MAX_ATTACHMENT_FILES} files · {formatBytes(usedBytes)} of {MAX_ATTACHMENT_TOTAL_MB}&nbsp;MB
         </span>
       </div>
 
@@ -153,7 +154,7 @@ export const AttachmentPicker: React.FC<Props> = ({
         />
       </label>
       <span className="field-hint" id={hintId}>
-        {ATTACHMENT_TYPES_LABEL}, up to {MAX_ATTACHMENT_FILES} files and {MAX_ATTACHMENT_BYTES / (1024 * 1024)}&nbsp;MB in total.
+        {ATTACHMENT_TYPES_LABEL}, up to {MAX_ATTACHMENT_FILE_MB}&nbsp;MB per file, {MAX_ATTACHMENT_FILES} files, and {MAX_ATTACHMENT_TOTAL_MB}&nbsp;MB total.
       </span>
       {error && <span className="field-error" id={errorId} role="alert">{error}</span>}
     </div>

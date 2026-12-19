@@ -68,10 +68,10 @@ class LecturePlanService:
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="The course-outline PDF is corrupted or unreadable",
             ) from exc
-        if len(reader.pages) < 1 or len(reader.pages) > 10:
+        if len(reader.pages) < 1:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="The course-outline PDF must contain 1-10 pages",
+                detail="The course-outline PDF must contain at least one page",
             )
         pages = []
         for page in reader.pages:

@@ -451,15 +451,15 @@ def test_lp18_pdf_with_no_readable_text_is_rejected():
     assert "no readable course-outline text" in error.value.detail
 
 
-def test_lp19_pdf_page_count_is_limited():
+def test_lp19_pdf_has_no_page_limit_but_requires_at_least_one_page():
     assert len(LecturePlanService._extract_pdf_text(make_pdf(1))) >= 40
     assert len(LecturePlanService._extract_pdf_text(make_pdf(10))) >= 40
+    assert len(LecturePlanService._extract_pdf_text(make_pdf(11))) >= 40
 
-    for page_count in (0, 11):
-        with pytest.raises(HTTPException) as error:
-            LecturePlanService._extract_pdf_text(make_pdf(page_count))
-        assert error.value.status_code == 422
-        assert "1-10 pages" in error.value.detail
+    with pytest.raises(HTTPException) as error:
+        LecturePlanService._extract_pdf_text(make_pdf(0))
+    assert error.value.status_code == 422
+    assert "at least one page" in error.value.detail
 
 
 def test_lp20_outline_context_is_selected_for_topic_terms():

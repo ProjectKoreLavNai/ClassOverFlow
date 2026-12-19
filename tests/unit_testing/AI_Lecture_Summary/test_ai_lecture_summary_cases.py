@@ -504,17 +504,17 @@ def test_ls13_valid_pdf_text_is_extracted_and_normalized():
     assert normalized == "Alpha beta\nRepeated line\nGamma delta"
 
 
-def test_ls14_pdf_page_count_is_limited():
+def test_ls14_pdf_has_no_page_limit_but_requires_at_least_one_page():
     one_page = make_pdf(
         [["Header", "Section", "Slide", "One page", "Note", "Footer", "End"]]
     )
     assert "One page" in ClassMaterialService._extract_pdf_text(one_page)
     assert ClassMaterialService._extract_pdf_text(make_pdf([None] * 10)) == ""
+    assert ClassMaterialService._extract_pdf_text(make_pdf([None] * 11)) == ""
 
-    for page_texts in ([], [None] * 11):
-        with pytest.raises(HTTPException) as error:
-            ClassMaterialService._extract_pdf_text(make_pdf(page_texts))
-        assert error.value.status_code == 422
+    with pytest.raises(HTTPException) as error:
+        ClassMaterialService._extract_pdf_text(make_pdf([]))
+    assert error.value.status_code == 422
 
 
 def test_ls15_unreadable_pdf_is_rejected_with_unprocessable_entity():

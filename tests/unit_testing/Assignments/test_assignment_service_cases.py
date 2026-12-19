@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import HTTPException, UploadFile
 from pydantic import ValidationError
+from pypdf import PdfWriter
 
 import app.services.assignment_service as assignment_module
 from app.schemas.assignment import AssignmentCreate, AssignmentUpdate, SubmissionUpdate
@@ -325,6 +326,15 @@ def test_as06_upload_valid_submission_file_and_validate_metadata(monkeypatch):
     assert validated[0]["mime_type"] == "image/jpeg"
     assert validated[0]["file_size"] == len(content)
     assert validated[0]["sha256_hash"] == hashlib.sha256(content).hexdigest()
+
+    writer = PdfWriter()
+    for _ in range(11):
+        writer.add_blank_page(width=200, height=200)
+    pdf_content = io.BytesIO()
+    writer.write(pdf_content)
+    pdf = UploadFile(filename="many-pages.pdf", file=io.BytesIO(pdf_content.getvalue()))
+    pdf_validated = asyncio.run(AssignmentService.validate_assignment_uploads([pdf]))
+    assert pdf_validated[0]["page_count"] == 11
 
     invalid = UploadFile(filename="work.exe", file=io.BytesIO(b"content"))
     with pytest.raises(HTTPException) as error:

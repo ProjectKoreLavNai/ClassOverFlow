@@ -37,10 +37,9 @@ class Settings(BaseSettings):
     supabase_storage_threshold_percent: int = Field(default=80, ge=1, le=100)
     brevo_api_key: str | None = None
     brevo_sender_email: str | None = None
-    submission_max_file_size_bytes: int = 10 * 1024 * 1024
-    submission_max_pdf_pages: int = 10
-    assignment_max_upload_files: int = 5
-    assignment_max_total_file_size_bytes: int = 10 * 1024 * 1024
+    submission_max_file_size_bytes: int = 50 * 1024 * 1024
+    assignment_max_upload_files: int = 10
+    assignment_max_total_file_size_bytes: int = 200 * 1024 * 1024
     streaming_encryption_key: str | None = None
     streaming_retry_delay_seconds: int = 3
     streaming_max_retries: int = 3

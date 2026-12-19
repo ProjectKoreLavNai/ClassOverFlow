@@ -516,7 +516,7 @@ def test_cm15_file_count_and_size_limits(monkeypatch):
             return material()
 
         async def list_files(self, material_id):
-            return [{"file_size": 1}] * 5
+            return [{"file_size": 1}] * 10
 
     async def owner(course_id, user, session, require_active=True):
         return {"course_id": course_id, "teacher_id": 1}
@@ -544,7 +544,7 @@ def test_cm15_file_count_and_size_limits(monkeypatch):
             return [{"file_size": 8 * 1024 * 1024}]
 
     async def reject_size(files, existing_count=0, existing_size=0):
-        raise HTTPException(status_code=413, detail="A material accepts up to 5 files and 10 MB in total")
+        raise HTTPException(status_code=413, detail="A material exceeds the configured file or total size limit")
 
     monkeypatch.setattr("app.services.class_material_service.ClassMaterialRepository", SmallLimitRepository)
     monkeypatch.setattr(AssignmentService, "validate_assignment_uploads", staticmethod(reject_size))

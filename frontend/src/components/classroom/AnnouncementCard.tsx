@@ -6,7 +6,7 @@ import type { IUserSession } from '../../types/auth';
 import { getInitials, getPersonTint } from '../../utils/courseTheme';
 import { formatBytes } from '../../utils/assignmentFormat';
 import { FilePreview } from './FilePreview';
-import { saveDownload } from '../../utils/fileDownload';
+import { downloadFileUrl } from '../../utils/fileDownload';
 
 const INITIAL_VISIBLE_COMMENTS = 3;
 
@@ -54,7 +54,7 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
   const [showAllComments, setShowAllComments] = useState(false);
   const [preview, setPreview] = useState<{
     fileName: string;
-    blob: Blob;
+    sourceUrl: string;
     onDownload: () => void;
   } | null>(null);
 
@@ -167,14 +167,16 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
     setAnnouncementActionError(null);
     setAnnouncementBusy(true);
     try {
-      const blob = await api.downloadMaterialFile(item.materialId, fileId);
+      const { url } = await api.getMaterialFileUrl(item.materialId, fileId, download);
       if (download) {
-        saveDownload(blob, fileName);
+        downloadFileUrl(url);
       } else {
         setPreview({
           fileName,
-          blob,
-          onDownload: () => saveDownload(blob, fileName),
+          sourceUrl: url,
+          onDownload: () => {
+            void openMaterialFile(fileId, fileName, true);
+          },
         });
       }
     } catch (error) {

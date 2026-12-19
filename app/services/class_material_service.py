@@ -20,6 +20,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.repositories.class_material_repository import ClassMaterialRepository
 from app.repositories.topic_repository import TopicRepository
 from app.services.assignment_service import AssignmentService
@@ -280,10 +281,10 @@ class ClassMaterialService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Material not found")
         await ClassMaterialService._require_course_teacher(material["course_id"], user, session)
         existing = await repository.list_files(material_id)
-        if len(existing) + len(files) > 5:
+        if len(existing) + len(files) > settings.assignment_max_upload_files:
             raise HTTPException(
                 status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                detail="A material accepts up to 5 files",
+                detail=f"A material accepts up to {settings.assignment_max_upload_files} files",
             )
         existing_size = sum(int(item["file_size"]) for item in existing)
         try:
@@ -296,7 +297,10 @@ class ClassMaterialService:
             if exc.status_code == status.HTTP_413_CONTENT_TOO_LARGE:
                 raise HTTPException(
                     status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                    detail="A material accepts up to 5 files and 10 MB in total",
+                    detail=(
+                        f"A material accepts up to {settings.assignment_max_upload_files} files "
+                        f"and {settings.assignment_max_total_file_size_bytes // (1024 * 1024)} MB in total"
+                    ),
                 ) from exc
             raise
 
@@ -440,14 +444,22 @@ class ClassMaterialService:
 
     @staticmethod
     def _extract_pdf_text(content: bytes) -> str:
-        reader = PdfReader(io.BytesIO(content), strict=True)
-        if len(reader.pages) < 1 or len(reader.pages) > 10:
+        try:
+            reader = PdfReader(io.BytesIO(content), strict=True)
+            pages_in_pdf = reader.pages
+            page_count = len(pages_in_pdf)
+        except Exception as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="PDF must contain 1-10 pages",
+                detail="The PDF is corrupted or unreadable",
+            ) from exc
+        if page_count < 1:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="PDF must contain at least one page",
             )
         pages = []
-        for page in reader.pages:
+        for page in pages_in_pdf:
             try:
                 pages.append(page.extract_text() or "")
             except Exception as exc:

@@ -12,9 +12,12 @@ import {
   ATTACHMENT_ACCEPT,
   ATTACHMENT_TYPES_LABEL,
   MAX_ATTACHMENT_FILES,
+  MAX_ATTACHMENT_FILE_MB,
+  MAX_ATTACHMENT_TOTAL_MB,
   formatBytes,
   formatDue,
   formatRelative,
+  stageFiles,
   toDateTimeLocal,
 } from '../../utils/assignmentFormat';
 import { AttachmentPicker } from './AttachmentPicker';
@@ -515,14 +518,20 @@ export const ClassworkTab: React.FC<Props> = ({
       say(assignment.assignment_id, 'This assignment is no longer accepting work.', 'negative');
       return;
     }
-    const already = assignment.submission?.files?.length ?? 0;
-    if (already + files.length > MAX_ATTACHMENT_FILES) {
-      say(assignment.assignment_id, `Your work can hold ${MAX_ATTACHMENT_FILES} files. Remove one to add another.`, 'negative');
+    const existingFiles = assignment.submission?.files ?? [];
+    const staged = stageFiles([], files, {
+      count: existingFiles.length,
+      bytes: existingFiles.reduce((sum, file) => sum + file.file_size, 0),
+    });
+    if (staged.error) {
+      say(assignment.assignment_id, staged.error, 'negative');
       return;
     }
+    const uploadFiles = staged.files;
+    if (!uploadFiles.length) return;
     setBusyId(assignment.assignment_id);
     try {
-      await api.uploadAssignmentSubmission(assignment.assignment_id, files);
+      await api.uploadAssignmentSubmission(assignment.assignment_id, uploadFiles);
       say(assignment.assignment_id, 'Files added. Check them, then turn in.');
       await onRefresh();
     } catch (error) {
@@ -1336,7 +1345,7 @@ export const ClassworkTab: React.FC<Props> = ({
                             </button>
                           )}
                           <span className="field-hint" id={`assignment-${id}-types`}>
-                            {ATTACHMENT_TYPES_LABEL}, up to 10&nbsp;MB in total.
+                            {ATTACHMENT_TYPES_LABEL}, up to {MAX_ATTACHMENT_FILE_MB}&nbsp;MB per file, {MAX_ATTACHMENT_FILES} files and {MAX_ATTACHMENT_TOTAL_MB}&nbsp;MB total.
                           </span>
                         </div>
                       )}
