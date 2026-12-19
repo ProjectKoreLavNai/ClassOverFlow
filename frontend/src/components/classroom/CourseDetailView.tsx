@@ -199,11 +199,11 @@ export const CourseDetailView: React.FC<Props> = ({
   }, []);
 
   useEffect(() => {
-    if (!isLearner || streamClock === 0) return;
+    if (streamClock === 0) return;
     const nextDeadline = upcoming
       .filter((assignment) => assignment.status === 'PUBLISHED')
       .map((assignment) => (assignment.deadline ? Date.parse(assignment.deadline) : Number.NaN))
-      .filter((deadline) => Number.isFinite(deadline) && deadline >= streamClock)
+      .filter((deadline) => Number.isFinite(deadline) && deadline > streamClock)
       .sort((left, right) => left - right)[0];
     if (nextDeadline === undefined) return;
     const timeout = window.setTimeout(
@@ -722,17 +722,20 @@ export const CourseDetailView: React.FC<Props> = ({
   const discordChannel = `#${course.code.toLowerCase().replace(/[^a-z0-9]/g, '')}-announcements`;
 
   const streamUpcoming = useMemo(() => {
-    if (!isLearner) return upcoming;
     if (streamClock === 0) return [];
     return upcoming.filter((assignment) => {
       const deadline = assignment.deadline ? Date.parse(assignment.deadline) : Number.NaN;
-      const isComplete = ['SUBMITTED', 'GRADED'].includes(assignment.submission?.status ?? '');
-      return assignment.status === 'PUBLISHED'
-        && Number.isFinite(deadline)
-        && deadline >= streamClock
-        && !isComplete;
+      const hasFutureDeadline = Number.isFinite(deadline) && deadline > streamClock;
+      if (assignment.status !== 'PUBLISHED' || !hasFutureDeadline) return false;
+      if (isLearner) {
+        return !assignment.submission || assignment.submission.status === 'UNSUBMITTED';
+      }
+      if (isTeacher) {
+        return (assignment.submission_summary?.submitted ?? 0) === 0;
+      }
+      return true;
     });
-  }, [isLearner, streamClock, upcoming]);
+  }, [isLearner, isTeacher, streamClock, upcoming]);
   const upcomingPreview = useMemo(() => streamUpcoming.slice(0, 6), [streamUpcoming]);
 
   const filteredAttendanceStudents = useMemo(() => {
