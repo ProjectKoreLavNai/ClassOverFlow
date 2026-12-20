@@ -308,8 +308,8 @@ class AssignmentService:
             result = await session.execute(
                 text(
                     "INSERT INTO public.assignments "
-                    "(course_id, title, description, deadline, total_marks, status) "
-                    "VALUES (:course_id, :title, :description, :deadline, :total_marks, 'PUBLISHED') "
+                    "(course_id, title, description, deadline, total_marks, status, created_by) "
+                    "VALUES (:course_id, :title, :description, :deadline, :total_marks, :status, :created_by) "
                     "RETURNING assignment_id, course_id, title, description, deadline, total_marks, "
                     "status, created_at, edited_at"
                 ),
@@ -319,14 +319,17 @@ class AssignmentService:
                     "description": payload.description,
                     "deadline": deadline,
                     "total_marks": Decimal(str(payload.total_marks)),
+                    "status": payload.status,
+                    "created_by": user["user_id"],
                 },
             )
             row = result.mappings().one()
             await session.commit()
             serialized = AssignmentService.serialize_assignment(dict(row), None)
-            spawn_background(
-                AssignmentService._stream_published_assignment_background(dict(row), dict(user))
-            )
+            if row["status"] == "PUBLISHED":
+                spawn_background(
+                    AssignmentService._stream_published_assignment_background(dict(row), dict(user))
+                )
             return serialized
         except IntegrityError as exc:
             await session.rollback()
@@ -562,7 +565,8 @@ class AssignmentService:
                     "WHERE s.assignment_id = a.assignment_id AND s.student_id = :student_id "
                     "ORDER BY s.attempt_number DESC, s.submission_id DESC LIMIT 1"
                     ") s ON TRUE "
-                    "WHERE a.course_id = :course_id AND a.status = 'PUBLISHED' "
+                    "WHERE a.course_id = :course_id "
+                    "AND (a.status = 'PUBLISHED' OR a.status = 'CLOSED') "
                     f"ORDER BY a.deadline NULLS LAST, a.assignment_id{pagination_sql}"
                 ),
                 {"course_id": course_id, "student_id": user["user_id"], **page_params},
@@ -674,7 +678,7 @@ class AssignmentService:
                 "    WHERE s.assignment_id = a.assignment_id AND s.student_id = :student_id "
                 "    ORDER BY s.attempt_number DESC, s.submission_id DESC LIMIT 1"
                 "  ) s ON TRUE "
-                "  WHERE e.student_id = :student_id AND a.status = 'PUBLISHED' "
+                "  WHERE e.student_id = :student_id AND a.status IN ('PUBLISHED', 'CLOSED') "
                 "  UNION ALL "
                 "  SELECT 'QUIZ'::text AS item_type, NULL::integer AS assignment_id, q.quiz_id, "
                 "         q.course_id, c.course_code, c.course_name, q.title, q.end_time AS deadline, "
@@ -709,6 +713,7 @@ class AssignmentService:
     @staticmethod
     def serialize_assignment(row: dict, detail_row: dict | None = None) -> dict:
         data = dict(row)
+        data.pop("created_by", None)
         data["attachments"] = []
         data["total_marks"] = float(data["total_marks"]) if data.get("total_marks") is not None else None
         data["marks_obtained"] = float(data["marks_obtained"]) if data.get("marks_obtained") is not None else None
@@ -1482,7 +1487,7 @@ class AssignmentService:
         if file_row is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment attachment not found")
         await AssignmentService.require_course_access(file_row["course_id"], user, session)
-        if user["role"] == "student" and file_row["status"] != "PUBLISHED":
+        if user["role"] == "student" and file_row["status"] not in {"PUBLISHED", "CLOSED"}:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment attachment not found")
         file_content = await AssignmentService.read_private_file(dict(file_row))
         stored_hash = str(file_row["sha256_hash"]).strip() if file_row["sha256_hash"] else None

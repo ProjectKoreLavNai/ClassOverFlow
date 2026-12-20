@@ -10,6 +10,7 @@ class AssignmentCreate(BaseModel):
     description: Optional[str] = Field(default=None, max_length=20000)
     deadline: Optional[datetime] = None
     total_marks: Decimal = Field(default=Decimal("100"), gt=0, max_digits=7, decimal_places=2)
+    status: str = Field(default="PUBLISHED", pattern=r"^(DRAFT|PUBLISHED)$")
     course_id: Optional[int] = Field(default=None, gt=0)
 
     @field_validator("title")

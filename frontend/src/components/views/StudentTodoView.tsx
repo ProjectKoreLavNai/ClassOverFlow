@@ -29,7 +29,11 @@ const mapTodoTask = (task: UpcomingTodoAssignment, now: number): TodoTask => {
   const itemId = task.assignment_id ?? task.quiz_id;
   const isDone = ['SUBMITTED', 'GRADED', 'TIMED_OUT'].includes(task.submission_status ?? '');
   const deadline = task.deadline ? Date.parse(task.deadline) : Number.NaN;
-  const isAvailable = task.status === 'PUBLISHED' && Number.isFinite(deadline) && deadline >= now;
+  const isAvailable = task.status === 'PUBLISHED' && (
+    task.item_type === 'ASSIGNMENT'
+      ? !task.deadline || (Number.isFinite(deadline) && deadline >= now)
+      : Number.isFinite(deadline) && deadline >= now
+  );
   const status: TodoFilter = isDone ? 'done' : isAvailable ? 'assigned' : 'missing';
   const startTimeDate = task.start_time ? new Date(task.start_time) : null;
   const startTime = startTimeDate?.getTime() ?? null;

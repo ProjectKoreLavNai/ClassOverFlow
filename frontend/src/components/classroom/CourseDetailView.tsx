@@ -28,7 +28,6 @@ import api, {
   type CalendarEvent,
   type CourseworkTarget,
 } from '../../services/api';
-import { formatDue } from '../../utils/assignmentFormat';
 import { AnnouncementCard } from './AnnouncementCard';
 import { PollCard } from './PollCard';
 import { ListRowsSkeleton } from '../ui/Skeleton';
@@ -180,7 +179,6 @@ export const CourseDetailView: React.FC<Props> = ({
   const [isAddTopicOpen, setIsAddTopicOpen] = useState(false);
   const [togglingTopicId, setTogglingTopicId] = useState<number | null>(null);
   const [syllabusError, setSyllabusError] = useState<string | null>(null);
-  const [streamClock, setStreamClock] = useState(0);
 
   const isLearner = session?.role === 'student';
   const isEnrolled = isLearner
@@ -192,26 +190,6 @@ export const CourseDetailView: React.FC<Props> = ({
   const canManageCourse = isCourseTeacher && !isArchived;
   const canPostAnnouncement = canManageCourse;
   const canComment = Boolean(session && !isArchived && (isLearner ? isEnrolled : isCourseTeacher));
-
-  useEffect(() => {
-    const timeout = window.setTimeout(() => setStreamClock(Date.now()), 0);
-    return () => window.clearTimeout(timeout);
-  }, []);
-
-  useEffect(() => {
-    if (streamClock === 0) return;
-    const nextDeadline = upcoming
-      .filter((assignment) => assignment.status === 'PUBLISHED')
-      .map((assignment) => (assignment.deadline ? Date.parse(assignment.deadline) : Number.NaN))
-      .filter((deadline) => Number.isFinite(deadline) && deadline > streamClock)
-      .sort((left, right) => left - right)[0];
-    if (nextDeadline === undefined) return;
-    const timeout = window.setTimeout(
-      () => setStreamClock(Date.now()),
-      Math.max(0, nextDeadline - streamClock + 1),
-    );
-    return () => window.clearTimeout(timeout);
-  }, [isLearner, upcoming, streamClock]);
 
   const handleCourseRepresentativeChange = async (studentId: number | null) => {
     if (!course.courseId) return;
@@ -721,23 +699,6 @@ export const CourseDetailView: React.FC<Props> = ({
   const sectionLine = course.sectionInfo.split('•').map((s) => s.trim()).filter((s) => !/credit/i.test(s)).join(' · ');
   const discordChannel = `#${course.code.toLowerCase().replace(/[^a-z0-9]/g, '')}-announcements`;
 
-  const streamUpcoming = useMemo(() => {
-    if (streamClock === 0) return [];
-    return upcoming.filter((assignment) => {
-      const deadline = assignment.deadline ? Date.parse(assignment.deadline) : Number.NaN;
-      const hasFutureDeadline = Number.isFinite(deadline) && deadline > streamClock;
-      if (assignment.status !== 'PUBLISHED' || !hasFutureDeadline) return false;
-      if (isLearner) {
-        return !assignment.submission || assignment.submission.status === 'UNSUBMITTED';
-      }
-      if (isTeacher) {
-        return (assignment.submission_summary?.submitted ?? 0) === 0;
-      }
-      return true;
-    });
-  }, [isLearner, isTeacher, streamClock, upcoming]);
-  const upcomingPreview = useMemo(() => streamUpcoming.slice(0, 6), [streamUpcoming]);
-
   const filteredAttendanceStudents = useMemo(() => {
     const students = gradebook?.students || [];
     const term = attendanceSearch.trim().toLowerCase();
@@ -989,38 +950,6 @@ export const CourseDetailView: React.FC<Props> = ({
       {(canManageCourse || (session?.role === 'admin' && !isArchived)) && course.courseId && (
         <CourseEmailDomainSettings courseId={course.courseId} />
       )}
-
-      <aside className="panel panel-compact" aria-labelledby="upcoming-title">
-        <div className="rail-head">
-          <h2 id="upcoming-title" className="rail-title">Upcoming</h2>
-          {streamUpcoming.length > 0 && (
-            <button
-              type="button"
-              className="link-button rail-action-link"
-              onClick={() => startTabTransition(() => setActiveTab('classwork'))}
-            >
-                      {streamUpcoming.length > upcomingPreview.length ? `View all (${streamUpcoming.length})` : 'Classwork'}
-                    </button>
-                  )}
-                </div>
-                {dataError && <p className="notice notice-negative" role="alert">{dataError}</p>}
-                {upcomingPreview.length > 0 ? (
-                  <ul className="rows rows-compact">
-                    {upcomingPreview.map((item) => (
-                      <li key={item.assignment_id} className="row">
-                        <div className="row-main">
-                          <span className="row-title">{item.title}</span>
-                          <span className="row-meta">
-                            Due {formatDue(item.deadline)} · {item.total_marks} pts
-                          </span>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="rail-empty">No upcoming coursework due.</p>
-                )}
-              </aside>
 
               {isLearner && !isArchived && course.courseId && (
                 <Suspense fallback={<div className="panel panel-compact muted" style={{ fontSize: '0.82rem' }}>Loading stream alerts…</div>}>

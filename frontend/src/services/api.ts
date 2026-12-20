@@ -272,7 +272,7 @@ export interface BackendAssignment {
   description?: string | null;
   deadline: string | null;
   total_marks: number;
-  status?: string;
+  status?: 'DRAFT' | 'PUBLISHED' | 'CLOSED' | 'ARCHIVED';
   attachments?: BackendAssignmentFile[];
   submission_summary?: AssignmentSubmissionSummary;
   submission?: {
@@ -1357,7 +1357,13 @@ class ApiClient {
 
   public async createAssignment(
     courseId: number,
-    payload: { title: string; description?: string | null; deadline: string | null; total_marks: number }
+    payload: {
+      title: string;
+      description?: string | null;
+      deadline: string | null;
+      total_marks: number;
+      status?: 'DRAFT' | 'PUBLISHED';
+    }
   ): Promise<BackendAssignment> {
     const res = await this.request<{ data: BackendAssignment }>(
       `/api/v1/courses/${courseId}/assignments`,

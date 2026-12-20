@@ -53,6 +53,12 @@ const studentName = (submission: BackendSubmission) => (
   submission.full_name || submission.username || `Student ${submission.student_id}`
 );
 const ROSTER_ORDER: Record<BackendSubmission['status'], number> = { SUBMITTED: 0, UNSUBMITTED: 1, GRADED: 2 };
+const assignmentStatusPill = (status: string | undefined) => {
+  if (status === 'PUBLISHED') return { label: 'Published', tone: 'pill-positive' };
+  if (status === 'CLOSED') return { label: 'Closed', tone: '' };
+  if (status === 'ARCHIVED') return { label: 'Archived', tone: '' };
+  return { label: 'Draft', tone: 'pill-warning' };
+};
 
 /** Graded, waiting and missing work as one bar at their true shares of the class. */
 const TurnInBar: React.FC<{ graded: number; toGrade: number; missing: number }> = React.memo(({ graded, toGrade, missing }) => {
@@ -404,8 +410,7 @@ export const ClassworkTab: React.FC<Props> = ({
     setNewFiles([]);
   };
 
-  const handleCreate = async (event: React.FormEvent) => {
-    event.preventDefault();
+  const handleCreate = async (status: 'DRAFT' | 'PUBLISHED') => {
     const totalMarks = Number(newTotalMarks);
     if (!courseId || !newTitle.trim() || (!newNoDeadline && !newDeadline) || !Number.isFinite(totalMarks) || totalMarks <= 0) {
       say(CREATE_KEY, 'Add a title, choose a due-date option and enter a points value above zero.', 'negative');
@@ -424,9 +429,14 @@ export const ClassworkTab: React.FC<Props> = ({
         description: newDescription.trim() || null,
         deadline: newNoDeadline ? null : new Date(newDeadline).toISOString(),
         total_marks: totalMarks,
+        status,
       });
     } catch (error) {
-      say(CREATE_KEY, errorText(error, 'Unable to publish the assignment. Try again.'), 'negative');
+      say(
+        CREATE_KEY,
+        errorText(error, status === 'DRAFT' ? 'Unable to save the draft. Try again.' : 'Unable to publish the assignment. Try again.'),
+        'negative',
+      );
       setBusyId(null);
       return;
     }
@@ -437,7 +447,11 @@ export const ClassworkTab: React.FC<Props> = ({
     if (filesToUpload.length) {
       try {
         await api.uploadAssignmentAttachments(created.assignment_id, filesToUpload);
-        say(created.assignment_id, `Published with ${filesToUpload.length} attached ${filesToUpload.length === 1 ? 'file' : 'files'}.`, 'positive');
+        say(
+          created.assignment_id,
+          `${status === 'DRAFT' ? 'Draft saved' : 'Published'} with ${filesToUpload.length} attached ${filesToUpload.length === 1 ? 'file' : 'files'}.`,
+          'positive',
+        );
       } catch (error) {
         say(
           created.assignment_id,
@@ -446,7 +460,7 @@ export const ClassworkTab: React.FC<Props> = ({
         );
       }
     } else {
-      say(created.assignment_id, 'Published.', 'positive');
+      say(created.assignment_id, status === 'DRAFT' ? 'Draft saved.' : 'Published.', 'positive');
     }
     await onRefresh();
     setBusyId(null);
@@ -527,6 +541,29 @@ export const ClassworkTab: React.FC<Props> = ({
       await onRefresh();
     } catch (error) {
       say(assignmentId, errorText(error, 'Unable to delete the assignment. Try again.'), 'negative');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleSetAssignmentStatus = async (
+    assignment: BackendAssignment,
+    status: 'PUBLISHED' | 'CLOSED',
+  ) => {
+    const assignmentId = assignment.assignment_id;
+    setBusyId(assignmentId);
+    try {
+      await api.updateAssignment(assignmentId, { status });
+      await onRefresh();
+      say(
+        assignmentId,
+        status === 'CLOSED'
+          ? 'Assignment closed. Students can no longer submit work.'
+          : 'Draft published.',
+        'positive',
+      );
+    } catch (error) {
+      say(assignmentId, errorText(error, 'Unable to update the assignment status. Try again.'), 'negative');
     } finally {
       setBusyId(null);
     }
@@ -782,10 +819,21 @@ export const ClassworkTab: React.FC<Props> = ({
 
   const { summary, visibleAssignments } = useMemo(() => {
     const upcomingDeadlines = assignments
-      .filter((assignment) => assignment.deadline && Date.parse(assignment.deadline) > clock)
+      .filter((assignment) => (
+        assignment.status === 'PUBLISHED'
+        && assignment.deadline
+        && Date.parse(assignment.deadline) > clock
+      ))
       .sort((left, right) => Date.parse(left.deadline ?? '') - Date.parse(right.deadline ?? ''));
     const nextDue = upcomingDeadlines[0];
-    const nextDueText = nextDue ? `next due ${formatDue(nextDue.deadline)}` : 'nothing due';
+    const undatedOpenCount = assignments.filter(
+      (assignment) => assignment.status === 'PUBLISHED' && assignment.deadline === null,
+    ).length;
+    const nextDueText = nextDue
+      ? `next due ${formatDue(nextDue.deadline)}`
+      : undatedOpenCount
+        ? `${undatedOpenCount} open without a due date`
+        : 'nothing due';
 
     let nextSummary: string;
     if (assignments.length === 0) {
@@ -827,8 +875,8 @@ export const ClassworkTab: React.FC<Props> = ({
       { id: 'past' as const, label: 'Past due', items: [] as BackendAssignment[] },
     ];
     visibleAssignments.forEach((assignment) => {
-      const isPast = Boolean(assignment.deadline && Date.parse(assignment.deadline) < clock);
-      groups[isPast ? 1 : 0].items.push(assignment);
+      const isPastDue = Boolean(assignment.deadline && Date.parse(assignment.deadline) < clock);
+      groups[assignment.status === 'CLOSED' || isPastDue ? 1 : 0].items.push(assignment);
     });
     return groups.filter((group) => group.items.length > 0);
   }, [clock, visibleAssignments]);
@@ -885,7 +933,10 @@ export const ClassworkTab: React.FC<Props> = ({
           id="new-assignment"
           className="panel composer-form"
           aria-labelledby="new-assignment-heading"
-          onSubmit={(event) => void handleCreate(event)}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void handleCreate('PUBLISHED');
+          }}
           noValidate
         >
           <div className="composer-head">
@@ -995,9 +1046,17 @@ export const ClassworkTab: React.FC<Props> = ({
               >
                 Discard
               </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={busyId === CREATE_KEY}
+                onClick={() => void handleCreate('DRAFT')}
+              >
+                {busyId === CREATE_KEY ? 'Saving…' : 'Save as draft'}
+              </button>
               <button className="btn btn-primary" type="submit" disabled={busyId === CREATE_KEY}>
                 {busyId === CREATE_KEY
-                  ? (newFiles.length ? 'Publishing and uploading…' : 'Publishing…')
+                  ? (newFiles.length ? 'Saving and uploading…' : 'Publishing…')
                   : 'Publish assignment'}
               </button>
             </div>
@@ -1039,13 +1098,15 @@ export const ClassworkTab: React.FC<Props> = ({
             const accepting = isAccepting(item);
             const deadlineMs = item.deadline ? Date.parse(item.deadline) : NaN;
             const isPast = Number.isFinite(deadlineMs) && deadlineMs < clock;
+            const isClosed = item.status === 'CLOSED';
+            const isUnavailable = isPast || isClosed;
             const mySubmission = item.submission ?? null;
             const myStatus = mySubmission?.status ?? null;
             const myFiles = mySubmission?.files ?? [];
             const submissionId = mySubmission?.submission_id;
             const isDone = myStatus === 'SUBMITTED' || myStatus === 'GRADED';
-            const isMissing = isLearner && !isDone && isPast;
-            const isDueSoon = isLearner && !isDone && !isPast && deadlineMs - clock < 48 * 3600000;
+            const isMissing = isLearner && !isDone && isUnavailable;
+            const isDueSoon = isLearner && !isDone && !isUnavailable && deadlineMs - clock < 48 * 3600000;
 
             const rows = submissionsById[id];
             const summaryCounts = item.submission_summary;
@@ -1071,14 +1132,13 @@ export const ClassworkTab: React.FC<Props> = ({
             const visibleRosterRows = sortedRows.slice(0, rosterLimit);
             const isEditing = editingId === id;
 
-            let pill: { label: string; tone: string } | null = null;
+            const statusPill = assignmentStatusPill(item.status);
+            let workPill: { label: string; tone: string } | null = null;
             if (isLearner) {
-              if (myStatus === 'GRADED') pill = { label: 'Graded', tone: 'pill-positive' };
-              else if (myStatus === 'SUBMITTED') pill = { label: 'Turned in', tone: '' };
-              else if (isMissing) pill = { label: 'Missing', tone: 'pill-negative' };
-              else if (myFiles.length) pill = { label: 'Not turned in yet', tone: 'pill-warning' };
-            } else if (item.status && item.status !== 'PUBLISHED') {
-              pill = { label: item.status.charAt(0) + item.status.slice(1).toLowerCase(), tone: '' };
+              if (myStatus === 'GRADED') workPill = { label: 'Graded', tone: 'pill-positive' };
+              else if (myStatus === 'SUBMITTED') workPill = { label: 'Turned in', tone: '' };
+              else if (isMissing) workPill = { label: 'Missing', tone: 'pill-negative' };
+              else if (myFiles.length) workPill = { label: 'Not turned in yet', tone: 'pill-warning' };
             }
 
             return (
@@ -1094,11 +1154,12 @@ export const ClassworkTab: React.FC<Props> = ({
                   <span className="assignment-preview-copy">
                     <span className="assignment-preview-title">
                       <strong>{item.title}</strong>
-                      {pill && <span className={`pill ${pill.tone}`}>{pill.label}</span>}
+                      <span className={`pill ${statusPill.tone}`}>{statusPill.label}</span>
+                      {workPill && <span className={`pill ${workPill.tone}`}>{workPill.label}</span>}
                     </span>
                     <span className="assignment-preview-meta">
                       {item.deadline ? `Due ${formatDue(item.deadline)}` : 'No due date'} · {item.total_marks} points
-                      {item.deadline && ` · ${isPast ? `Closed ${formatRelative(item.deadline, clock)}` : formatRelative(item.deadline, clock)}`}
+                      {item.deadline && ` · ${isClosed ? 'Closed' : isPast ? `Closed ${formatRelative(item.deadline, clock)}` : formatRelative(item.deadline, clock)}`}
                     </span>
                     {canManage && hasSummaryOrRows && (
                       <span className="assignment-preview-meta">
@@ -1128,13 +1189,14 @@ export const ClassworkTab: React.FC<Props> = ({
                     <div className="assignment-head-main">
                       <div className="assignment-title-line">
                         <h3 className="assignment-title" id={`assignment-${id}-title`}>{item.title}</h3>
-                        {pill && <span className={`pill ${pill.tone}`}>{pill.label}</span>}
+                        <span className={`pill ${statusPill.tone}`}>{statusPill.label}</span>
+                        {workPill && <span className={`pill ${workPill.tone}`}>{workPill.label}</span>}
                       </div>
                       <p className="assignment-meta num">
                         <span>{item.deadline ? `Due ${formatDue(item.deadline)}` : 'No due date'}</span>
                         {item.deadline && (
                           <span className={isMissing ? 'is-negative' : isDueSoon ? 'is-warning' : undefined}>
-                            {isPast ? `closed ${formatRelative(item.deadline, clock)}` : formatRelative(item.deadline, clock)}
+                          {isClosed ? 'Closed' : isPast ? `closed ${formatRelative(item.deadline, clock)}` : formatRelative(item.deadline, clock)}
                           </span>
                         )}
                         <span>{item.total_marks} points</span>
@@ -1142,7 +1204,32 @@ export const ClassworkTab: React.FC<Props> = ({
                     </div>
                     {canManage && !readOnly && !isEditing && (
                       <div className="row-actions">
-                        <button className="btn btn-secondary btn-sm" type="button" onClick={() => startEdit(item)}>
+                        {item.status === 'DRAFT' && (
+                          <button
+                            className="btn btn-primary btn-sm"
+                            type="button"
+                            onClick={() => void handleSetAssignmentStatus(item, 'PUBLISHED')}
+                            disabled={busyId === id}
+                          >
+                            Publish
+                          </button>
+                        )}
+                        {item.status === 'PUBLISHED' && !item.deadline && (
+                          <button
+                            className="btn btn-secondary btn-sm"
+                            type="button"
+                            onClick={() => void handleSetAssignmentStatus(item, 'CLOSED')}
+                            disabled={busyId === id}
+                          >
+                            Close assignment
+                          </button>
+                        )}
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          type="button"
+                          onClick={() => startEdit(item)}
+                          disabled={busyId === id}
+                        >
                           <Pencil size={14} aria-hidden="true" />
                           Edit
                         </button>
@@ -1318,7 +1405,9 @@ export const ClassworkTab: React.FC<Props> = ({
                         <span className="block-note num">
                           {myStatus === 'GRADED' || myStatus === 'SUBMITTED'
                             ? `Turned in ${formatDue(mySubmission?.submitted_at)}`
-                            : isPast
+                            : isClosed
+                              ? 'Assignment closed'
+                              : isPast
                               ? 'The due date has passed'
                               : !accepting
                                 ? 'Not accepting work right now'
@@ -1427,7 +1516,11 @@ export const ClassworkTab: React.FC<Props> = ({
                           >
                             {busyId === submissionId ? 'Unsubmitting…' : 'Unsubmit'}
                           </button>
-                          <span className="field-hint">You can change your work until it's due.</span>
+                          <span className="field-hint">
+                            {item.deadline
+                              ? "You can change your work until it's due."
+                              : 'You can change your work while the assignment is open.'}
+                          </span>
                         </div>
                       )}
                     </section>
@@ -1495,14 +1588,14 @@ export const ClassworkTab: React.FC<Props> = ({
                                     <span className="roster-name">{name}</span>
                                     <span className="roster-when num">
                                       {submission.status === 'UNSUBMITTED'
-                                        ? (isPast ? 'Not turned in by the due date' : 'Not turned in yet')
+                                        ? (isClosed ? 'Assignment closed before turn-in' : isPast ? 'Not turned in by the due date' : 'Not turned in yet')
                                         : `Turned in ${formatDue(submission.submitted_at)}`}
                                     </span>
                                   </div>
                                   {/* One status mark per row: before the due date, "not turned in yet" is enough. */}
                                   {submission.status === 'GRADED' && <span className="pill pill-positive">Graded</span>}
                                   {submission.status === 'SUBMITTED' && <span className="pill pill-data">To grade</span>}
-                                  {submission.status === 'UNSUBMITTED' && isPast && <span className="pill pill-negative">Missing</span>}
+                                  {submission.status === 'UNSUBMITTED' && isUnavailable && <span className="pill pill-negative">Missing</span>}
                                   <span className="roster-score num">
                                     {submission.status === 'GRADED'
                                       ? <>{submission.marks_obtained ?? '—'}<span> / {item.total_marks}</span></>

@@ -112,6 +112,7 @@ def test_as01_validate_assignment_and_submission_payloads():
         (AssignmentCreate, {"title": "  ", "deadline": deadline}),
         (AssignmentCreate, {"title": "x" * 201, "deadline": deadline}),
         (AssignmentCreate, {"title": "Essay", "deadline": deadline, "total_marks": 0}),
+        (AssignmentCreate, {"title": "Essay", "status": "CLOSED"}),
         (AssignmentUpdate, {"title": None}),
         (AssignmentUpdate, {"status": "INVALID"}),
         (SubmissionUpdate, {"unexpected": True}),
@@ -158,6 +159,36 @@ def test_as02_course_teacher_can_create_and_publish_assignment(monkeypatch):
     assert result["total_marks"] == 20.0
     assert session.commits == 1
     assert session.executed[0][1]["course_id"] == 3
+    assert session.executed[0][1]["status"] == "PUBLISHED"
+    assert session.executed[0][1]["created_by"] == 11
+
+
+def test_as02a_teacher_can_save_draft_without_publishing(monkeypatch):
+    saved = assignment_row(status="DRAFT", created_by=11)
+    session = FakeSession(FakeResult(saved))
+    spawned = []
+
+    async def allow_teacher(*args, **kwargs):
+        return {"course_id": 3}
+
+    monkeypatch.setattr(AssignmentService, "require_course_teacher", allow_teacher)
+    monkeypatch.setattr(assignment_module, "spawn_background", lambda coroutine: spawned.append(coroutine))
+
+    result = asyncio.run(
+        AssignmentService.create_assignment(
+            3,
+            AssignmentCreate(title="Draft assignment", status="DRAFT"),
+            {"user_id": 11, "role": "teacher"},
+            session,
+        )
+    )
+
+    assert result["status"] == "DRAFT"
+    assert "created_by" not in result
+    assert session.executed[0][1]["status"] == "DRAFT"
+    assert session.executed[0][1]["created_by"] == 11
+    assert session.commits == 1
+    assert spawned == []
 
 
 def test_as02b_course_teacher_can_create_without_a_deadline(monkeypatch):
@@ -186,6 +217,34 @@ def test_as02b_course_teacher_can_create_without_a_deadline(monkeypatch):
     assert result["deadline"] is None
     assert session.executed[0][1]["deadline"] is None
     assert session.commits == 1
+
+
+def test_as02c_course_teacher_can_publish_saved_draft(monkeypatch):
+    original = assignment_row(status="DRAFT", created_by=11)
+    published = assignment_row(status="PUBLISHED", created_by=11)
+    session = FakeSession(FakeResult(original), FakeResult(published))
+    spawned = []
+
+    async def allow_teacher(*args, **kwargs):
+        return {"course_id": 3}
+
+    monkeypatch.setattr(AssignmentService, "require_course_teacher", allow_teacher)
+    monkeypatch.setattr(assignment_module, "spawn_background", lambda coroutine: spawned.append(coroutine))
+
+    result = asyncio.run(
+        AssignmentService.update_assignment(
+            7,
+            AssignmentUpdate(status="PUBLISHED"),
+            {"user_id": 11, "role": "teacher"},
+            session,
+        )
+    )
+
+    assert result["status"] == "PUBLISHED"
+    assert session.executed[1][1] == {"status": "PUBLISHED", "assignment_id": 7}
+    assert session.commits == 1
+    assert len(spawned) == 1
+    spawned[0].close()
 
 
 def test_as03_reject_unauthorized_and_past_deadline_assignment_creation(monkeypatch):
