@@ -73,6 +73,7 @@ def test_registration_starts_with_both_verification_flags_false():
         email="newstudent@example.edu",
         password="TestPassword1",
         role="student",
+        phone="01712345678",
     )
 
     asyncio.run(AuthService.register(payload))

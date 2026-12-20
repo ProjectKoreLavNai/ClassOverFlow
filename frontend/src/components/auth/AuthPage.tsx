@@ -82,6 +82,21 @@ export const AuthPage: React.FC = () => {
     e.preventDefault();
     setFeedback(null);
 
+    if (!/^[\p{L}][\p{L}\p{M} .'-]*$/u.test(regFullName)) {
+      setFeedback({ type: 'error', message: 'Full name must start with a letter and contain only letters, spaces, hyphens, apostrophes, or periods.' });
+      return;
+    }
+
+    if (/\s/.test(regUsername)) {
+      setFeedback({ type: 'error', message: 'Username cannot contain spaces.' });
+      return;
+    }
+
+    if (!/^(?:01[3-9][0-9]{8}|\+8801[3-9][0-9]{8})$/.test(regPhone)) {
+      setFeedback({ type: 'error', message: 'Enter a Bangladesh mobile number as 01XXXXXXXXX or +8801XXXXXXXXX.' });
+      return;
+    }
+
     if (regPassword !== regConfirmPassword) {
       setFeedback({ type: 'error', message: 'The two passwords do not match. Type the same password in both fields.' });
       return;
@@ -422,7 +437,7 @@ export const AuthPage: React.FC = () => {
                     </label>
                     <label className="field">
                       <span className="field-label">Phone</span>
-                      <input className="input" type="tel" name="tel" autoComplete="tel" value={regPhone} onChange={(e) => setRegPhone(e.target.value)} placeholder="e.g. +8801700000000…" required />
+                      <input className="input" type="tel" name="tel" autoComplete="tel" value={regPhone} onChange={(e) => setRegPhone(e.target.value)} placeholder="e.g. 01712345678 or +8801712345678" required />
                     </label>
                   </div>
 

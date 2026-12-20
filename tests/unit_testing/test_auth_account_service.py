@@ -36,8 +36,64 @@ def registration_payload(**overrides):
         "email": "testuser@example.edu",
         "password": PASSWORD,
         "role": "student",
+        "phone": "01712345678",
     }
     return UserRegister(**{**values, **overrides})
+
+
+@pytest.mark.parametrize(
+    "full_name",
+    ["Kiyotaka Ayanokoji", "Anne-Marie O'Neil", "J. R. R. Tolkien", "Élodie"],
+)
+def test_registration_accepts_valid_full_names(full_name):
+    assert registration_payload(full_name=full_name).full_name == full_name
+
+
+@pytest.mark.parametrize("full_name", [" Test User", "Test2 User", "Test_User", "Test@User"])
+def test_registration_rejects_invalid_full_names(full_name):
+    with pytest.raises(ValueError):
+        registration_payload(full_name=full_name)
+
+
+@pytest.mark.parametrize("username", ["new user", "new\tuser"])
+def test_registration_rejects_usernames_with_whitespace(username):
+    with pytest.raises(ValueError):
+        registration_payload(username=username)
+
+
+@pytest.mark.parametrize(
+    ("phone", "expected"),
+    [
+        ("01712345678", "+8801712345678"),
+        ("+8801712345678", "+8801712345678"),
+    ],
+)
+def test_registration_normalizes_bangladesh_phone_numbers(phone, expected):
+    payload = registration_payload(phone=phone)
+
+    assert payload.phone == expected
+
+
+@pytest.mark.parametrize(
+    "phone",
+    [
+        None,
+        "",
+        "1712345678",
+        "0171234567",
+        "017123456789",
+        "01212345678",
+        "017 12345678",
+        "017-12345678",
+        "+88001712345678",
+        "+8801212345678",
+        "+12025550123",
+        "+880171234567A",
+    ],
+)
+def test_registration_rejects_invalid_bangladesh_phone_numbers(phone):
+    with pytest.raises(ValueError):
+        registration_payload(phone=phone)
 
 
 def verified_user(email="testuser@example.edu", user_id=1, role="student"):
@@ -87,6 +143,19 @@ def test_u12_registration_hashes_password_and_initializes_verification_flags():
     assert "password_hash" not in account
     assert account["email_verified"] is False
     assert account["is_verified"] is False
+
+
+@pytest.mark.parametrize(
+    ("phone", "expected"),
+    [
+        ("01712345678", "+8801712345678"),
+        ("+8801712345678", "+8801712345678"),
+    ],
+)
+def test_registration_stores_phone_in_e164_format(phone, expected):
+    asyncio.run(AuthService.register(registration_payload(phone=phone)))
+
+    assert InMemoryStore.users["testuser@example.edu"]["phone"] == expected
 
 
 def test_u13_login_succeeds_and_authentication_failures_are_generic():

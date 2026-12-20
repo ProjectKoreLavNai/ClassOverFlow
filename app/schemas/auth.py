@@ -1,3 +1,5 @@
+import re
+import unicodedata
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
@@ -9,7 +11,42 @@ class UserRegister(BaseModel):
     email: EmailStr = Field(..., max_length=150)
     password: str = Field(..., min_length=8, max_length=72)
     role: Literal["student", "teacher"] = "student"
-    phone: str | None = Field(default=None, max_length=20)
+    phone: str = Field(..., min_length=11, max_length=14)
+
+    @field_validator("full_name")
+    @classmethod
+    def validate_full_name(cls, full_name: str) -> str:
+        if not full_name or not full_name[0].isalpha() or any(
+            not (
+                character.isalpha()
+                or character in " '-."
+                or unicodedata.category(character).startswith("M")
+            )
+            for character in full_name
+        ):
+            raise ValueError(
+                "Full name must start with a letter and contain only letters, spaces, hyphens, apostrophes, or periods"
+            )
+        return full_name
+
+    @field_validator("username")
+    @classmethod
+    def validate_username(cls, username: str) -> str:
+        if any(character.isspace() for character in username):
+            raise ValueError("Username cannot contain spaces")
+        return username
+
+    @field_validator("phone")
+    @classmethod
+    def normalize_bangladesh_phone(cls, phone: str) -> str:
+        if re.fullmatch(r"01[3-9][0-9]{8}", phone, flags=re.ASCII):
+            return f"+88{phone}"
+        if re.fullmatch(r"\+8801[3-9][0-9]{8}", phone, flags=re.ASCII):
+            return phone
+        raise ValueError(
+            "Phone must be a Bangladesh mobile number in local format (01XXXXXXXXX) "
+            "or E.164 format (+8801XXXXXXXXX)"
+        )
 
     @field_validator("password")
     @classmethod

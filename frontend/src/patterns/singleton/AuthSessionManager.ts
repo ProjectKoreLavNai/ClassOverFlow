@@ -255,7 +255,7 @@ export class AuthSessionManager {
       };
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
-        return { success: false, message: 'An account with this email is already registered.' };
+        return { success: false, message: 'An account with this email or username is already registered.' };
       }
       return this.describeError(err, 'Registration failed. Please try again.');
     }
