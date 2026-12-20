@@ -52,6 +52,11 @@ const MATERIAL_TYPES: Array<{ value: BackendMaterialType; label: string }> = [
 const errorText = (error: unknown, fallback: string) =>
   error instanceof Error ? error.message : fallback;
 
+const publicationTime = (material: BackendMaterial) => {
+  const timestamp = Date.parse(material.created_at ?? '');
+  return Number.isFinite(timestamp) ? timestamp : 0;
+};
+
 export const MaterialsPanel: React.FC<Props> = ({
   courseId,
   topics,
@@ -104,26 +109,38 @@ export const MaterialsPanel: React.FC<Props> = ({
   );
 
   const materialGroups = useMemo(() => {
+    const sortByPublicationTime = (left: BackendMaterial, right: BackendMaterial) => (
+      publicationTime(right) - publicationTime(left)
+      || right.material_id - left.material_id
+    );
     const groups = orderedTopics.map((topic) => ({
       id: String(topic.topic_id),
       label: topic.topic_name,
-      items: materials.filter((material) => material.topic_id === topic.topic_id),
+      items: materials
+        .filter((material) => material.topic_id === topic.topic_id)
+        .sort(sortByPublicationTime),
     }));
     const knownTopicIds = new Set(orderedTopics.map((topic) => topic.topic_id));
     const additionalTopicIds = [...new Set(materials
       .map((material) => material.topic_id)
       .filter((topicId): topicId is number => topicId !== null && !knownTopicIds.has(topicId)))];
     additionalTopicIds.forEach((topicId) => {
-      const items = materials.filter((material) => material.topic_id === topicId);
+      const items = materials
+        .filter((material) => material.topic_id === topicId)
+        .sort(sortByPublicationTime);
       groups.push({
         id: String(topicId),
         label: items[0]?.topic_name || 'Other topic',
         items,
       });
     });
-    const ungrouped = materials.filter((material) => material.topic_id === null);
+    const ungrouped = materials
+      .filter((material) => material.topic_id === null)
+      .sort(sortByPublicationTime);
     if (ungrouped.length) groups.unshift({ id: 'no-topic', label: 'No topic', items: ungrouped });
-    return groups.filter((group) => group.items.length > 0);
+    return groups
+      .filter((group) => group.items.length > 0)
+      .sort((left, right) => publicationTime(right.items[0]) - publicationTime(left.items[0]));
   }, [materials, orderedTopics]);
   const selectedMaterial = materials.find((material) => material.material_id === selectedMaterialId) ?? null;
 

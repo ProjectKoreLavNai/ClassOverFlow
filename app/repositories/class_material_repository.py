@@ -41,7 +41,7 @@ class ClassMaterialRepository:
             text(
                 f"SELECT {_MATERIAL_FIELDS} {_MATERIAL_FROM} "
                 "WHERE m.course_id = :course_id "
-                "ORDER BY m.status ASC, m.created_at DESC, m.material_id DESC"
+                "ORDER BY m.created_at DESC, m.material_id DESC"
             ),
             {"course_id": course_id},
         )
@@ -115,7 +115,8 @@ class ClassMaterialRepository:
         result = await self.session.execute(
             text(
                 "UPDATE public.class_materials "
-                "SET status = 'PUBLISHED', published_at = COALESCE(published_at, NOW()), edited_at = NOW() "
+                "SET status = 'PUBLISHED', published_at = COALESCE(published_at, NOW()), "
+                "created_at = NOW(), edited_at = NOW() "
                 "WHERE material_id = :material_id AND status = 'DRAFT' "
                 "RETURNING material_id"
             ),

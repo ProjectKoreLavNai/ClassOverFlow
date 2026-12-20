@@ -1132,7 +1132,9 @@ export const ClassworkTab: React.FC<Props> = ({
             const visibleRosterRows = sortedRows.slice(0, rosterLimit);
             const isEditing = editingId === id;
 
-            const statusPill = assignmentStatusPill(item.status);
+            const statusPill = assignmentStatusPill(
+              isPast && item.status === 'PUBLISHED' ? 'CLOSED' : item.status,
+            );
             let workPill: { label: string; tone: string } | null = null;
             if (isLearner) {
               if (myStatus === 'GRADED') workPill = { label: 'Graded', tone: 'pill-positive' };

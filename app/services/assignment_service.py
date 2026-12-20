@@ -355,6 +355,9 @@ class AssignmentService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found")
         await AssignmentService.require_course_teacher(row["course_id"], user, session)
         values = payload.model_dump(exclude_unset=True)
+        created_at_update = ""
+        if values.get("status") == "PUBLISHED" and row["status"] != "PUBLISHED":
+            created_at_update = ", created_at = clock_timestamp()"
         if "deadline" in values and values["deadline"] is not None:
             deadline = values["deadline"]
             if deadline.tzinfo is None:
@@ -387,6 +390,7 @@ class AssignmentService:
         if not values:
             return AssignmentService.serialize_assignment(dict(row))
         assignments = ", ".join(f"{key} = :{key}" for key in values)
+        assignments += created_at_update
         updated = await session.execute(
             text(
                 f"UPDATE public.assignments SET {assignments}, edited_at = NOW() "
@@ -567,7 +571,7 @@ class AssignmentService:
                     ") s ON TRUE "
                     "WHERE a.course_id = :course_id "
                     "AND (a.status = 'PUBLISHED' OR a.status = 'CLOSED') "
-                    f"ORDER BY a.deadline NULLS LAST, a.assignment_id{pagination_sql}"
+                    f"ORDER BY a.created_at DESC, a.assignment_id DESC{pagination_sql}"
                 ),
                 {"course_id": course_id, "student_id": user["user_id"], **page_params},
             )
@@ -579,7 +583,7 @@ class AssignmentService:
                     "NULL::CHAR(64) AS sha256_hash, NULL::DECIMAL AS marks_obtained, NULL::TEXT AS feedback "
                     "FROM public.assignments a "
                     "WHERE a.course_id = :course_id "
-                    f"ORDER BY a.deadline NULLS LAST, a.assignment_id{pagination_sql}"
+                    f"ORDER BY a.created_at DESC, a.assignment_id DESC{pagination_sql}"
                 ),
                 {"course_id": course_id, **page_params},
             )
@@ -661,14 +665,14 @@ class AssignmentService:
         result = await session.execute(
             text(
                 "SELECT item_type, assignment_id, quiz_id, course_id, course_code, course_name, "
-                "       title, deadline, start_time, duration_minutes, total_marks, status, "
+                "       title, deadline, start_time, duration_minutes, total_marks, status, created_at, "
                 "       submission_status, marks_obtained, submitted_at "
                 "FROM ("
                 "  SELECT 'ASSIGNMENT'::text AS item_type, a.assignment_id, NULL::integer AS quiz_id, "
                 "         a.course_id, c.course_code, c.course_name, a.title, a.deadline, "
                 "         NULL::timestamptz AS start_time, NULL::integer AS duration_minutes, "
-                "         a.total_marks, a.status::text AS status, s.status::text AS submission_status, "
-                "         s.marks_obtained, s.submitted_at "
+                "         a.total_marks, a.status::text AS status, a.created_at, "
+                "         s.status::text AS submission_status, s.marks_obtained, s.submitted_at "
                 "  FROM public.enrollments e "
                 "  JOIN public.courses c ON c.course_id = e.course_id "
                 "  JOIN public.assignments a ON a.course_id = e.course_id "
@@ -682,7 +686,7 @@ class AssignmentService:
                 "  UNION ALL "
                 "  SELECT 'QUIZ'::text AS item_type, NULL::integer AS assignment_id, q.quiz_id, "
                 "         q.course_id, c.course_code, c.course_name, q.title, q.end_time AS deadline, "
-                "         q.start_time, q.duration_minutes, q.total_marks, q.status::text AS status, "
+                "         q.start_time, q.duration_minutes, q.total_marks, q.status::text AS status, q.created_at, "
                 "         CASE WHEN qa.submitted_at IS NOT NULL THEN qa.attempt_status "
                 "              WHEN qa.attempt_id IS NOT NULL THEN 'IN_PROGRESS' "
                 "              ELSE NULL END::text AS submission_status, "
@@ -694,8 +698,8 @@ class AssignmentService:
                 "    ON qa.quiz_id = q.quiz_id AND qa.student_id = :student_id "
                 "  WHERE e.student_id = :student_id AND q.status IN ('PUBLISHED', 'CLOSED')"
                 ") AS upcoming "
-                "ORDER BY deadline NULLS LAST, start_time NULLS LAST, item_type, "
-                "         COALESCE(assignment_id, quiz_id) "
+                "ORDER BY created_at DESC, item_type, "
+                "         COALESCE(assignment_id, quiz_id) DESC "
                 "LIMIT :fetch_limit OFFSET :offset"
             ),
             {"student_id": user["user_id"], "fetch_limit": limit + 1, "offset": offset},

@@ -201,7 +201,7 @@ class QuizService:
                 "FROM public.quizzes q "
                 f"{result_joins}"
                 "WHERE q.course_id = :course_id AND "
-                f"{visibility} ORDER BY q.created_at DESC"
+                f"{visibility} ORDER BY q.created_at DESC, q.quiz_id DESC"
             ),
             params,
         )
@@ -905,9 +905,9 @@ class QuizService:
 
         result = await session.execute(
             text(
-                "UPDATE public.quizzes SET status = 'PUBLISHED' "
+                "UPDATE public.quizzes SET status = 'PUBLISHED', created_at = clock_timestamp() "
                 "WHERE quiz_id = :quiz_id AND status = 'DRAFT' "
-                "RETURNING quiz_id, status"
+                "RETURNING quiz_id, status, created_at"
             ),
             {"quiz_id": quiz_id},
         )
