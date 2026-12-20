@@ -96,7 +96,7 @@ class AuthService:
             if not await UserRepository(session).email_is_verified(email):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Verify your email address before signing in.",
+                    detail="Email address verification or admin approval needed before sign-in .",
                 )
             role = user["role"].lower()
             return {

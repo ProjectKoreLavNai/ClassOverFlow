@@ -94,12 +94,13 @@ class UserUpdate(BaseModel):
 
 
 class AdminUserUpdate(BaseModel):
-    role: Literal["student", "teacher", "admin"] | None = None
+    model_config = ConfigDict(extra="forbid")
+
     is_verified: bool | None = None
 
     @model_validator(mode="after")
     def require_an_update(self) -> "AdminUserUpdate":
-        if self.role is None and self.is_verified is None:
+        if self.is_verified is None:
             raise ValueError("At least one field must be provided")
         return self
 

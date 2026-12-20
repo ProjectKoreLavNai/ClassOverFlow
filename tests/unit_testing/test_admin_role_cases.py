@@ -5,6 +5,7 @@ from fastapi import HTTPException
 
 from app.api.v1.routes.auth import list_users
 from app.repositories.in_memory_store import InMemoryStore
+from app.schemas.auth import AdminUserUpdate
 from app.services.auth_service import AuthService
 
 
@@ -87,6 +88,13 @@ def add_user(email="student@example.edu", role="student", user_id=1, **overrides
     account.update(overrides)
     InMemoryStore.users[email] = account
     return account
+
+
+def test_admin_user_updates_reject_role_changes():
+    with pytest.raises(ValueError):
+        AdminUserUpdate(role="teacher", is_verified=False)
+
+    assert AdminUserUpdate(is_verified=False).is_verified is False
 
 
 def test_c20_non_admin_operations_require_admin_and_database_session():

@@ -139,36 +139,36 @@ export const AdminUserManagement: React.FC<Props> = ({ filter, onFilterChange })
     window.setTimeout(() => setToastMessage(null), 3000);
   };
 
-  const handleRoleChange = async (user: AcademicUser, newRole: AcademicRole) => {
-    try {
-      const updated = await api.updateAdminUser(Number(user.id), { role: newRole });
-      if (roleFilter && updated.role !== roleFilter) {
-        setUsers((current) => current.filter((entry) => entry.id !== user.id));
-        setTotalUsers((count) => Math.max(0, count - 1));
-      } else {
-        setUsers((current) => current.map((entry) => (entry.id === user.id ? mapUser(updated) : entry)));
-      }
-      emitAdminDataChanged();
-      showToast(`${user.email} is now ${ROLE_LABELS[newRole].toLowerCase()}.`);
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Unable to update user role');
+  const handleVerificationChange = async (user: AcademicUser, isVerified: boolean) => {
+    if (
+      !isVerified
+      && !window.confirm(
+        `Block ${user.fullName}? This will return the account to pending verification.`,
+      )
+    ) {
+      return;
     }
-  };
 
-  const handleVerify = async (user: AcademicUser) => {
     try {
-      const updated = await api.updateAdminUser(Number(user.id), { is_verified: true });
-      if (verificationFilter === 'pending') {
+      const updated = await api.updateAdminUser(Number(user.id), { is_verified: isVerified });
+      const leavesCurrentFilter =
+        (isVerified && verificationFilter === 'pending')
+        || (!isVerified && verificationFilter === 'verified');
+      if (leavesCurrentFilter) {
         setUsers((current) => current.filter((entry) => entry.id !== user.id));
         setTotalUsers((count) => Math.max(0, count - 1));
       } else {
         setUsers((current) => current.map((entry) => (entry.id === user.id ? mapUser(updated) : entry)));
       }
-      setPendingCount((count) => Math.max(0, count - 1));
+      setPendingCount((count) => Math.max(0, count + (isVerified ? -1 : 1)));
       emitAdminDataChanged();
-      showToast(`${user.email} verified.`);
+      showToast(
+        isVerified
+          ? `${user.email} verified.`
+          : `${user.email} returned to pending verification.`,
+      );
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Unable to verify user');
+      showToast(error instanceof Error ? error.message : 'Unable to update verification status');
     }
   };
 
@@ -297,23 +297,24 @@ export const AdminUserManagement: React.FC<Props> = ({ filter, onFilterChange })
                   </td>
 
                   <td>
-                    <select
-                      className="select"
-                      value={user.role}
-                      onChange={(e) => void handleRoleChange(user, e.target.value as AcademicRole)}
-                      aria-label={`Role for ${user.fullName}`}
-                      style={{ minHeight: '30px', height: '30px', padding: '0 8px', width: 'auto' }}
-                    >
-                      <option value="student">Student</option>
-                      <option value="teacher">Teacher</option>
-                      <option value="admin">Administrator</option>
-                    </select>
+                    <span>{ROLE_LABELS[user.role]}</span>
                   </td>
 
                   <td style={{ textAlign: 'right' }}>
                     <div style={{ display: 'inline-flex', gap: '4px' }}>
-                      {!user.isVerified && (
-                        <button className="btn btn-primary btn-sm" onClick={() => void handleVerify(user)}>
+                      {user.isVerified ? (
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => void handleVerificationChange(user, false)}
+                        >
+                          <UserX size={14} aria-hidden="true" />
+                          <span>Block</span>
+                        </button>
+                      ) : (
+                        <button
+                          className="btn btn-primary btn-sm"
+                          onClick={() => void handleVerificationChange(user, true)}
+                        >
                           <ShieldCheck size={14} aria-hidden="true" />
                           <span>Verify</span>
                         </button>

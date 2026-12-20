@@ -988,7 +988,7 @@ class ApiClient {
 
   public async updateAdminUser(
     userId: number,
-    payload: { role?: string; is_verified?: boolean }
+    payload: { is_verified: boolean }
   ): Promise<BackendUser> {
     const res = await this.request<{ data: BackendUser }>(`/api/v1/users/${userId}`, {
       method: 'PATCH',
