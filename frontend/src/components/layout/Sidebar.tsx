@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Archive,
   BookOpen,
   Calendar,
   CheckSquare,
@@ -54,7 +55,7 @@ export const Sidebar: React.FC<Props> = React.memo(({
   const [courseLoadError, setCourseLoadError] = useState<string | null>(null);
   const [hasCRCourse, setHasCRCourse] = useState(false);
   const [isTeachingExpanded, setIsTeachingExpanded] = useState(true);
-  const [isEnrolledExpanded, setIsEnrolledExpanded] = useState(false);
+  const [isArchivedExpanded, setIsArchivedExpanded] = useState(false);
   const adminOverview = useAdminOverview(isAdmin);
 
   useEffect(() => {
@@ -208,15 +209,24 @@ export const Sidebar: React.FC<Props> = React.memo(({
     ? Math.round((adminOverview.verifiedCount / adminOverview.totalUsers) * 100)
     : 100;
 
-  // Like Google Classroom: split teacher courses into Teaching (created) vs Enrolled (joined)
+  // Split teacher courses into active Teaching courses vs Archived courses,
+  // and student courses into active Enrolled vs Archived courses
   const visibleCourses = !session || !showCourses ? [] : courses;
   const teachingCourses = useMemo(
-    () => (isTeacher && session ? visibleCourses.filter((c) => facade.isTeacherCreator(c, session)) : []),
+    () => (isTeacher && session ? visibleCourses.filter((c) => facade.isTeacherCreator(c, session) && c.isActive) : []),
     [facade, isTeacher, session, visibleCourses]
   );
-  const enrolledCourses = useMemo(
-    () => (isTeacher && session ? visibleCourses.filter((c) => !facade.isTeacherCreator(c, session)) : visibleCourses),
+  const archivedCourses = useMemo(
+    () => (isTeacher && session ? visibleCourses.filter((c) => facade.isTeacherCreator(c, session) && !c.isActive) : []),
     [facade, isTeacher, session, visibleCourses]
+  );
+  const studentEnrolledCourses = useMemo(
+    () => (isLearner ? visibleCourses.filter((c) => c.isActive && !c.isHidden) : visibleCourses),
+    [isLearner, visibleCourses]
+  );
+  const studentArchivedCourses = useMemo(
+    () => (isLearner ? visibleCourses.filter((c) => !c.isActive) : []),
+    [isLearner, visibleCourses]
   );
 
   const isPrimaryAccountsActive =
@@ -344,7 +354,7 @@ export const Sidebar: React.FC<Props> = React.memo(({
             >
               <span className="nav-group-toggle-main">
                 <Users size={15} strokeWidth={1.75} aria-hidden="true" />
-                <span>Teaching</span>
+                <span>Teaching courses</span>
               </span>
               {isTeachingExpanded
                 ? <ChevronUp size={15} aria-hidden="true" />
@@ -372,28 +382,28 @@ export const Sidebar: React.FC<Props> = React.memo(({
                   </button>
                 );
               }) : (
-                <p className="nav-empty-note">No courses created yet</p>
+                <p className="nav-empty-note">No teaching courses yet</p>
               )
             )}
           </nav>
 
-          <nav aria-label="Enrolled courses" className="nav-courses">
+          <nav aria-label="Archived courses" className="nav-courses">
             <button
               type="button"
               className="nav-group-toggle"
-              aria-expanded={isEnrolledExpanded}
-              onClick={() => setIsEnrolledExpanded((open) => !open)}
+              aria-expanded={isArchivedExpanded}
+              onClick={() => setIsArchivedExpanded((open) => !open)}
             >
               <span className="nav-group-toggle-main">
-                <GraduationCap size={15} strokeWidth={1.75} aria-hidden="true" />
-                <span>Enrolled</span>
+                <Archive size={15} strokeWidth={1.75} aria-hidden="true" />
+                <span>Archived courses</span>
               </span>
-              {isEnrolledExpanded
+              {isArchivedExpanded
                 ? <ChevronUp size={15} aria-hidden="true" />
                 : <ChevronDown size={15} aria-hidden="true" />}
             </button>
-            {isEnrolledExpanded && (
-              enrolledCourses.length > 0 ? enrolledCourses.map((course) => {
+            {isArchivedExpanded && (
+              archivedCourses.length > 0 ? archivedCourses.map((course) => {
                 const theme = getCourseTheme(course);
                 const title = course.title.replace(/^[A-Z]{2,4}[\s-]\d{3,4}:\s*/i, '');
                 return (
@@ -414,50 +424,138 @@ export const Sidebar: React.FC<Props> = React.memo(({
                   </button>
                 );
               }) : (
-                <p className="nav-empty-note">No enrolled courses</p>
+                <p className="nav-empty-note">No archived courses</p>
               )
             )}
           </nav>
         </>
       )}
 
-      {!isTeacher && showCourses && courses.length > 0 && (
-        <nav aria-label={isLearner ? 'Enrolled courses' : 'Courses'} className="nav-courses">
-          <button
-            type="button"
-            className="nav-group-toggle"
-            aria-expanded={isTeachingExpanded}
-            onClick={() => setIsTeachingExpanded((open) => !open)}
-          >
-            <span className="nav-group-toggle-main">
-              <span>{isLearner ? 'Enrolled' : 'Courses'}</span>
-            </span>
-            {isTeachingExpanded
-              ? <ChevronUp size={15} aria-hidden="true" />
-              : <ChevronDown size={15} aria-hidden="true" />}
-          </button>
-          {isTeachingExpanded && visibleCourses.map((course) => {
-            const theme = getCourseTheme(course);
-            const title = course.title.replace(/^[A-Z]{2,4}[\s-]\d{3,4}:\s*/i, '');
-            return (
+      {!isTeacher && showCourses && (
+        isLearner ? (
+          <>
+            <nav aria-label="Enrolled courses" className="nav-courses">
               <button
-                key={course.code}
                 type="button"
-                className="nav-item nav-course"
-                onClick={() => onSelectCourse(course.code)}
-                aria-current={activeCourseCode === course.code ? 'page' : undefined}
+                className="nav-group-toggle"
+                aria-expanded={isTeachingExpanded}
+                onClick={() => setIsTeachingExpanded((open) => !open)}
               >
-                <span className="nav-course-dot" style={{ backgroundColor: theme.banner }} aria-hidden="true">
-                  {title.charAt(0)}
+                <span className="nav-group-toggle-main">
+                  <GraduationCap size={15} strokeWidth={1.75} aria-hidden="true" />
+                  <span>Enrolled</span>
                 </span>
-                <span className="nav-course-text">
-                  <span className="truncate">{title}</span>
-                  <span className="nav-course-code">{course.code}</span>
-                </span>
+                {isTeachingExpanded
+                  ? <ChevronUp size={15} aria-hidden="true" />
+                  : <ChevronDown size={15} aria-hidden="true" />}
               </button>
-            );
-          })}
-        </nav>
+              {isTeachingExpanded && (
+                studentEnrolledCourses.length > 0 ? studentEnrolledCourses.map((course) => {
+                  const theme = getCourseTheme(course);
+                  const title = course.title.replace(/^[A-Z]{2,4}[\s-]\d{3,4}:\s*/i, '');
+                  return (
+                    <button
+                      key={course.code}
+                      type="button"
+                      className="nav-item nav-course nav-course-compact"
+                      onClick={() => onSelectCourse(course.code)}
+                      aria-current={activeCourseCode === course.code ? 'page' : undefined}
+                    >
+                      <span className="nav-course-dot" style={{ backgroundColor: theme.banner }} aria-hidden="true">
+                        {title.charAt(0)}
+                      </span>
+                      <span className="nav-course-text">
+                        <span className="truncate">{title}</span>
+                        <span className="nav-course-code">{course.code}</span>
+                      </span>
+                    </button>
+                  );
+                }) : (
+                  <p className="nav-empty-note">No enrolled courses</p>
+                )
+              )}
+            </nav>
+
+            <nav aria-label="Archived courses" className="nav-courses">
+              <button
+                type="button"
+                className="nav-group-toggle"
+                aria-expanded={isArchivedExpanded}
+                onClick={() => setIsArchivedExpanded((open) => !open)}
+              >
+                <span className="nav-group-toggle-main">
+                  <Archive size={15} strokeWidth={1.75} aria-hidden="true" />
+                  <span>Archived</span>
+                </span>
+                {isArchivedExpanded
+                  ? <ChevronUp size={15} aria-hidden="true" />
+                  : <ChevronDown size={15} aria-hidden="true" />}
+              </button>
+              {isArchivedExpanded && (
+                studentArchivedCourses.length > 0 ? studentArchivedCourses.map((course) => {
+                  const theme = getCourseTheme(course);
+                  const title = course.title.replace(/^[A-Z]{2,4}[\s-]\d{3,4}:\s*/i, '');
+                  return (
+                    <button
+                      key={course.code}
+                      type="button"
+                      className="nav-item nav-course nav-course-compact"
+                      onClick={() => onSelectCourse(course.code)}
+                      aria-current={activeCourseCode === course.code ? 'page' : undefined}
+                    >
+                      <span className="nav-course-dot" style={{ backgroundColor: theme.banner }} aria-hidden="true">
+                        {title.charAt(0)}
+                      </span>
+                      <span className="nav-course-text">
+                        <span className="truncate">{title}</span>
+                        <span className="nav-course-code">{course.code}</span>
+                      </span>
+                    </button>
+                  );
+                }) : (
+                  <p className="nav-empty-note">No archived courses</p>
+                )
+              )}
+            </nav>
+          </>
+        ) : courses.length > 0 ? (
+          <nav aria-label="Courses" className="nav-courses">
+            <button
+              type="button"
+              className="nav-group-toggle"
+              aria-expanded={isTeachingExpanded}
+              onClick={() => setIsTeachingExpanded((open) => !open)}
+            >
+              <span className="nav-group-toggle-main">
+                <span>Courses</span>
+              </span>
+              {isTeachingExpanded
+                ? <ChevronUp size={15} aria-hidden="true" />
+                : <ChevronDown size={15} aria-hidden="true" />}
+            </button>
+            {isTeachingExpanded && visibleCourses.map((course) => {
+              const theme = getCourseTheme(course);
+              const title = course.title.replace(/^[A-Z]{2,4}[\s-]\d{3,4}:\s*/i, '');
+              return (
+                <button
+                  key={course.code}
+                  type="button"
+                  className="nav-item nav-course"
+                  onClick={() => onSelectCourse(course.code)}
+                  aria-current={activeCourseCode === course.code ? 'page' : undefined}
+                >
+                  <span className="nav-course-dot" style={{ backgroundColor: theme.banner }} aria-hidden="true">
+                    {title.charAt(0)}
+                  </span>
+                  <span className="nav-course-text">
+                    <span className="truncate">{title}</span>
+                    <span className="nav-course-code">{course.code}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+        ) : null
       )}
       {showCourses && courseLoadError && <p className="nav-group-label" role="alert">{courseLoadError}</p>}
 
