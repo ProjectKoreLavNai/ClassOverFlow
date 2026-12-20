@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.background import spawn_background
 from app.config import settings
 from app.db.connection import AsyncSessionLocal
+from app.repositories.announcement_repository import AnnouncementRepository
 from app.repositories.in_memory_store import InMemoryStore
 from app.repositories.streaming_repository import StreamingRepository
 from app.schemas.streaming import (
@@ -618,12 +619,45 @@ class StreamingService:
         course_code = course.get("course_code") or f"COURSE-{course_id}"
         course_name = course.get("course_name") or course_code
         author_label = user.get("full_name") or user.get("email") or "Class Representative"
+
+        announcement_id: int | None = None
+        if session is not None:
+            announcement = await AnnouncementRepository(session).create(
+                course_id=course_id,
+                author_id=int(user["user_id"]),
+                title=payload.title,
+                content=payload.message,
+            )
+            announcement_id = announcement.get("announcement_id")
+            await session.commit()
+            user_id = user.get("user_id")
+            role = user.get("role")
+            if isinstance(user_id, int) and role:
+                await session.execute(
+                    text(
+                        "SELECT set_config('app.current_user_id', :uid, true), "
+                        "set_config('app.current_user_role', :role, true)"
+                    ),
+                    {"uid": str(user_id), "role": str(role).upper()},
+                )
+        else:
+            announcement_id = max(InMemoryStore.announcements.keys(), default=0) + 1
+            InMemoryStore.announcements[announcement_id] = {
+                "announcement_id": announcement_id,
+                "course_id": course_id,
+                "title": payload.title,
+                "content": payload.message,
+                "author_email": user.get("email"),
+                "author_name": author_label,
+                "author_role": "CR",
+            }
+
         event = StreamingEvent(
             course_id=course_id,
             course_code=course_code,
             course_name=course_name,
             event_type=payload.notice_type,
-            reference_id=None,
+            reference_id=announcement_id,
             title=payload.title,
             content=payload.message,
             author_name=f"{author_label} (CR)",
@@ -644,6 +678,7 @@ class StreamingService:
 
         if streaming_failed:
             detail = (
+                f"Posted to the {course_code} Stream. "
                 "External streaming is currently unavailable; "
                 f"no notifications were queued for {course_code}."
             )
@@ -651,9 +686,13 @@ class StreamingService:
             labels = [_PLATFORM_META.get(p, {}).get("label", p.title()) for p in platforms]
             channel_text = " and ".join(labels) if len(labels) <= 2 else ", ".join(labels)
             target_word = "stream" if queued_targets == 1 else "streams"
-            detail = f"Broadcast queued for {queued_targets} student {target_word} via {channel_text}."
+            detail = (
+                f"Posted to the {course_code} Stream and queued for "
+                f"{queued_targets} student {target_word} via {channel_text}."
+            )
         else:
             detail = (
+                f"Posted to the {course_code} Stream. "
                 "No enrolled students currently have Discord or Telegram streaming enabled "
                 f"for {course_code}."
             )
@@ -662,6 +701,7 @@ class StreamingService:
             course_id=course_id,
             course_code=course_code,
             notice_type=payload.notice_type,
+            announcement_id=announcement_id,
             queued_targets=queued_targets,
             platforms=platforms,
             detail=detail,

@@ -78,23 +78,30 @@ const ANNOUNCEMENTS_PAGE_SIZE = 10;
 const STUDENTS_PAGE_SIZE = 25;
 const pct1 = (value: number) => `${value.toFixed(1)}%`;
 
-const mapBackendAnnouncement = (item: BackendAnnouncement, courseCode: string): CourseAnnouncement => ({
-  id: String(item.announcement_id),
-  courseCode,
-  authorName: item.author_email?.split('@')[0] || 'Teacher',
-  authorEmail: item.author_email,
-  authorRole: 'Teacher',
-  authorAvatar: getInitials(item.author_email?.split('@')[0] || 'Teacher'),
-  title: item.title,
-  content: item.content,
-  materialId: item.material_id ?? null,
-  materialTitle: item.material_title ?? null,
-  materialFiles: item.material_files ?? [],
-  attachmentTag: '',
-  streamedToDiscord: false,
-  createdAt: item.created_at ? new Date(item.created_at).toLocaleString() : '',
-  likes: 0,
-});
+const mapBackendAnnouncement = (item: BackendAnnouncement, courseCode: string): CourseAnnouncement => {
+  const isCR = item.author_role?.toUpperCase() === 'CR';
+  const authorName =
+    item.author_name ||
+    item.author_email?.split('@')[0] ||
+    (isCR ? 'Class Representative' : 'Teacher');
+  return {
+    id: String(item.announcement_id),
+    courseCode,
+    authorName,
+    authorEmail: item.author_email,
+    authorRole: isCR ? 'Class Representative (CR)' : 'Teacher',
+    authorAvatar: getInitials(authorName),
+    title: item.title,
+    content: item.content,
+    materialId: item.material_id ?? null,
+    materialTitle: item.material_title ?? null,
+    materialFiles: item.material_files ?? [],
+    attachmentTag: '',
+    streamedToDiscord: false,
+    createdAt: item.created_at ? new Date(item.created_at).toLocaleString() : '',
+    likes: 0,
+  };
+};
 
 export const CourseDetailView: React.FC<Props> = ({
   course,
@@ -354,11 +361,19 @@ export const CourseDetailView: React.FC<Props> = ({
     };
     refreshCoursePolls(false);
     const onPollsUpdated = () => refreshCoursePolls(true);
+    const onAnnouncementsUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ courseId?: number }>).detail;
+      if (!detail?.courseId || detail.courseId === courseId) {
+        void loadAnnouncementsPage(0, false, true);
+      }
+    };
     window.addEventListener('classoverflow:polls-updated', onPollsUpdated);
+    window.addEventListener('classoverflow:announcements-updated', onAnnouncementsUpdated);
 
     return () => {
       active = false;
       window.removeEventListener('classoverflow:polls-updated', onPollsUpdated);
+      window.removeEventListener('classoverflow:announcements-updated', onAnnouncementsUpdated);
     };
   }, [course.courseId, loadAnnouncementsPage]);
 

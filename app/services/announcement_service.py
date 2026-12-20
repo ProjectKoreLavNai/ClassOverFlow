@@ -47,12 +47,15 @@ class AnnouncementService:
             return announcement
 
         announcement_id = max(InMemoryStore.announcements.keys(), default=0) + 1
+        author_role = "CR" if author.get("role") == "student" else "TEACHER"
         announcement = {
             "announcement_id": announcement_id,
             "course_id": course_id,
             "title": payload.title,
             "content": payload.content,
             "author_email": author["email"],
+            "author_name": author.get("full_name") or author["email"],
+            "author_role": author_role,
         }
         InMemoryStore.announcements[announcement_id] = announcement
         await AnnouncementService._stream_announcement(announcement, author, None)

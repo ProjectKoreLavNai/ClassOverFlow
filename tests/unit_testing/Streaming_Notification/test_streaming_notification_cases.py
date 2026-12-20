@@ -946,9 +946,17 @@ def test_sn32_broadcast_returns_valid_empty_result_without_stream_targets():
     )
 
     assert response.course_id == 1
+    assert response.announcement_id is not None
     assert response.queued_targets == 0
     assert response.platforms == []
     assert "No enrolled students" in response.detail
+    assert "Stream" in response.detail
+    stream_item = InMemoryStore.announcements[response.announcement_id]
+    assert stream_item["course_id"] == 1
+    assert stream_item["title"] == "No recipients"
+    assert stream_item["content"] == "No streams enabled."
+    assert stream_item["author_email"] == "cr@example.edu"
+    assert stream_item["author_role"] == "CR"
 
 
 def test_sn33_target_selection_excludes_disabled_unenrolled_and_unsupported(monkeypatch):

@@ -108,7 +108,7 @@ export const CRDeskView: React.FC = () => {
       setNoticeTitle('');
       setBroadcastMsg('');
       setFeedback({
-        tone: result.queued_targets > 0 ? 'positive' : 'neutral',
+        tone: 'positive',
         text: result.detail,
       });
     } catch (error) {
@@ -232,7 +232,7 @@ export const CRDeskView: React.FC = () => {
         <section className="panel" aria-labelledby="broadcast-title">
           <h2 id="broadcast-title" className="panel-title" style={{ marginBottom: '4px' }}>Notice broadcast</h2>
           <p className="panel-desc" style={{ marginTop: 0 }}>
-            Streams a notice to enrolled students who have enabled Discord or Telegram alerts for the selected course.
+            Posts a notice to the selected course Stream and streams it to enrolled students who have enabled Discord or Telegram alerts.
           </p>
 
           {coursesError && (
@@ -307,7 +307,7 @@ export const CRDeskView: React.FC = () => {
                   name="broadcast-message"
                   value={broadcastMsg}
                   onChange={(event) => setBroadcastMsg(event.target.value)}
-                  placeholder="Write the notice to stream to your classmates' Discord and Telegram alerts…"
+                  placeholder="Write the notice to post to the course Stream and stream to your classmates' Discord and Telegram alerts…"
                   rows={4}
                   maxLength={2000}
                   disabled={isSending}
@@ -322,7 +322,7 @@ export const CRDeskView: React.FC = () => {
                   disabled={loadingCourses || isSending || !selectedCourseId || !broadcastMsg.trim()}
                 >
                   <Send size={15} aria-hidden="true" />
-                  <span>{isSending ? 'Broadcasting…' : 'Broadcast to Discord & Telegram'}</span>
+                  <span>{isSending ? 'Broadcasting…' : 'Post to Stream & Broadcast'}</span>
                 </button>
               </div>
 

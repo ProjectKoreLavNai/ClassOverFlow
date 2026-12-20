@@ -355,6 +355,8 @@ export interface BackendAnnouncement {
   title: string;
   content: string;
   author_email?: string;
+  author_name?: string;
+  author_role?: 'TEACHER' | 'CR' | string;
   created_at?: string;
   comments?: BackendComment[];
 }
@@ -466,6 +468,7 @@ export interface CRBroadcastResponse {
   course_id: number;
   course_code: string;
   notice_type: 'DEADLINE_ALERT' | 'SCHEDULE_UPDATE';
+  announcement_id?: number | null;
   queued_targets: number;
   platforms: string[];
   detail: string;
@@ -1784,6 +1787,14 @@ class ApiClient {
     return res.data;
   }
 
+  private notifyAnnouncementsUpdated(courseId: number): void {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('classoverflow:announcements-updated', { detail: { courseId } })
+      );
+    }
+  }
+
   public async broadcastCRNotice(
     courseId: number,
     payload: {
@@ -1799,6 +1810,7 @@ class ApiClient {
         body: JSON.stringify(payload),
       }
     );
+    this.notifyAnnouncementsUpdated(courseId);
     return res.data;
   }
 

@@ -207,8 +207,19 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
             <FileText size={19} />
           </span>
           <span className="announcement-preview-copy">
-            <span className="announcement-preview-byline">{item.authorName} · {item.createdAt}</span>
-            <strong>{item.materialId != null ? 'Posted a new material' : 'Posted an announcement'}: {item.title}</strong>
+            <span className="announcement-preview-byline">
+              {item.authorName}
+              {item.authorRole === 'Class Representative (CR)' && item.authorName !== 'Class Representative' ? ' (CR)' : ''}
+              {' · '}
+              {item.createdAt}
+            </span>
+            <strong>
+              {item.materialId != null
+                ? 'Posted a new material'
+                : item.authorRole === 'Class Representative (CR)'
+                  ? 'CR notice'
+                  : 'Posted an announcement'}: {item.title}
+            </strong>
             <span className="announcement-preview-excerpt">{item.content}</span>
           </span>
           <ChevronRight className="announcement-preview-arrow" size={18} aria-hidden="true" />

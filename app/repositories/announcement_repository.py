@@ -7,6 +7,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 _ANNOUNCEMENT_FIELDS = """
     a.announcement_id, a.course_id, a.posted_by, a.material_id, a.title, a.content,
     a.created_at, COALESCE(t.email, s.email) AS author_email,
+    COALESCE(
+        t.full_name,
+        s.full_name,
+        CASE WHEN t.teacher_id IS NOT NULL THEN 'Teacher' ELSE 'Class Representative' END
+    ) AS author_name,
+    CASE WHEN t.teacher_id IS NOT NULL THEN 'TEACHER' ELSE 'CR' END AS author_role,
     m.title AS material_title,
     COALESCE(
         (

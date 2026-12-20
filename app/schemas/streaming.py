@@ -91,6 +91,7 @@ class CRBroadcastResponse(BaseModel):
     course_id: int
     course_code: str
     notice_type: CRNoticeType
+    announcement_id: int | None = None
     queued_targets: int
     platforms: list[str]
     detail: str
