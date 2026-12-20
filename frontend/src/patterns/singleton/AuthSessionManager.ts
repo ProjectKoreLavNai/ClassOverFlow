@@ -118,7 +118,6 @@ export class AuthSessionManager {
       fullName,
       username: backend.username || fallback.username,
       role: ((backend.role as AcademicRole) || fallback.role || 'student'),
-      department: fallback.department || 'Computer Science & Engineering',
       roll: fallback.roll,
       phone: backend.phone ?? fallback.phone,
       avatar: this.generateInitials(fullName),
@@ -178,7 +177,6 @@ export class AuthSessionManager {
         email: current.email,
         fullName: current.name,
         role: current.role,
-        department: current.department,
         roll: current.roll,
         phone: current.phone,
       });
@@ -317,7 +315,6 @@ export class AuthSessionManager {
       fullName: values.fullName.trim(),
       username: values.username.trim(),
       role: current.role,
-      department: current.department,
       roll: current.roll,
       isVerified: current.isVerified,
     });

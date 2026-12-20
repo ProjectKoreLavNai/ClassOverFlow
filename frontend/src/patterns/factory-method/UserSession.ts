@@ -10,7 +10,6 @@ export abstract class UserSession implements IUserSession {
   public readonly username?: string;
   public readonly email: string;
   public readonly role: AcademicRole;
-  public readonly department: string;
   public readonly roll?: string;
   public readonly phone?: string;
   public readonly avatar: string;
@@ -24,7 +23,6 @@ export abstract class UserSession implements IUserSession {
     this.username = data.username;
     this.email = data.email;
     this.role = data.role;
-    this.department = data.department || 'Computer Science & Engineering';
     this.roll = data.roll;
     this.phone = data.phone;
     this.avatar = data.avatar || this.generateInitials(data.fullName);

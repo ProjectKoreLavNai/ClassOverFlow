@@ -25,7 +25,6 @@ const mapUser = (user: BackendUser): AcademicUser => ({
   email: user.email,
   fullName: user.full_name || user.username,
   role: user.role as AcademicRole,
-  department: '',
   avatar: (user.full_name || user.username).split(/\s+/).map((part) => part[0] || '').join('').slice(0, 2).toUpperCase(),
   isVerified: Boolean(user.is_verified),
   isInstitutional: true,

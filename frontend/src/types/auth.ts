@@ -14,7 +14,6 @@ export interface AcademicUser {
   fullName: string;
   username?: string;
   role: AcademicRole;
-  department: string;
   roll?: string;
   phone?: string;
   avatar: string;
@@ -62,7 +61,6 @@ export interface IUserSession extends AuthPermissions {
   username?: string;
   email: string;
   role: AcademicRole;
-  department: string;
   roll?: string;
   phone?: string;
   avatar: string;

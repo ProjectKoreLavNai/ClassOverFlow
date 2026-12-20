@@ -7,7 +7,6 @@ import {
   CheckSquare,
   ShieldAlert,
   FileSpreadsheet,
-  Building,
   Mail,
   Phone,
   Hash,
@@ -262,11 +261,6 @@ export const ProfileModal: React.FC<Props> = ({ isOpen, onClose }) => {
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--color-muted-foreground)' }}>
               <Mail size={15} color="var(--color-accent-text)" />
               <span style={{ color: 'var(--color-foreground)' }}>{session.email}</span>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--color-muted-foreground)' }}>
-              <Building size={15} color="var(--color-accent-text)" />
-              <span style={{ color: 'var(--color-foreground)' }}>{session.department}</span>
             </div>
 
             {session.roll && (
