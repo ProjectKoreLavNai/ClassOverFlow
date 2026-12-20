@@ -1842,6 +1842,12 @@ input, select, textarea {
   min-width: 0;
 }
 
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .assignment-title-line {
   display: flex;
   align-items: center;

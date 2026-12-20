@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user
@@ -85,6 +85,16 @@ async def update_assignment(
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
     return {"data": await AssignmentService.update_assignment(assignment_id, payload, user, session)}
+
+
+@assignment_router.delete("/{assignment_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_assignment(
+    assignment_id: int,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession | None = Depends(get_db_with_user_context),
+):
+    await AssignmentService.delete_assignment(assignment_id, user, session)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @assignment_router.get("/{assignment_id}/submissions")

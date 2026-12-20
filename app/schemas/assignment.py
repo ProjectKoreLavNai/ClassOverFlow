@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 class AssignmentCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     description: Optional[str] = Field(default=None, max_length=20000)
-    deadline: datetime
+    deadline: Optional[datetime] = None
     total_marks: Decimal = Field(default=Decimal("100"), gt=0, max_digits=7, decimal_places=2)
     course_id: Optional[int] = Field(default=None, gt=0)
 
@@ -34,7 +34,7 @@ class AssignmentUpdate(BaseModel):
 
     @model_validator(mode="after")
     def reject_null_required_fields(self) -> "AssignmentUpdate":
-        for field in ("title", "deadline", "total_marks", "status"):
+        for field in ("title", "total_marks", "status"):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
         return self

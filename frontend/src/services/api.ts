@@ -1357,7 +1357,7 @@ class ApiClient {
 
   public async createAssignment(
     courseId: number,
-    payload: { title: string; description?: string | null; deadline: string; total_marks: number }
+    payload: { title: string; description?: string | null; deadline: string | null; total_marks: number }
   ): Promise<BackendAssignment> {
     const res = await this.request<{ data: BackendAssignment }>(
       `/api/v1/courses/${courseId}/assignments`,
@@ -1371,7 +1371,7 @@ class ApiClient {
     payload: {
       title?: string;
       description?: string | null;
-      deadline?: string;
+      deadline?: string | null;
       total_marks?: number;
       status?: 'DRAFT' | 'PUBLISHED' | 'CLOSED' | 'ARCHIVED';
     }
@@ -1381,6 +1381,10 @@ class ApiClient {
       { method: 'PATCH', body: JSON.stringify(payload) }
     );
     return res.data;
+  }
+
+  public async deleteAssignment(assignmentId: number): Promise<void> {
+    await this.request<void>(`/api/v1/assignments/${assignmentId}`, { method: 'DELETE' });
   }
 
   public async uploadAssignmentSubmission(

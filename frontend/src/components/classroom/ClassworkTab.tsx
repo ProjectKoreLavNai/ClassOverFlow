@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, ClipboardList, Download, Eye, FileText, Paperclip, Pencil, Plus, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, ClipboardList, Download, Eye, FileText, Paperclip, Pencil, Plus, Trash2, X } from 'lucide-react';
 import api, {
   type BackendAssignment,
   type BackendAssignmentFile,
@@ -270,6 +270,7 @@ export const ClassworkTab: React.FC<Props> = ({
   const [newTitle, setNewTitle] = useState('');
   const [newDescription, setNewDescription] = useState('');
   const [newDeadline, setNewDeadline] = useState('');
+  const [newNoDeadline, setNewNoDeadline] = useState(false);
   const [newTotalMarks, setNewTotalMarks] = useState('100');
   const [newFiles, setNewFiles] = useState<File[]>([]);
   const titleInputRef = useRef<HTMLInputElement>(null);
@@ -279,6 +280,7 @@ export const ClassworkTab: React.FC<Props> = ({
   const [editTitle, setEditTitle] = useState('');
   const [editDescription, setEditDescription] = useState('');
   const [editDeadline, setEditDeadline] = useState('');
+  const [editNoDeadline, setEditNoDeadline] = useState(false);
   const [editTotalMarks, setEditTotalMarks] = useState('');
   const [editStatus, setEditStatus] = useState<Visibility>('PUBLISHED');
   const [editFiles, setEditFiles] = useState<File[]>([]);
@@ -354,8 +356,7 @@ export const ClassworkTab: React.FC<Props> = ({
 
   const isAccepting = (assignment: BackendAssignment) => (
     assignment.status === 'PUBLISHED'
-    && Boolean(assignment.deadline)
-    && Date.parse(assignment.deadline ?? '') >= clock
+    && (!assignment.deadline || Date.parse(assignment.deadline) >= clock)
   );
 
   // Re-render when the next deadline passes, so Turn in disappears on time.
@@ -398,6 +399,7 @@ export const ClassworkTab: React.FC<Props> = ({
     setNewTitle('');
     setNewDescription('');
     setNewDeadline('');
+    setNewNoDeadline(false);
     setNewTotalMarks('100');
     setNewFiles([]);
   };
@@ -405,11 +407,11 @@ export const ClassworkTab: React.FC<Props> = ({
   const handleCreate = async (event: React.FormEvent) => {
     event.preventDefault();
     const totalMarks = Number(newTotalMarks);
-    if (!courseId || !newTitle.trim() || !newDeadline || !Number.isFinite(totalMarks) || totalMarks <= 0) {
-      say(CREATE_KEY, 'Add a title, a due date and a points value above zero.', 'negative');
+    if (!courseId || !newTitle.trim() || (!newNoDeadline && !newDeadline) || !Number.isFinite(totalMarks) || totalMarks <= 0) {
+      say(CREATE_KEY, 'Add a title, choose a due-date option and enter a points value above zero.', 'negative');
       return;
     }
-    if (Date.parse(newDeadline) <= Date.now()) {
+    if (!newNoDeadline && Date.parse(newDeadline) <= Date.now()) {
       say(CREATE_KEY, 'Choose a due date in the future.', 'negative');
       return;
     }
@@ -420,7 +422,7 @@ export const ClassworkTab: React.FC<Props> = ({
       created = await api.createAssignment(courseId, {
         title: newTitle.trim(),
         description: newDescription.trim() || null,
-        deadline: new Date(newDeadline).toISOString(),
+        deadline: newNoDeadline ? null : new Date(newDeadline).toISOString(),
         total_marks: totalMarks,
       });
     } catch (error) {
@@ -457,6 +459,7 @@ export const ClassworkTab: React.FC<Props> = ({
     setEditTitle(assignment.title);
     setEditDescription(assignment.description ?? '');
     setEditDeadline(toDateTimeLocal(assignment.deadline));
+    setEditNoDeadline(assignment.deadline === null);
     setEditTotalMarks(String(assignment.total_marks));
     setEditFiles([]);
     setEditStatus(
@@ -472,8 +475,8 @@ export const ClassworkTab: React.FC<Props> = ({
     if (editingId === null) return;
     const assignmentId = editingId;
     const totalMarks = Number(editTotalMarks);
-    if (!editTitle.trim() || !editDeadline || !Number.isFinite(totalMarks) || totalMarks <= 0) {
-      say(assignmentId, 'Add a title, a due date and a points value above zero.', 'negative');
+    if (!editTitle.trim() || (!editNoDeadline && !editDeadline) || !Number.isFinite(totalMarks) || totalMarks <= 0) {
+      say(assignmentId, 'Add a title, choose a due-date option and enter a points value above zero.', 'negative');
       return;
     }
     setBusyId(assignmentId);
@@ -481,7 +484,7 @@ export const ClassworkTab: React.FC<Props> = ({
       await api.updateAssignment(assignmentId, {
         title: editTitle.trim(),
         description: editDescription.trim() || null,
-        deadline: new Date(editDeadline).toISOString(),
+        deadline: editNoDeadline ? null : new Date(editDeadline).toISOString(),
         total_marks: totalMarks,
         status: editStatus,
       });
@@ -509,6 +512,24 @@ export const ClassworkTab: React.FC<Props> = ({
     setEditFiles([]);
     await onRefresh();
     setBusyId(null);
+  };
+
+  const handleDeleteAssignment = async (assignment: BackendAssignment) => {
+    const assignmentId = assignment.assignment_id;
+    if (!window.confirm(
+      `Permanently delete "${assignment.title}"? All student submissions and attached files will also be deleted.`,
+    )) {
+      return;
+    }
+    setBusyId(assignmentId);
+    try {
+      await api.deleteAssignment(assignmentId);
+      await onRefresh();
+    } catch (error) {
+      say(assignmentId, errorText(error, 'Unable to delete the assignment. Try again.'), 'negative');
+    } finally {
+      setBusyId(null);
+    }
   };
 
   /* -------------------------------------------------------- student's work */
@@ -562,7 +583,13 @@ export const ClassworkTab: React.FC<Props> = ({
     setBusyId(submissionId);
     try {
       await api.updateSubmission(submissionId, { action: 'submit' });
-      say(assignment.assignment_id, 'Turned in. You can unsubmit and change it until the due date.', 'positive');
+      say(
+        assignment.assignment_id,
+        assignment.deadline
+          ? 'Turned in. You can unsubmit and change it until the due date.'
+          : 'Turned in. You can unsubmit and change it while the assignment is open.',
+        'positive',
+      );
       await onRefresh();
     } catch (error) {
       say(assignment.assignment_id, errorText(error, 'Unable to turn in. Try again.'), 'negative');
@@ -573,13 +600,24 @@ export const ClassworkTab: React.FC<Props> = ({
 
   const handleUnsubmit = async (assignment: BackendAssignment, submissionId: number) => {
     if (assignment.submission?.status !== 'SUBMITTED' || !isAccepting(assignment)) {
-      say(assignment.assignment_id, 'You can only unsubmit before the due date.', 'negative');
+      say(
+        assignment.assignment_id,
+        assignment.deadline
+          ? 'You can only unsubmit before the due date.'
+          : 'You can only unsubmit while the assignment is open.',
+        'negative',
+      );
       return;
     }
     setBusyId(submissionId);
     try {
       await api.updateSubmission(submissionId, { action: 'unsubmit' });
-      say(assignment.assignment_id, 'Unsubmitted. Change your files and turn in again before the due date.');
+      say(
+        assignment.assignment_id,
+        assignment.deadline
+          ? 'Unsubmitted. Change your files and turn in again before the due date.'
+          : 'Unsubmitted. Change your files and turn in again while the assignment is open.',
+      );
       await onRefresh();
     } catch (error) {
       say(assignment.assignment_id, errorText(error, 'Unable to unsubmit. Try again.'), 'negative');
@@ -903,6 +941,7 @@ export const ClassworkTab: React.FC<Props> = ({
                     min={toDateTimeLocal(clock)}
                     value={newDeadline}
                     onChange={(event) => setNewDeadline(event.target.value)}
+                    disabled={newNoDeadline}
                     required
                   />
                 </label>
@@ -924,6 +963,14 @@ export const ClassworkTab: React.FC<Props> = ({
                   </span>
                 </label>
               </div>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={newNoDeadline}
+                  onChange={(event) => setNewNoDeadline(event.target.checked)}
+                />
+                <span>No due date</span>
+              </label>
               <AttachmentPicker
                 files={newFiles}
                 onChange={setNewFiles}
@@ -1084,7 +1131,7 @@ export const ClassworkTab: React.FC<Props> = ({
                         {pill && <span className={`pill ${pill.tone}`}>{pill.label}</span>}
                       </div>
                       <p className="assignment-meta num">
-                        <span>Due {formatDue(item.deadline)}</span>
+                        <span>{item.deadline ? `Due ${formatDue(item.deadline)}` : 'No due date'}</span>
                         {item.deadline && (
                           <span className={isMissing ? 'is-negative' : isDueSoon ? 'is-warning' : undefined}>
                             {isPast ? `closed ${formatRelative(item.deadline, clock)}` : formatRelative(item.deadline, clock)}
@@ -1094,10 +1141,21 @@ export const ClassworkTab: React.FC<Props> = ({
                       </p>
                     </div>
                     {canManage && !readOnly && !isEditing && (
-                      <button className="btn btn-secondary btn-sm" type="button" onClick={() => startEdit(item)}>
-                        <Pencil size={14} aria-hidden="true" />
-                        Edit
-                      </button>
+                      <div className="row-actions">
+                        <button className="btn btn-secondary btn-sm" type="button" onClick={() => startEdit(item)}>
+                          <Pencil size={14} aria-hidden="true" />
+                          Edit
+                        </button>
+                        <button
+                          className="btn btn-destructive btn-sm"
+                          type="button"
+                          onClick={() => void handleDeleteAssignment(item)}
+                          disabled={busyId === id}
+                        >
+                          <Trash2 size={14} aria-hidden="true" />
+                          Delete
+                        </button>
+                      </div>
                     )}
                   </header>
 
@@ -1143,6 +1201,7 @@ export const ClassworkTab: React.FC<Props> = ({
                                 name="deadline"
                                 value={editDeadline}
                                 onChange={(event) => setEditDeadline(event.target.value)}
+                                disabled={editNoDeadline}
                                 required
                               />
                             </label>
@@ -1164,6 +1223,14 @@ export const ClassworkTab: React.FC<Props> = ({
                               </span>
                             </label>
                           </div>
+                          <label className="check">
+                            <input
+                              type="checkbox"
+                              checked={editNoDeadline}
+                              onChange={(event) => setEditNoDeadline(event.target.checked)}
+                            />
+                            <span>No due date</span>
+                          </label>
                           <label className="field">
                             <span className="field-label">Visibility</span>
                             <select

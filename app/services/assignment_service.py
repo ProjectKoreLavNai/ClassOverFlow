@@ -47,23 +47,25 @@ class ActiveSubmissionState:
 
     @staticmethod
     def require_before_deadline(
-        deadline: datetime,
+        deadline: datetime | None,
         current_time: datetime | None = None,
     ) -> datetime:
         now = current_time or datetime.now(timezone.utc)
+        if deadline is None:
+            return now
         if deadline.tzinfo is None:
             deadline = deadline.replace(tzinfo=timezone.utc)
         if now > deadline:
             raise ValueError("Assignment deadline has passed")
         return now
 
-    def upload(self, deadline: datetime, current_time: datetime | None = None) -> None:
+    def upload(self, deadline: datetime | None, current_time: datetime | None = None) -> None:
         self.require_before_deadline(deadline, current_time)
 
-    def submit(self, deadline: datetime, current_time: datetime | None = None) -> None:
+    def submit(self, deadline: datetime | None, current_time: datetime | None = None) -> None:
         self.require_before_deadline(deadline, current_time)
 
-    def unsubmit(self, deadline: datetime, current_time: datetime | None = None) -> None:
+    def unsubmit(self, deadline: datetime | None, current_time: datetime | None = None) -> None:
         raise ValueError("Submission is already unsubmitted")
 
     def grade(self) -> None:
@@ -73,13 +75,13 @@ class ActiveSubmissionState:
 class TurnedInWithWaxSealState:
     name = "SUBMITTED"
 
-    def upload(self, deadline: datetime, current_time: datetime | None = None) -> None:
+    def upload(self, deadline: datetime | None, current_time: datetime | None = None) -> None:
         raise ValueError("A turned-in submission cannot be replaced")
 
-    def submit(self, deadline: datetime, current_time: datetime | None = None) -> None:
+    def submit(self, deadline: datetime | None, current_time: datetime | None = None) -> None:
         raise ValueError("Submission has already been turned in")
 
-    def unsubmit(self, deadline: datetime, current_time: datetime | None = None) -> None:
+    def unsubmit(self, deadline: datetime | None, current_time: datetime | None = None) -> None:
         ActiveSubmissionState.require_before_deadline(deadline, current_time)
 
     def grade(self) -> None:
@@ -89,13 +91,13 @@ class TurnedInWithWaxSealState:
 class GradedSubmissionState:
     name = "GRADED"
 
-    def upload(self, deadline: datetime, current_time: datetime | None = None) -> None:
+    def upload(self, deadline: datetime | None, current_time: datetime | None = None) -> None:
         raise ValueError("A graded submission cannot be modified")
 
-    def submit(self, deadline: datetime, current_time: datetime | None = None) -> None:
+    def submit(self, deadline: datetime | None, current_time: datetime | None = None) -> None:
         raise ValueError("A graded submission cannot be submitted again")
 
-    def unsubmit(self, deadline: datetime, current_time: datetime | None = None) -> None:
+    def unsubmit(self, deadline: datetime | None, current_time: datetime | None = None) -> None:
         raise ValueError("A graded submission cannot be returned")
 
     def grade(self) -> None:
@@ -297,10 +299,11 @@ class AssignmentService:
         AssignmentService._require_database(session)
         await AssignmentService.require_course_teacher(course_id, user, session)
         deadline = payload.deadline
-        if deadline.tzinfo is None:
-            deadline = deadline.replace(tzinfo=timezone.utc)
-        if deadline.astimezone(timezone.utc) <= utc_now():
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Deadline must be in the future")
+        if deadline is not None:
+            if deadline.tzinfo is None:
+                deadline = deadline.replace(tzinfo=timezone.utc)
+            if deadline.astimezone(timezone.utc) <= utc_now():
+                raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Deadline must be in the future")
         try:
             result = await session.execute(
                 text(
@@ -396,6 +399,68 @@ class AssignmentService:
                 AssignmentService._stream_published_assignment_background(dict(saved), dict(user))
             )
         return AssignmentService.serialize_assignment(dict(saved))
+
+    @staticmethod
+    async def delete_assignment(
+        assignment_id: int,
+        user: dict,
+        session: AsyncSession | None,
+    ) -> None:
+        AssignmentService._require_database(session)
+        if user["role"] != "teacher":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Teacher access required")
+
+        result = await session.execute(
+            text(
+                "SELECT course_id FROM public.assignments "
+                "WHERE assignment_id = :assignment_id FOR UPDATE"
+            ),
+            {"assignment_id": assignment_id},
+        )
+        assignment = result.mappings().one_or_none()
+        if assignment is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found")
+        await AssignmentService.require_course_teacher(assignment["course_id"], user, session)
+
+        files_result = await session.execute(
+            text(
+                "SELECT f.storage_bucket, f.storage_url FROM public.files f "
+                "WHERE f.assignment_id = :assignment_id "
+                "OR f.submission_id IN ("
+                "SELECT s.submission_id FROM public.submissions s "
+                "WHERE s.assignment_id = :assignment_id"
+                ") FOR UPDATE OF f"
+            ),
+            {"assignment_id": assignment_id},
+        )
+        files = [dict(row) for row in files_result.mappings().all()]
+        deleted = await session.execute(
+            text(
+                "DELETE FROM public.assignments "
+                "WHERE assignment_id = :assignment_id RETURNING assignment_id"
+            ),
+            {"assignment_id": assignment_id},
+        )
+        if deleted.scalar_one_or_none() is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found")
+        await session.commit()
+
+        for file in files:
+            try:
+                await StorageService.delete_object(
+                    file["storage_bucket"] or ASSIGNMENT_STORAGE_BUCKET,
+                    file["storage_url"],
+                )
+            except HTTPException as exc:
+                logger.exception(
+                    "Could not remove file %s while deleting assignment %s",
+                    file["storage_url"],
+                    assignment_id,
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="The assignment and student work were deleted, but a stored file could not be removed.",
+                ) from exc
 
     @staticmethod
     async def _stream_published_assignment_background(assignment: dict, author: dict) -> None:
@@ -1091,9 +1156,7 @@ class AssignmentService:
         if enrollment.scalar_one_or_none() is None:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Course enrollment required")
         deadline = assignment_row["deadline"]
-        if deadline is None:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment deadline is not configured")
-        if assignment_row["db_now"] > deadline:
+        if deadline is not None and assignment_row["db_now"] > deadline:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment deadline has passed")
 
     @staticmethod
@@ -1134,9 +1197,7 @@ class AssignmentService:
             if current_assignment["status"] != "PUBLISHED":
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment is not accepting submissions")
             deadline = current_assignment["deadline"]
-            if deadline is None:
-                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment deadline is not configured")
-            if current_assignment["db_now"] > deadline:
+            if deadline is not None and current_assignment["db_now"] > deadline:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment deadline has passed")
 
             enrollment = await session.execute(
@@ -1226,7 +1287,7 @@ class AssignmentService:
                 )
                 item["file_id"] = file_result.scalar_one()
             final_clock = await session.execute(text("SELECT clock_timestamp()"))
-            if final_clock.scalar_one() > deadline:
+            if deadline is not None and final_clock.scalar_one() > deadline:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment deadline has passed")
             await session.commit()
         except Exception:
@@ -1485,10 +1546,11 @@ class AssignmentService:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Turned-in work cannot be removed")
         if assignment["status"] != "PUBLISHED":
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment is not accepting submissions")
-        if assignment["deadline"] is None:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment deadline is not configured")
         deadline_check = await session.execute(text("SELECT clock_timestamp()"))
-        if deadline_check.scalar_one() > assignment["deadline"]:
+        if (
+            assignment["deadline"] is not None
+            and deadline_check.scalar_one() > assignment["deadline"]
+        ):
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment deadline has passed")
 
         file_result = await session.execute(
@@ -1559,9 +1621,7 @@ class AssignmentService:
         if assignment_row["status"] != "PUBLISHED":
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment is not accepting submissions")
         deadline = assignment_row["deadline"]
-        if deadline is None:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment deadline is not configured")
-        if assignment_row["db_now"] > deadline:
+        if deadline is not None and assignment_row["db_now"] > deadline:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment deadline has passed")
 
         await session.execute(
@@ -1607,7 +1667,7 @@ class AssignmentService:
             raise
         timestamp_result = await session.execute(text("SELECT clock_timestamp()"))
         submitted_at = timestamp_result.scalar_one()
-        if submitted_at > deadline:
+        if deadline is not None and submitted_at > deadline:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment deadline has passed")
 
         base = BaseSubmissionProcessor()
@@ -1632,7 +1692,7 @@ class AssignmentService:
 
         try:
             final_clock = await session.execute(text("SELECT clock_timestamp()"))
-            if final_clock.scalar_one() > deadline:
+            if deadline is not None and final_clock.scalar_one() > deadline:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment deadline has passed")
             update_result = await session.execute(
                 text(
@@ -1701,9 +1761,7 @@ class AssignmentService:
         if assignment["status"] != "PUBLISHED":
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment is not accepting changes")
         deadline = assignment["deadline"]
-        if deadline is None:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment deadline is not configured")
-        if assignment["db_now"] > deadline:
+        if deadline is not None and assignment["db_now"] > deadline:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment deadline has passed")
 
         await session.execute(
@@ -1727,7 +1785,7 @@ class AssignmentService:
 
         try:
             final_clock = await session.execute(text("SELECT clock_timestamp()"))
-            if final_clock.scalar_one() > deadline:
+            if deadline is not None and final_clock.scalar_one() > deadline:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment deadline has passed")
             updated = await session.execute(
                 text(

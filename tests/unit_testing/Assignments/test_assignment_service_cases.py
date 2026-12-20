@@ -103,6 +103,9 @@ def test_as01_validate_assignment_and_submission_payloads():
     assert AssignmentUpdate(title="Updated").model_dump(exclude_unset=True) == {
         "title": "Updated"
     }
+    assert AssignmentUpdate(deadline=None).model_dump(exclude_unset=True) == {
+        "deadline": None
+    }
     assert SubmissionUpdate(action="submit").action == "submit"
 
     invalid_payloads = (
@@ -155,6 +158,34 @@ def test_as02_course_teacher_can_create_and_publish_assignment(monkeypatch):
     assert result["total_marks"] == 20.0
     assert session.commits == 1
     assert session.executed[0][1]["course_id"] == 3
+
+
+def test_as02b_course_teacher_can_create_without_a_deadline(monkeypatch):
+    saved = assignment_row(deadline=None)
+    session = FakeSession(FakeResult(saved))
+
+    async def allow_teacher(*args, **kwargs):
+        return {"course_id": 3}
+
+    monkeypatch.setattr(AssignmentService, "require_course_teacher", allow_teacher)
+    monkeypatch.setattr(
+        assignment_module,
+        "spawn_background",
+        lambda coroutine: coroutine.close(),
+    )
+
+    result = asyncio.run(
+        AssignmentService.create_assignment(
+            3,
+            AssignmentCreate(title="Open assignment", deadline=None),
+            {"user_id": 11, "role": "teacher"},
+            session,
+        )
+    )
+
+    assert result["deadline"] is None
+    assert session.executed[0][1]["deadline"] is None
+    assert session.commits == 1
 
 
 def test_as03_reject_unauthorized_and_past_deadline_assignment_creation(monkeypatch):
@@ -225,6 +256,21 @@ def test_as04_update_assignment_fields_and_protect_awarded_marks(monkeypatch):
         "assignment_id": 7,
     }
     assert session.commits == 1
+
+    clear_deadline_session = FakeSession(
+        FakeResult(original),
+        FakeResult(assignment_row(deadline=None)),
+    )
+    cleared_deadline = asyncio.run(
+        AssignmentService.update_assignment(
+            7,
+            AssignmentUpdate(deadline=None),
+            {"user_id": 11, "role": "teacher"},
+            clear_deadline_session,
+        )
+    )
+    assert cleared_deadline["deadline"] is None
+    assert clear_deadline_session.executed[1][1]["deadline"] is None
 
     marks_session = FakeSession(
         FakeResult(original),
@@ -370,7 +416,7 @@ def test_as06_upload_valid_submission_file_and_validate_metadata(monkeypatch):
     assignment = {
         "assignment_id": 7,
         "course_id": 3,
-        "deadline": now + timedelta(days=1),
+        "deadline": None,
         "status": "PUBLISHED",
         "is_active": True,
         "db_now": now,
@@ -512,7 +558,7 @@ def test_as08_submission_state_machine_rejects_invalid_transitions(monkeypatch):
     assignment = {
         "assignment_id": 7,
         "course_id": 3,
-        "deadline": now + timedelta(days=1),
+        "deadline": None,
         "status": "PUBLISHED",
         "is_active": True,
         "db_now": now,
@@ -599,6 +645,58 @@ def test_as08_submission_state_machine_rejects_invalid_transitions(monkeypatch):
     )
     assert unsubmitted["status"] == "UNSUBMITTED"
     assert unsubmit_session.commits == 1
+
+
+def test_as08b_teacher_can_delete_owned_assignment_and_stored_files(monkeypatch):
+    async def allow_teacher(*args, **kwargs):
+        return {"course_id": 3}
+
+    monkeypatch.setattr(AssignmentService, "require_course_teacher", allow_teacher)
+    delete_object = AsyncMock()
+    monkeypatch.setattr(assignment_module.StorageService, "delete_object", delete_object)
+    session = FakeSession(
+        FakeResult({"course_id": 3}),
+        FakeResult([
+            {"storage_bucket": "private-course-files", "storage_url": "assignment/object"},
+            {"storage_bucket": None, "storage_url": "submission/object"},
+        ]),
+        FakeResult(7),
+    )
+
+    asyncio.run(
+        AssignmentService.delete_assignment(
+            7,
+            {"user_id": 11, "role": "teacher"},
+            session,
+        )
+    )
+
+    assert session.commits == 1
+    assert "DELETE FROM public.assignments" in session.executed[2][0]
+    assert delete_object.await_count == 2
+    delete_object.assert_any_await("private-course-files", "assignment/object")
+    delete_object.assert_any_await(assignment_module.ASSIGNMENT_STORAGE_BUCKET, "submission/object")
+
+
+def test_as08c_assignment_delete_requires_course_teacher(monkeypatch):
+    async def deny_teacher(*args, **kwargs):
+        raise HTTPException(status_code=403, detail="Course teacher required")
+
+    monkeypatch.setattr(AssignmentService, "require_course_teacher", deny_teacher)
+    session = FakeSession(FakeResult({"course_id": 3}))
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(
+            AssignmentService.delete_assignment(
+                7,
+                {"user_id": 12, "role": "teacher"},
+                session,
+            )
+        )
+
+    assert error.value.status_code == 403
+    assert session.commits == 0
+    assert len(session.executed) == 1
 
 
 def test_as09_submission_manifest_hash_and_wax_seal_integrity(monkeypatch):
