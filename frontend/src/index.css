@@ -4663,6 +4663,135 @@ input, select, textarea {
   border-top: 1px solid var(--rule);
 }
 
+.admin-audit-dates {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.admin-audit-date {
+  width: 138px;
+  height: 34px;
+  font-size: 0.82rem;
+}
+
+.admin-filter-toggle.is-active-neutral {
+  background: var(--raised);
+  border-color: var(--accent, var(--text));
+  color: var(--text);
+  font-weight: 500;
+}
+
+.audit-pill-positive {
+  background: var(--pill-positive-bg, #e6f4ea);
+  color: var(--pill-positive-ink, #137333);
+}
+
+.audit-pill-negative {
+  background: var(--pill-negative-bg, #fce8e6);
+  color: var(--pill-negative-ink, #c5221f);
+}
+
+.audit-pill-warn {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.audit-pill-info {
+  background: #e0f2fe;
+  color: #075985;
+}
+
+.audit-pill-neutral {
+  background: var(--raised);
+  color: var(--muted);
+}
+
+.audit-target {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.audit-diff-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.audit-diff-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--raised);
+  font-size: 0.76rem;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.audit-diff-key {
+  color: var(--muted);
+}
+
+.audit-diff-old {
+  color: var(--pill-negative-ink, #b91c1c);
+}
+
+.audit-diff-new {
+  color: var(--pill-positive-ink, #15803d);
+  font-weight: 500;
+}
+
+.audit-row-expanded td {
+  background: var(--raised);
+}
+
+.audit-detail-row td {
+  background: var(--surface);
+  padding: 12px 16px !important;
+  height: auto !important;
+}
+
+.audit-json-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.audit-json-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.audit-json-pre {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--rule);
+  background: var(--raised);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.76rem;
+  line-height: 1.45;
+  overflow-x: auto;
+  max-height: 220px;
+}
+
+@media (max-width: 760px) {
+  .audit-json-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 1180px) {
   .admin-workspace {
     grid-template-columns: minmax(0, 1fr);

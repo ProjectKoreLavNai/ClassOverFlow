@@ -94,6 +94,30 @@ export interface BackendUser {
   is_verified?: boolean;
 }
 
+export type AuditActionType =
+  | 'ROLE_CHANGE'
+  | 'ACCOUNT_VERIFICATION'
+  | 'CR_STATUS_CHANGE'
+  | 'MARKS_INSERT'
+  | 'MARKS_UPDATE'
+  | 'MARKS_DELETE'
+  | 'COURSE_DELETE'
+  | 'SUBMISSION_HISTORY';
+
+export interface BackendAuditLog {
+  audit_id: number;
+  actor_user_id: number | null;
+  actor_name: string | null;
+  actor_email: string | null;
+  actor_role: string | null;
+  action_type: AuditActionType | string;
+  target_table: string;
+  target_record_id: number;
+  old_values: Record<string, unknown> | null;
+  new_values: Record<string, unknown> | null;
+  created_at: string | null;
+}
+
 export interface AuthTokenResponse {
   access_token: string;
   refresh_token: string;
@@ -1002,6 +1026,44 @@ class ApiClient {
 
   public async deleteAdminUser(userId: number): Promise<void> {
     await this.request(`/api/v1/users/${userId}`, { method: 'DELETE' });
+  }
+
+  // --- Admin Audit Logs ---
+  public async listAuditLogsPage(options: {
+    actionType?: string;
+    targetTable?: string;
+    search?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    includeSubmissionHistory?: boolean;
+    limit?: number;
+    offset?: number;
+    bypassCache?: boolean;
+  } = {}): Promise<PaginatedResult<BackendAuditLog>> {
+    const params = new URLSearchParams();
+    if (options.actionType) params.set('action_type', options.actionType);
+    if (options.targetTable) params.set('target_table', options.targetTable);
+    if (options.search?.trim()) params.set('search', options.search.trim());
+    if (options.dateFrom) params.set('date_from', options.dateFrom);
+    if (options.dateTo) params.set('date_to', options.dateTo);
+    if (options.includeSubmissionHistory) params.set('include_submission_history', 'true');
+    const limit = options.limit ?? 25;
+    const offset = options.offset ?? 0;
+    params.set('limit', String(limit));
+    params.set('offset', String(offset));
+    const res = await this.request<{ data: BackendAuditLog[]; meta?: PaginationMeta }>(
+      `/api/v1/admin/audit-logs?${params.toString()}`,
+      { bypassCache: options.bypassCache }
+    );
+    return {
+      data: res.data,
+      meta: res.meta ?? {
+        limit,
+        offset,
+        has_more: res.data.length >= limit,
+        total: offset + res.data.length,
+      },
+    };
   }
 
   // --- Courses ---

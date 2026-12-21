@@ -21,6 +21,7 @@ class InMemoryStore:
     poll_votes: dict[tuple[int, int], int] = {}
     revoked_tokens: set[str] = set()
     email_challenges: dict[tuple[str, str], dict[str, Any]] = {}
+    audit_logs: list[dict[str, Any]] = []
 
     @classmethod
     def reset(cls) -> None:
@@ -36,6 +37,7 @@ class InMemoryStore:
         cls.poll_votes.clear()
         cls.revoked_tokens.clear()
         cls.email_challenges.clear()
+        cls.audit_logs.clear()
 
     @classmethod
     def seed_defaults(cls) -> None:

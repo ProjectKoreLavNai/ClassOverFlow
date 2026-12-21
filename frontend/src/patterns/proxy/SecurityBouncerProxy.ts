@@ -11,8 +11,8 @@ export interface SecurityCheckResult {
   violation?: SecurityViolation;
 }
 
-/** Sidebar tabs that make up the admin console: account handling and course handling. */
-const ADMIN_TABS = ['admin-accounts', 'admin-courses'];
+/** Sidebar tabs that make up the admin console: accounts, courses, and audit log. */
+const ADMIN_TABS = ['admin-accounts', 'admin-courses', 'admin-audit'];
 
 /**
  * Proxy Pattern: Security Bouncer / RBAC Enforcement

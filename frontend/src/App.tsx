@@ -18,6 +18,7 @@ const StudentTodoView = lazy(() => import('./components/views/StudentTodoView').
 const CalendarView = lazy(() => import('./components/views/CalendarView').then((m) => ({ default: m.CalendarView })));
 const AdminAccountsView = lazy(() => import('./components/views/AdminAccountsView').then((m) => ({ default: m.AdminAccountsView })));
 const AdminCoursesView = lazy(() => import('./components/views/AdminCoursesView').then((m) => ({ default: m.AdminCoursesView })));
+const AdminAuditLogsView = lazy(() => import('./components/views/AdminAuditLogsView').then((m) => ({ default: m.AdminAuditLogsView })));
 const AIStudioView = lazy(() => import('./components/views/AIStudioView').then((m) => ({ default: m.AIStudioView })));
 
 const MainApplication: React.FC = () => {
@@ -138,6 +139,12 @@ const MainApplication: React.FC = () => {
             {activeTab === 'admin-courses' && (
               <AdminCoursesView
                 onNavigateAccounts={selectAdminFilter}
+              />
+            )}
+            {activeTab === 'admin-audit' && (
+              <AdminAuditLogsView
+                onNavigateAccounts={selectAdminFilter}
+                onNavigateCourses={() => selectTab('admin-courses')}
               />
             )}
             {activeTab === 'aistudio' && <AIStudioView />}

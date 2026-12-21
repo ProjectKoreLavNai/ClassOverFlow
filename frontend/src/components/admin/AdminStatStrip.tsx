@@ -3,7 +3,7 @@ import type { AdminAccountFilter, AdminOverviewStats } from './adminMetrics';
 
 interface Props {
   stats: AdminOverviewStats;
-  activeSection: 'accounts' | 'courses';
+  activeSection: 'accounts' | 'courses' | 'audit';
   accountFilter?: AdminAccountFilter;
   onSelectAccountFilter?: (filter: AdminAccountFilter) => void;
   onSelectCourses?: () => void;

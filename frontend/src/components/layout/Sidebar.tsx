@@ -11,6 +11,7 @@ import {
   Home,
   Library,
   Megaphone,
+  ScrollText,
   ShieldCheck,
   Users,
 } from 'lucide-react';
@@ -160,6 +161,12 @@ export const Sidebar: React.FC<Props> = React.memo(({
         id: 'admin-courses',
         label: 'Courses',
         icon: Library,
+        allowed: session ? session.canAccessAdmin() : false
+      },
+      {
+        id: 'admin-audit',
+        label: 'Audit log',
+        icon: ScrollText,
         allowed: session ? session.canAccessAdmin() : false
       },
     ];
