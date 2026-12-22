@@ -78,7 +78,7 @@ def test_persistent_verified_email_returns_already_verified_without_consuming_ot
     async def fail_if_otp_is_checked(*args, **kwargs):
         raise AssertionError("A verified account should not consume an OTP")
 
-    monkeypatch.setattr("app.services.auth_service.UserRepository", VerifiedUserRepository)
+    monkeypatch.setattr("app.services.email_otp_service.UserRepository", VerifiedUserRepository)
     monkeypatch.setattr(
         EmailOtpService,
         "verify_registration",
