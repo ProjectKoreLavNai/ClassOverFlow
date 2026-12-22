@@ -1221,6 +1221,8 @@ def test_aq29_exit_finalization_uses_submitted_or_saved_answers(
         "quiz_id": 41,
         "student_id": 13,
         "answers": {"301": "B"},
+        "score": None,
+        "started_at": now - timedelta(minutes=5),
         "submitted_at": None,
         "expires_at": (
             now - timedelta(seconds=1)
@@ -1229,7 +1231,7 @@ def test_aq29_exit_finalization_uses_submitted_or_saved_answers(
         ),
         "attempt_status": "IN_PROGRESS",
     }
-    quiz = {"quiz_id": 41, "is_active": True}
+    quiz = {"quiz_id": 41, "is_active": True, "total_marks": 1}
     completed = {**attempt, "submitted_at": now, "attempt_status": "SUBMITTED"}
     service = QuizService()
     session = fake_session(FakeResult(now))
@@ -1249,7 +1251,8 @@ def test_aq29_exit_finalization_uses_submitted_or_saved_answers(
         else None
     )
 
-    asyncio.run(service.finalize_saved_attempt(51, student, session, payload))
+    result = asyncio.run(service.finalize_saved_attempt(51, student, session, payload))
+    assert result["submitted_at"] == now
     expected_answers = {301: "C"} if use_payload and not timed_out else {301: "B"}
     assert service._grade_attempt.await_args.args[3] == expected_answers
     assert service._grade_attempt.await_args.kwargs["timed_out"] is timed_out
@@ -1296,9 +1299,11 @@ def test_aq29_unresolved_finalization_race_returns_conflict(monkeypatch):
 def test_aq30_expired_and_completed_attempts_cannot_be_submitted_again(monkeypatch):
     student = {"user_id": 13, "role": "student"}
     payload = QuizSubmit(answers=[])
-    quiz = {"quiz_id": 41}
+    quiz = {"quiz_id": 41, "total_marks": Decimal("5")}
     expired_attempt = {
         "attempt_id": 51,
+        "quiz_id": 41,
+        "started_at": datetime.now(timezone.utc) - timedelta(minutes=5),
         "submitted_at": None,
         "expires_at": datetime.now(timezone.utc) - timedelta(seconds=1),
     }
