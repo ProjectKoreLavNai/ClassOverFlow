@@ -1172,7 +1172,7 @@ class QuizService:
             session, attempt_id, user, lock=True
         )
         if attempt["submitted_at"] is not None:
-            return await QuizService._attempt_response(session, attempt, quiz, user)
+            return await self._attempt_response(session, attempt, quiz, user)
 
         CourseService.require_course_active(quiz)
         now_result = await session.execute(text("SELECT clock_timestamp()"))
@@ -1213,14 +1213,14 @@ class QuizService:
                     status_code=status.HTTP_409_CONFLICT,
                     detail="Attempt could not be finalized",
                 )
-            return await QuizService._attempt_response(session, attempt, quiz, user)
+            return await self._attempt_response(session, attempt, quiz, user)
 
         await session.commit()
         await QuizService._restore_user_context(session, user)
         completed_attempt, completed_quiz = await QuizService._get_attempt_for_user(
             session, attempt_id, user
         )
-        return await QuizService._attempt_response(
+        return await self._attempt_response(
             session, completed_attempt, completed_quiz, user
         )
 
