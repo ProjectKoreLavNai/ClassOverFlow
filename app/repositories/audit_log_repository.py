@@ -6,6 +6,8 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.audit_redaction import PRIVATE_AUDIT_KEYS, redact_audit_values
+
 
 def _serialize_timestamp(value: Any) -> str | None:
     if value is None:
@@ -68,8 +70,8 @@ class AuditLogRepository:
                 "         OR action_type ILIKE '%' || CAST(:search AS text) || '%' "
                 "         OR target_table ILIKE '%' || CAST(:search AS text) || '%' "
                 "         OR CAST(target_record_id AS text) ILIKE '%' || CAST(:search AS text) || '%' "
-                "         OR COALESCE(CAST(old_values AS text), '') ILIKE '%' || CAST(:search AS text) || '%' "
-                "         OR COALESCE(CAST(new_values AS text), '') ILIKE '%' || CAST(:search AS text) || '%')"
+                "         OR COALESCE(CAST(old_values - CAST(:private_keys AS text[]) AS text), '') ILIKE '%' || CAST(:search AS text) || '%' "
+                "         OR COALESCE(CAST(new_values - CAST(:private_keys AS text[]) AS text), '') ILIKE '%' || CAST(:search AS text) || '%')"
                 "), "
                 "stats AS ("
                 "  SELECT COUNT(*)::int AS total_count FROM filtered"
@@ -91,6 +93,8 @@ class AuditLogRepository:
                 "date_from": date_from,
                 "date_to": date_to,
                 "search": search,
+                # Searching hidden values would let an admin confirm a guessed mark.
+                "private_keys": list(PRIVATE_AUDIT_KEYS),
                 "limit": limit,
                 "offset": offset,
             },
@@ -118,8 +122,8 @@ class AuditLogRepository:
                     "action_type": str(row["action_type"]),
                     "target_table": str(row["target_table"]),
                     "target_record_id": int(row["target_record_id"]),
-                    "old_values": row["old_values"],
-                    "new_values": row["new_values"],
+                    "old_values": redact_audit_values(row["old_values"]),
+                    "new_values": redact_audit_values(row["new_values"]),
                     "created_at": _serialize_timestamp(row["created_at"]),
                 }
             )

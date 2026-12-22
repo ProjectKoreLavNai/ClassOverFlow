@@ -73,6 +73,9 @@ const formatScalar = (value: unknown): string => {
   return serialized.length > 60 ? `${serialized.slice(0, 57)}…` : serialized;
 };
 
+// What the API sends in place of marks, feedback and override reasons.
+const HIDDEN_VALUE = '[hidden]';
+
 interface ChangeSummaryLine {
   key: string;
   before?: string;
@@ -469,7 +472,9 @@ export const AdminAuditLogsView: React.FC<Props> = ({
                                 {summary.map((line) => (
                                   <span key={line.key} className="audit-diff-chip">
                                     <span className="audit-diff-key">{line.key}:</span>{' '}
-                                    {line.before !== undefined && line.after !== undefined ? (
+                                    {line.before === HIDDEN_VALUE || line.after === HIDDEN_VALUE ? (
+                                      <span className="muted">hidden</span>
+                                    ) : line.before !== undefined && line.after !== undefined ? (
                                       <>
                                         <span className="audit-diff-old">{line.before}</span>
                                         <span className="muted"> → </span>

@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.repositories.audit_log_repository import AuditLogRepository
 from app.repositories.in_memory_store import InMemoryStore
+from app.services.audit_redaction import redact_audit_values
 
 VALID_AUDIT_ACTION_TYPES = (
     "ROLE_CHANGE",
@@ -113,7 +114,13 @@ class AuditLogService:
         filtered: list[dict[str, Any]] = []
         needle = normalized_search.casefold() if normalized_search else None
 
-        for entry in entries:
+        for stored_entry in entries:
+            # Redact before searching, so a search cannot confirm a hidden value.
+            entry = {
+                **stored_entry,
+                "old_values": redact_audit_values(stored_entry.get("old_values")),
+                "new_values": redact_audit_values(stored_entry.get("new_values")),
+            }
             entry_action = str(entry.get("action_type", "")).upper()
             if normalized_action and entry_action != normalized_action:
                 continue
@@ -145,7 +152,7 @@ class AuditLogService:
                 ).casefold()
                 if needle not in haystack:
                     continue
-            filtered.append(dict(entry))
+            filtered.append(entry)
 
         filtered.sort(
             key=lambda item: (str(item.get("created_at") or ""), int(item.get("audit_id") or 0)),
