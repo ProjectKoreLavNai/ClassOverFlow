@@ -14,6 +14,7 @@ from app.config import settings
 from app.schemas.quiz import AIQuestion, AIQuestionSet
 
 QUIZ_PROMPT_SCHEMA_VERSION = "mcq-v1"
+MAX_LECTURE_SUMMARY_INPUT_BYTES = 8000
 
 
 def chat_completions_endpoint(base_url: str) -> str:
@@ -363,6 +364,9 @@ class MCQGenerationProxy:
         api_key = (settings.ai_api_key or "").strip()
         if not api_key:
             raise RuntimeError("AI summary generation is not configured on the server")
+        sanitized_lecture_text = MCQGenerationProxy._limit_lecture_summary_input(
+            sanitized_lecture_text
+        )
 
         request_data = {
             "model": settings.ai_model,
@@ -428,6 +432,18 @@ class MCQGenerationProxy:
             raise ValueError("AI provider response was not valid JSON") from exc
         except (KeyError, IndexError, TypeError, ValidationError) as exc:
             raise ValueError("AI provider returned malformed lecture summary output") from exc
+
+    @staticmethod
+    def _limit_lecture_summary_input(text: str) -> str:
+        encoded = text.encode("utf-8")
+        if len(encoded) <= MAX_LECTURE_SUMMARY_INPUT_BYTES:
+            return text
+
+        bounded = encoded[:MAX_LECTURE_SUMMARY_INPUT_BYTES].decode("utf-8", errors="ignore")
+        boundary = max(bounded.rfind(" "), bounded.rfind("\n"))
+        if boundary > 0:
+            bounded = bounded[:boundary]
+        return bounded.rstrip()
 
     async def generate(
         self,

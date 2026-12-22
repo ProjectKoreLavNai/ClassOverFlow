@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import re
+import threading
 import unicodedata
 import asyncio
 from pathlib import Path
@@ -31,6 +32,13 @@ from app.services.supabase_storage import ASSIGNMENT_STORAGE_BUCKET, SupabaseSto
 from app.services.storage import StorageService
 
 logger = logging.getLogger(__name__)
+
+_LOCAL_OCR_LOCK = threading.Lock()
+_LOCAL_OCR_ENGINE = None
+
+
+class LocalOcrError(RuntimeError):
+    pass
 
 
 class ClassMaterialService:
@@ -396,8 +404,7 @@ class ClassMaterialService:
         for page in cleaned_pages:
             lines = [line.strip() for line in page.splitlines() if line.strip()]
             candidates = lines[:3] + lines[-3:]
-            for line in candidates:
-                key = line.casefold()
+            for key in {line.casefold() for line in candidates}:
                 line_counts[key] = line_counts.get(key, 0) + 1
         for line, count in line_counts.items():
             if count >= 2:
@@ -443,9 +450,9 @@ class ClassMaterialService:
         return text.strip()[:30000]
 
     @staticmethod
-    def _extract_pdf_text(content: bytes) -> str:
+    def _extract_pdf_page_texts(content: bytes) -> list[str]:
         try:
-            reader = PdfReader(io.BytesIO(content), strict=True)
+            reader = PdfReader(io.BytesIO(content), strict=False)
             pages_in_pdf = reader.pages
             page_count = len(pages_in_pdf)
         except Exception as exc:
@@ -467,7 +474,87 @@ class ClassMaterialService:
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail="The PDF text could not be read",
                 ) from exc
-        return ClassMaterialService._normalize_pdf_text(pages)
+        return pages
+
+    @staticmethod
+    def _extract_pdf_text(content: bytes) -> str:
+        return ClassMaterialService._normalize_pdf_text(
+            ClassMaterialService._extract_pdf_page_texts(content)
+        )
+
+    @staticmethod
+    def _ocr_pdf_pages(
+        content: bytes,
+        page_indexes: Sequence[int] | None = None,
+    ) -> dict[int, str]:
+        global _LOCAL_OCR_ENGINE
+
+        try:
+            import pypdfium2 as pdfium
+            from rapidocr import RapidOCR
+        except ImportError as exc:
+            raise LocalOcrError("Local OCR dependencies are unavailable") from exc
+
+        with _LOCAL_OCR_LOCK:
+            if _LOCAL_OCR_ENGINE is None:
+                try:
+                    _LOCAL_OCR_ENGINE = RapidOCR()
+                except Exception as exc:
+                    raise LocalOcrError("The local OCR engine could not be initialized") from exc
+
+            try:
+                document = pdfium.PdfDocument(content)
+            except pdfium.PdfiumError:
+                return {}
+
+            try:
+                indexes = range(len(document)) if page_indexes is None else page_indexes
+                recognized_pages: dict[int, str] = {}
+                for page_index in indexes:
+                    if page_index < 0 or page_index >= len(document):
+                        continue
+                    page = document[page_index]
+                    try:
+                        width, height = page.get_size()
+                        longest_side = max(width, height)
+                        if longest_side <= 0:
+                            continue
+                        scale = min(2.0, 2400 / longest_side)
+                        bitmap = page.render(scale=scale)
+                    except pdfium.PdfiumError:
+                        continue
+
+                    try:
+                        try:
+                            result = _LOCAL_OCR_ENGINE(bitmap.to_numpy())
+                        except Exception as exc:
+                            raise LocalOcrError("Local OCR could not process a PDF page") from exc
+                        lines = getattr(result, "txts", None) or ()
+                        recognized_pages[page_index] = "\n".join(
+                            line.strip() for line in lines if isinstance(line, str) and line.strip()
+                        )
+                    finally:
+                        bitmap.close()
+                return recognized_pages
+            finally:
+                document.close()
+
+    @staticmethod
+    async def _ocr_pdf_pages_async(
+        content: bytes,
+        page_indexes: Sequence[int] | None = None,
+    ) -> dict[int, str]:
+        try:
+            return await asyncio.to_thread(
+                ClassMaterialService._ocr_pdf_pages,
+                content,
+                page_indexes,
+            )
+        except LocalOcrError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Local OCR is temporarily unavailable; please retry later",
+            ) from exc
 
     @staticmethod
     async def get_lecture_summary(
@@ -562,12 +649,51 @@ class ClassMaterialService:
         try:
             raw_text = await asyncio.to_thread(ClassMaterialService._extract_pdf_text, content)
         except HTTPException:
-            raise
+            raw_text = ""
         except Exception as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="The PDF text could not be read",
             ) from exc
+
+        try:
+            page_texts = await asyncio.to_thread(
+                ClassMaterialService._extract_pdf_page_texts,
+                content,
+            )
+        except HTTPException:
+            page_texts = None
+
+        sanitized = ClassMaterialService._sanitize_academic_text(raw_text)
+        if page_texts is not None:
+            ocr_page_indexes = [
+                page_index
+                for page_index, page_text in enumerate(page_texts)
+                if len(
+                    ClassMaterialService._sanitize_academic_text(
+                        ClassMaterialService._normalize_pdf_text([page_text])
+                    )
+                ) < 40
+            ]
+            if len(sanitized) < 40 and not ocr_page_indexes:
+                ocr_page_indexes = list(range(len(page_texts)))
+            if ocr_page_indexes:
+                ocr_pages = await ClassMaterialService._ocr_pdf_pages_async(
+                    content,
+                    ocr_page_indexes,
+                )
+                for page_index, ocr_text in ocr_pages.items():
+                    if ocr_text.strip():
+                        page_texts[page_index] = "\n".join(
+                            part for part in (page_texts[page_index], ocr_text) if part.strip()
+                        )
+                raw_text = ClassMaterialService._normalize_pdf_text(page_texts)
+        elif len(sanitized) < 40:
+            ocr_pages = await ClassMaterialService._ocr_pdf_pages_async(content)
+            raw_text = ClassMaterialService._normalize_pdf_text(
+                [ocr_pages[index] for index in sorted(ocr_pages)]
+            )
+
         sanitized = ClassMaterialService._sanitize_academic_text(raw_text)
         if len(sanitized) < 40:
             raise HTTPException(

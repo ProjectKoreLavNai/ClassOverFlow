@@ -5,6 +5,7 @@ from io import BytesIO
 
 import pytest
 from fastapi import HTTPException
+from PIL import Image, ImageDraw, ImageFont
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from pydantic import ValidationError
@@ -231,7 +232,52 @@ def make_pdf(page_texts):
     return output.getvalue()
 
 
-def patch_file_download(monkeypatch, content, *, file_size=None):
+def make_image_pdf(text_lines):
+    image = Image.new("RGB", (1600, 500), "white")
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.load_default(size=60)
+    for index, line in enumerate(text_lines):
+        draw.text((80, 80 + index * 120), line, font=font, fill="black")
+
+    width, height = image.size
+    pixels = image.tobytes()
+    content = f"q {width} 0 0 {height} 0 0 cm /Im0 Do Q".encode()
+    objects = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj",
+        (
+            f"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] "
+            "/Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj"
+        ).encode(),
+        (
+            f"4 0 obj\n<< /Type /XObject /Subtype /Image /Width {width} /Height {height} "
+            f"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Length {len(pixels)} >>\nstream\n"
+        ).encode()
+        + pixels
+        + b"\nendstream\nendobj",
+        f"5 0 obj\n<< /Length {len(content)} >>\nstream\n".encode()
+        + content
+        + b"\nendstream\nendobj",
+    ]
+
+    pdf = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for object_data in objects:
+        offsets.append(len(pdf))
+        pdf.extend(object_data + b"\n")
+    xref_offset = len(pdf)
+    pdf.extend(f"xref\n0 {len(objects) + 1}\n".encode())
+    pdf.extend(b"0000000000 65535 f \n")
+    for offset in offsets[1:]:
+        pdf.extend(f"{offset:010d} 00000 n \n".encode())
+    pdf.extend(
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
+        f"startxref\n{xref_offset}\n%%EOF".encode()
+    )
+    return bytes(pdf)
+
+
+def patch_file_download(monkeypatch, content, *, file_size=None, insert_result=None):
     material = {
         "material_id": 1,
         "course_id": 5,
@@ -248,6 +294,7 @@ def patch_file_download(monkeypatch, content, *, file_size=None):
         monkeypatch,
         material=material,
         file_row=file_row,
+        insert_result=insert_result,
     )
     download_calls = []
 
@@ -1064,3 +1111,146 @@ def test_ls35_repository_does_not_return_another_students_note():
     assert "source_file_id = :source_file_id" in sql
     assert "created_by = :student_id" in sql
     assert parameters == {"source_file_id": 2, "student_id": 27}
+
+
+def test_ls36_text_pdf_keeps_existing_extraction_workflow(monkeypatch):
+    content = make_pdf(
+        [["Cell membranes regulate transport between the cell and its environment."]]
+    )
+    repository, _ = patch_file_download(
+        monkeypatch,
+        content,
+        insert_result={"note_id": 42, "summary_text": json.dumps(valid_summary())},
+    )
+    ai_calls = patch_proxy_result(monkeypatch, result=valid_summary())
+
+    def fail_if_ocr_runs(*args, **kwargs):
+        pytest.fail("Text PDFs with sufficient text should not run OCR")
+
+    monkeypatch.setattr(ClassMaterialService, "_ocr_pdf_pages", staticmethod(fail_if_ocr_runs))
+
+    result = run_summary_generation(FakeAsyncSession())
+
+    assert result["data"]["overview"] == valid_summary()["overview"]
+    assert "Cell membranes" in ai_calls[0]
+    assert "transport between the cell and its environment" in ai_calls[0]
+    assert repository.insert_calls
+
+
+def test_ls37_image_pdf_uses_local_ocr_before_existing_summary(monkeypatch):
+    content = make_image_pdf(
+        [
+            "CELL MEMBRANE TRANSPORT",
+            "Diffusion moves particles across membranes.",
+        ]
+    )
+    assert ClassMaterialService._extract_pdf_text(content) == ""
+    patch_file_download(
+        monkeypatch,
+        content,
+        insert_result={"note_id": 42, "summary_text": json.dumps(valid_summary())},
+    )
+    ai_calls = patch_proxy_result(monkeypatch, result=valid_summary())
+
+    result = run_summary_generation(FakeAsyncSession())
+
+    assert result["data"]["overview"] == valid_summary()["overview"]
+    assert "CELL MEMBRANE TRANSPORT" in ai_calls[0]
+    assert "Diffusion moves particles" in ai_calls[0]
+
+
+def test_ls38_mixed_pdf_ocr_fills_only_pages_without_text(monkeypatch):
+    writer = PdfWriter()
+    writer.append(
+        BytesIO(make_pdf([["Text extraction already reads this complete lecture section."]]))
+    )
+    writer.append(
+        BytesIO(
+            make_image_pdf(
+                [
+                    "OSMOSIS MOVES WATER",
+                    "Water crosses a selectively permeable membrane.",
+                ]
+            )
+        )
+    )
+    output = BytesIO()
+    writer.write(output)
+    content = output.getvalue()
+    patch_file_download(
+        monkeypatch,
+        content,
+        insert_result={"note_id": 42, "summary_text": json.dumps(valid_summary())},
+    )
+    ai_calls = patch_proxy_result(monkeypatch, result=valid_summary())
+    ocr_calls = []
+    original_ocr = ClassMaterialService._ocr_pdf_pages
+
+    def record_ocr_pages(content_bytes, page_indexes=None):
+        ocr_calls.append(tuple(page_indexes or ()))
+        return original_ocr(content_bytes, page_indexes)
+
+    monkeypatch.setattr(
+        ClassMaterialService,
+        "_ocr_pdf_pages",
+        staticmethod(record_ocr_pages),
+    )
+
+    result = run_summary_generation(FakeAsyncSession())
+
+    assert result["data"]["overview"] == valid_summary()["overview"]
+    assert "complete lecture section" in ai_calls[0]
+    assert "OSMOSIS MOVES WATER" in ai_calls[0]
+    assert ocr_calls == [(1,)]
+
+
+def test_ls39_unreadable_pdf_returns_no_readable_content_response(monkeypatch):
+    content = b"%PDF-1.4 unreadable data"
+    patch_file_download(monkeypatch, content)
+
+    with pytest.raises(HTTPException) as error:
+        run_summary_generation(FakeAsyncSession())
+
+    assert error.value.status_code == 422
+    assert "no readable lecture text was found" in error.value.detail
+
+
+def test_ls40_gemini_request_caps_utf8_lecture_input(monkeypatch):
+    import app.services.quiz_ai as quiz_ai_module
+
+    monkeypatch.setattr(quiz_ai_module.settings, "ai_api_key", "test-api-key")
+    requests = []
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"choices": [{"message": {"content": json.dumps(valid_summary())}}]}
+
+    class FakeAsyncClient:
+        def __init__(self, *, timeout):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc_value, traceback):
+            return None
+
+        async def post(self, url, *, headers, json):
+            requests.append(json)
+            return FakeResponse()
+
+    monkeypatch.setattr(quiz_ai_module.httpx, "AsyncClient", FakeAsyncClient)
+
+    asyncio.run(
+        MCQGenerationProxy().generate_lecture_summary(
+            sanitized_lecture_text="Lecture concept 😊 and explanation. " * 1000
+        )
+    )
+
+    user_message = json.loads(requests[0]["messages"][1]["content"])
+    lecture_text = user_message["lecture_content"]
+    assert len(lecture_text.encode("utf-8")) <= quiz_ai_module.MAX_LECTURE_SUMMARY_INPUT_BYTES
+    assert "\ufffd" not in lecture_text
