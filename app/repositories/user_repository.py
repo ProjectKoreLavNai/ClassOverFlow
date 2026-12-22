@@ -355,12 +355,19 @@ class UserRepository:
         if role is None:
             return False
         if role == "ADMIN":
-            count = await self.session.execute(
-                text("SELECT COUNT(*) FROM public.users WHERE role = 'ADMIN'")
-            )
-            if count.scalar_one() <= 1:
-                raise ValueError("The last administrator account cannot be deleted")
+            raise ValueError("Administrator accounts cannot be deleted")
         if role == "TEACHER":
+            active_courses = await self.session.execute(
+                text(
+                    "SELECT EXISTS ("
+                    "SELECT 1 FROM public.courses "
+                    "WHERE teacher_id = :user_id AND is_active = TRUE"
+                    ")"
+                ),
+                {"user_id": user_id},
+            )
+            if active_courses.scalar_one():
+                raise ValueError("Teachers with active courses cannot be deleted")
             await self.session.execute(
                 text("DELETE FROM public.courses WHERE teacher_id = :user_id"),
                 {"user_id": user_id},

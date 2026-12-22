@@ -567,9 +567,9 @@ export const Sidebar: React.FC<Props> = React.memo(({
       {showCourses && courseLoadError && <p className="nav-group-label" role="alert">{courseLoadError}</p>}
 
       <div className="nav-foot">
-        {isAdmin ? 'Admin Console · Semester 3-1' : 'Semester 3-1'}
-        <br />
-        Computer Science &amp; Engineering
+        {isAdmin ? 'Admin Console' : 'Classroom Overflow'}<br />
+  
+        Class Overflow
       </div>
     </aside>
   );

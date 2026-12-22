@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Clock, Search, ShieldCheck, UserX, X } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 import api, { type BackendUser } from '../../services/api';
 import type { AcademicRole, AcademicUser } from '../../types/auth';
 import { getPersonTint } from '../../utils/courseTheme';
@@ -37,6 +38,7 @@ interface Props {
 }
 
 export const AdminUserManagement: React.FC<Props> = ({ filter, onFilterChange }) => {
+  const { session } = useAuth();
   const [internalFilter, setInternalFilter] = useState<AdminAccountFilter>(DEFAULT_ADMIN_ACCOUNT_FILTER);
   const activeFilter = filter ?? internalFilter;
   const roleFilter = activeFilter.role;
@@ -140,6 +142,10 @@ export const AdminUserManagement: React.FC<Props> = ({ filter, onFilterChange })
   };
 
   const handleVerificationChange = async (user: AcademicUser, isVerified: boolean) => {
+    if (session && Number(user.id) === Number(session.id)) {
+      showToast('Administrators cannot block or unblock their own account.');
+      return;
+    }
     if (
       !isVerified
       && !window.confirm(
@@ -173,6 +179,10 @@ export const AdminUserManagement: React.FC<Props> = ({ filter, onFilterChange })
   };
 
   const handleDelete = async (user: AcademicUser) => {
+    if (session && Number(user.id) === Number(session.id)) {
+      showToast('Administrators cannot delete their own account.');
+      return;
+    }
     if (window.confirm(`Are you sure you want to permanently delete account for ${user.fullName} (${user.email})?`)) {
       try {
         await api.deleteAdminUser(Number(user.id));
@@ -272,7 +282,11 @@ export const AdminUserManagement: React.FC<Props> = ({ filter, onFilterChange })
               </tr>
             </thead>
             <tbody>
-              {users.map((user) => (
+              {users.map((user) => {
+                const isCurrentAdmin =
+                  session?.role === 'admin' && Number(user.id) === Number(session.id);
+                const isAdminAccount = user.role === 'admin';
+                return (
                 <tr key={user.id}>
                   <td>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
@@ -302,7 +316,9 @@ export const AdminUserManagement: React.FC<Props> = ({ filter, onFilterChange })
 
                   <td style={{ textAlign: 'right' }}>
                     <div style={{ display: 'inline-flex', gap: '4px' }}>
-                      {user.isVerified ? (
+                      {isCurrentAdmin ? (
+                        <span className="panel-note">Current admin</span>
+                      ) : user.isVerified ? (
                         <button
                           className="btn btn-secondary btn-sm"
                           onClick={() => void handleVerificationChange(user, false)}
@@ -325,14 +341,16 @@ export const AdminUserManagement: React.FC<Props> = ({ filter, onFilterChange })
                         style={{ color: 'var(--negative)' }}
                         onClick={() => void handleDelete(user)}
                         aria-label={`Delete account for ${user.fullName}`}
-                        title="Delete account"
+                        title={isAdminAccount ? 'Admin accounts cannot be deleted' : 'Delete account'}
+                        disabled={isAdminAccount}
                       >
                         <UserX size={15} aria-hidden="true" />
                       </button>
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
               {users.length === 0 && (
                 <tr>
                   <td colSpan={5} className="muted">

@@ -335,6 +335,11 @@ class AuthService:
         session: AsyncSession | None,
     ) -> dict:
         AuthService._require_admin_database(actor, session)
+        if user_id == actor["user_id"] and "is_verified" in values:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Administrators cannot block or unblock their own account",
+            )
         if user_id == actor["user_id"] and values.get("role") not in (None, "admin"):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
