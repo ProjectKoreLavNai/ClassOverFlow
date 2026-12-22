@@ -1,9 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import logging
+import uuid
+from pathlib import Path
+from typing import Sequence
 
-from fastapi import HTTPException, status
+from fastapi import HTTPException, UploadFile, status
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,7 +19,10 @@ from app.repositories.announcement_repository import AnnouncementRepository
 from app.repositories.in_memory_store import InMemoryStore
 from app.repositories.streaming_repository import StreamingRepository
 from app.schemas.announcement import AnnouncementCreate, AnnouncementUpdate
+from app.services.assignment_service import AssignmentService
 from app.services.course_service import CourseService
+from app.services.storage import StorageService
+from app.services.supabase_storage import ASSIGNMENT_STORAGE_BUCKET
 from app.services.streaming.payload_factory import StreamingEvent
 from app.services.streaming.service import StreamingService
 
@@ -22,6 +30,175 @@ logger = logging.getLogger(__name__)
 
 
 class AnnouncementService:
+    @staticmethod
+    def _require_database(session: AsyncSession | None) -> None:
+        if session is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Announcement attachments require PostgreSQL storage",
+            )
+
+    @staticmethod
+    async def _require_attachment_manager(announcement: dict, user: dict, session: AsyncSession) -> None:
+        if user["role"] != "teacher":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Teacher access required")
+        await CourseService.require_course_owner(announcement["course_id"], user, session)
+        if announcement["posted_by"] != user["user_id"]:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only the announcement author can manage its attachments",
+            )
+        if announcement.get("material_id") is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Published material announcements use their material attachments",
+            )
+
+    @staticmethod
+    async def upload_attachments(
+        announcement_id: int,
+        files: Sequence[UploadFile],
+        user: dict,
+        session: AsyncSession | None,
+    ) -> list[dict]:
+        AnnouncementService._require_database(session)
+        if not files:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Select at least one file")
+
+        repository = AnnouncementRepository(session)
+        staged_files: list[dict] = []
+        uploaded_objects: list[dict] = []
+        try:
+            announcement = await repository.get_by_id(announcement_id, for_update=True)
+            if announcement is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found")
+            await AnnouncementService._require_attachment_manager(announcement, user, session)
+            existing = await repository.list_attachments(announcement_id)
+            validated_files = await AssignmentService.validate_assignment_uploads(
+                files,
+                existing_count=len(existing),
+                existing_size=sum(int(item["file_size"]) for item in existing),
+            )
+            for item in validated_files:
+                extension = Path(item["file_name"]).suffix.lower()
+                item["object_key"] = (
+                    f"announcements/{announcement['course_id']}/{announcement_id}/"
+                    f"{uuid.uuid4().hex}{extension}"
+                )
+                staged_files.append(item)
+
+            await AssignmentService.upload_staged_objects(staged_files, uploaded_objects)
+            for item in staged_files:
+                inserted = await repository.insert_attachment(
+                    announcement_id=announcement_id,
+                    course_id=announcement["course_id"],
+                    teacher_id=user["user_id"],
+                    file_name=item["file_name"],
+                    storage_bucket=item.get("storage_bucket") or ASSIGNMENT_STORAGE_BUCKET,
+                    object_key=item["object_key"],
+                    mime_type=item["mime_type"],
+                    file_size=item["file_size"],
+                    sha256_hash=item["sha256_hash"],
+                )
+                item.update(inserted)
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            for stored in uploaded_objects:
+                try:
+                    await StorageService.delete_object(stored["bucket"], stored["object_key"])
+                except Exception:
+                    logger.exception("Could not clean up uncommitted announcement object %s", stored["object_key"])
+            raise
+
+        return [AssignmentService.public_file_metadata(item) for item in staged_files]
+
+    @staticmethod
+    async def delete_attachment(
+        announcement_id: int,
+        file_id: int,
+        user: dict,
+        session: AsyncSession | None,
+    ) -> dict:
+        AnnouncementService._require_database(session)
+        repository = AnnouncementRepository(session)
+        announcement = await repository.get_by_id(announcement_id, for_update=True)
+        if announcement is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found")
+        await AnnouncementService._require_attachment_manager(announcement, user, session)
+        file_row = await repository.get_attachment(
+            announcement_id,
+            file_id,
+            announcement["course_id"],
+            for_update=True,
+        )
+        if file_row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Announcement attachment not found")
+        if file_row["uploaded_by_teacher"] != user["user_id"]:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You can only remove attachments you manage",
+            )
+        has_references = await repository.has_other_storage_references(
+            file_row["storage_bucket"] or ASSIGNMENT_STORAGE_BUCKET,
+            file_row["storage_url"],
+            file_id=file_id,
+        )
+        if not has_references:
+            try:
+                await StorageService.delete_object(
+                    file_row["storage_bucket"] or ASSIGNMENT_STORAGE_BUCKET,
+                    file_row["storage_url"],
+                )
+            except HTTPException as exc:
+                await session.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="The attachment record was retained, but its storage object could not be deleted.",
+                ) from exc
+        await repository.delete_attachment(announcement_id, file_id)
+        await session.commit()
+        return {"deleted": True, "file_id": file_id}
+
+    @staticmethod
+    async def get_attachment_url(
+        announcement_id: int,
+        file_id: int,
+        user: dict,
+        session: AsyncSession | None,
+        *,
+        download: bool = False,
+    ) -> dict:
+        AnnouncementService._require_database(session)
+        AnnouncementService._require_non_admin_access(user)
+        repository = AnnouncementRepository(session)
+        announcement = await repository.get_by_id(announcement_id)
+        if announcement is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found")
+        await CourseService.require_course_access(announcement["course_id"], user, session)
+        file_row = await repository.get_attachment(
+            announcement_id,
+            file_id,
+            announcement["course_id"],
+        )
+        if file_row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Announcement attachment not found")
+
+        content = await AssignmentService.read_private_file(file_row)
+        expected_hash = str(file_row.get("sha256_hash") or "").strip().lower()
+        if expected_hash and not hmac.compare_digest(hashlib.sha256(content).hexdigest(), expected_hash):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Announcement attachment failed integrity verification",
+            )
+        signed_url = await StorageService.create_signed_url(
+            file_row["storage_bucket"] or ASSIGNMENT_STORAGE_BUCKET,
+            file_row["storage_url"],
+            expires_in=300,
+            download_name=file_row["file_name"] if download else None,
+        )
+        return {"url": signed_url, "expires_in": 300}
+
     @staticmethod
     async def create_announcement(
         course_id: int,
@@ -259,8 +436,34 @@ class AnnouncementService:
             if announcement is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found")
             await CourseService.require_course_owner(announcement["course_id"], user, session)
-            await AnnouncementRepository(session).delete(announcement_id)
+            repository = AnnouncementRepository(session)
+            stored_files = await repository.list_attachments_for_cleanup(announcement_id)
+            cleanup_objects: dict[tuple[str, str], None] = {}
+            for file in stored_files:
+                bucket = file["storage_bucket"] or ASSIGNMENT_STORAGE_BUCKET
+                object_key = file["storage_url"]
+                if await repository.has_other_storage_references(
+                    bucket,
+                    object_key,
+                    announcement_id=announcement_id,
+                ):
+                    continue
+                cleanup_objects[(bucket, object_key)] = None
+            await repository.delete(announcement_id)
             await session.commit()
+            for bucket, object_key in cleanup_objects:
+                try:
+                    await StorageService.delete_object(bucket, object_key)
+                except HTTPException as exc:
+                    logger.exception(
+                        "Could not remove announcement object %s after deleting announcement %s",
+                        object_key,
+                        announcement_id,
+                    )
+                    raise HTTPException(
+                        status_code=status.HTTP_502_BAD_GATEWAY,
+                        detail="The announcement was deleted, but one or more attachment objects could not be removed.",
+                    ) from exc
             return
         announcement = AnnouncementService._get_announcement(announcement_id)
         await CourseService.require_course_owner(announcement["course_id"], user)

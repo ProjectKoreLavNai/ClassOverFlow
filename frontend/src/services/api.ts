@@ -379,6 +379,7 @@ export interface BackendAnnouncement {
   material_id?: number | null;
   material_title?: string | null;
   material_files?: BackendMaterialFile[];
+  attachments?: BackendAnnouncementAttachment[];
   title: string;
   content: string;
   author_email?: string;
@@ -386,6 +387,10 @@ export interface BackendAnnouncement {
   author_role?: 'TEACHER' | 'CR' | string;
   created_at?: string;
   comments?: BackendComment[];
+}
+
+export interface BackendAnnouncementAttachment extends BackendAssignmentFile {
+  uploaded_at?: string;
 }
 
 export type BackendMaterialType =
@@ -1778,6 +1783,39 @@ class ApiClient {
     await this.request(`/api/v1/announcements/${announcementId}`, {
       method: 'DELETE',
     });
+  }
+
+  public async uploadAnnouncementAttachments(
+    announcementId: number,
+    files: File[]
+  ): Promise<BackendAnnouncementAttachment[]> {
+    const form = new FormData();
+    files.forEach((file) => form.append('files', file));
+    const res = await this.request<{ data: BackendAnnouncementAttachment[] }>(
+      `/api/v1/announcements/${announcementId}/attachments`,
+      { method: 'POST', body: form }
+    );
+    return res.data;
+  }
+
+  public async deleteAnnouncementAttachment(announcementId: number, fileId: number): Promise<void> {
+    await this.request(`/api/v1/announcements/${announcementId}/attachments/${fileId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  public async getAnnouncementAttachmentUrl(
+    announcementId: number,
+    fileId: number,
+    download = false
+  ): Promise<BackendSignedFileUrl> {
+    const params = new URLSearchParams();
+    if (download) params.set('download', 'true');
+    const query = params.toString() ? `?${params.toString()}` : '';
+    const res = await this.request<{ data: BackendSignedFileUrl }>(
+      `/api/v1/announcements/${announcementId}/attachments/${fileId}/url${query}`
+    );
+    return res.data;
   }
 
   // --- Comments ---

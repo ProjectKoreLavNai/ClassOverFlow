@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, File, Query, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user, require_roles
@@ -114,6 +114,59 @@ async def get_announcement(
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
     return {"data": await AnnouncementService.get_announcement(announcement_id, user, session)}
+
+
+@items_router.post("/{announcement_id}/attachments", status_code=201)
+async def upload_announcement_attachments(
+    announcement_id: int,
+    files: list[UploadFile] = File(...),
+    user: dict = Depends(require_roles("teacher")),
+    session: AsyncSession | None = Depends(get_db_with_user_context),
+):
+    return {
+        "data": await AnnouncementService.upload_attachments(
+            announcement_id,
+            files,
+            user,
+            session,
+        )
+    }
+
+
+@items_router.delete("/{announcement_id}/attachments/{file_id}")
+async def delete_announcement_attachment(
+    announcement_id: int,
+    file_id: int,
+    user: dict = Depends(require_roles("teacher")),
+    session: AsyncSession | None = Depends(get_db_with_user_context),
+):
+    return {
+        "data": await AnnouncementService.delete_attachment(
+            announcement_id,
+            file_id,
+            user,
+            session,
+        )
+    }
+
+
+@items_router.get("/{announcement_id}/attachments/{file_id}/url")
+async def get_announcement_attachment_url(
+    announcement_id: int,
+    file_id: int,
+    download: bool = False,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession | None = Depends(get_db_with_user_context),
+):
+    return {
+        "data": await AnnouncementService.get_attachment_url(
+            announcement_id,
+            file_id,
+            user,
+            session,
+            download=download,
+        )
+    }
 
 
 @items_router.patch("/{announcement_id}")

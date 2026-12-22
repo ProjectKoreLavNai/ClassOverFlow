@@ -19,6 +19,7 @@ interface Props {
   existing?: BackendAssignmentFile[];
   onPreview?: (file: File) => void;
   onPreviewExisting?: (file: BackendAssignmentFile) => void;
+  onRemoveExisting?: (file: BackendAssignmentFile) => void;
   disabled?: boolean;
   label?: string;
   /** Marks the input so tests and scripts can find it. */
@@ -35,6 +36,7 @@ export const AttachmentPicker: React.FC<Props> = ({
   existing = [],
   onPreview,
   onPreviewExisting,
+  onRemoveExisting,
   disabled = false,
   label = 'Attachments',
   inputTestId,
@@ -88,7 +90,19 @@ export const AttachmentPicker: React.FC<Props> = ({
                   <Eye size={16} aria-hidden="true" />
                 </button>
               )}
-              <span className="file-row-note">Attached</span>
+              {onRemoveExisting ? (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm btn-icon"
+                  aria-label={`Remove ${file.file_name}`}
+                  disabled={disabled}
+                  onClick={() => onRemoveExisting(file)}
+                >
+                  <X size={16} aria-hidden="true" />
+                </button>
+              ) : (
+                <span className="file-row-note">Attached</span>
+              )}
             </li>
           ))}
           {files.map((file, index) => (

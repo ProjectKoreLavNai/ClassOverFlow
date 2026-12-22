@@ -13,6 +13,7 @@ import { CourseEventPublisher } from '../observer/CourseEventPublisher';
 import { SecurityBouncerProxy } from '../proxy/SecurityBouncerProxy';
 import type { IUserSession } from '../../types/auth';
 import api from '../../services/api';
+import type { BackendAnnouncementAttachment } from '../../services/api';
 
 export interface CourseAnnouncement {
   id: string;
@@ -32,6 +33,7 @@ export interface CourseAnnouncement {
     mime_type: string;
     uploaded_at?: string;
   }>;
+  attachments?: BackendAnnouncementAttachment[];
   attachmentTag: string;
   streamedToDiscord: boolean;
   createdAt: string;

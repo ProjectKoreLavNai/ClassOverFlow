@@ -19,6 +19,7 @@ import { getCourseTheme, getInitials, getPersonTint } from '../../utils/courseTh
 import api, {
   ApiError,
   type BackendAnnouncement,
+  type BackendAnnouncementAttachment,
   type BackendAssignment,
   type BackendComment,
   type BackendGradebook,
@@ -29,6 +30,8 @@ import api, {
   type CourseworkTarget,
 } from '../../services/api';
 import { AnnouncementCard } from './AnnouncementCard';
+import { AttachmentPicker } from './AttachmentPicker';
+import { FilePreview } from './FilePreview';
 import { PollCard } from './PollCard';
 import { ListRowsSkeleton } from '../ui/Skeleton';
 import { CourseEmailDomainSettings } from './CourseEmailDomainSettings';
@@ -102,6 +105,7 @@ const mapBackendAnnouncement = (item: BackendAnnouncement, courseCode: string): 
     materialId: item.material_id ?? null,
     materialTitle: item.material_title ?? null,
     materialFiles: item.material_files ?? [],
+    attachments: item.attachments ?? [],
     attachmentTag: '',
     streamedToDiscord: false,
     createdAt: item.created_at ? new Date(item.created_at).toLocaleString() : '',
@@ -185,6 +189,10 @@ export const CourseDetailView: React.FC<Props> = ({
   const [streamDiscord, setStreamDiscord] = useState(true);
   const [isPublishing, setIsPublishing] = useState(false);
   const [publishFeedback, setPublishFeedback] = useState<string | null>(null);
+  const [publishError, setPublishError] = useState<string | null>(null);
+  const [postFiles, setPostFiles] = useState<File[]>([]);
+  const [pendingAnnouncementId, setPendingAnnouncementId] = useState<number | null>(null);
+  const [postPreview, setPostPreview] = useState<{ fileName: string; blob: Blob } | null>(null);
 
   // Class code & syllabus state
   const [copiedCode, setCopiedCode] = useState(false);
@@ -486,11 +494,21 @@ export const CourseDetailView: React.FC<Props> = ({
     setCommentsByAnnouncement((current) => ({ ...current, [created.announcement_id]: [] }));
   }, [course.code]);
 
-  const handleAnnouncementUpdated = useCallback((updated: { announcement_id: number; title: string; content: string }) => {
+  const handleAnnouncementUpdated = useCallback((updated: {
+    announcement_id: number;
+    title: string;
+    content: string;
+    attachments?: BackendAnnouncementAttachment[];
+  }) => {
     setAnnouncements((current) =>
       current.map((entry) =>
         Number(entry.id) === updated.announcement_id
-          ? { ...entry, title: updated.title, content: updated.content }
+          ? {
+              ...entry,
+              title: updated.title,
+              content: updated.content,
+              attachments: updated.attachments ?? entry.attachments,
+            }
           : entry
       )
     );
@@ -576,19 +594,47 @@ export const CourseDetailView: React.FC<Props> = ({
     e.preventDefault();
     if (!session || !course.courseId || isPublishing) return;
     setIsPublishing(true);
+    setPublishError(null);
+    let announcementId = pendingAnnouncementId;
+    let wasCreated = false;
     try {
-      const created = await api.createAnnouncement(course.courseId, {
-        title: postTitle.trim() || 'Course Stream Memo',
-        content: postContent.trim(),
-      });
-      handleAnnouncementCreated(created);
+      if (announcementId === null) {
+        const created = await api.createAnnouncement(course.courseId, {
+          title: postTitle.trim() || 'Course Stream Memo',
+          content: postContent.trim(),
+        });
+        announcementId = created.announcement_id;
+        wasCreated = true;
+        setPendingAnnouncementId(announcementId);
+        handleAnnouncementCreated(created);
+      }
+      if (postFiles.length > 0) {
+        const attachments = await api.uploadAnnouncementAttachments(announcementId, postFiles);
+        handleAnnouncementUpdated({
+          announcement_id: announcementId,
+          title: postTitle.trim() || 'Course Stream Memo',
+          content: postContent.trim(),
+          attachments,
+        });
+      }
       setPostTitle('');
       setPostContent('');
+      setPostFiles([]);
+      setPendingAnnouncementId(null);
       setIsComposerExpanded(false);
-      setPublishFeedback('Announcement published to course stream.');
+      setPublishFeedback(
+        postFiles.length > 0
+          ? 'Announcement and attachments posted to the course stream.'
+          : 'Announcement published to course stream.',
+      );
       window.setTimeout(() => setPublishFeedback(null), 4000);
     } catch (error) {
-      setPublishFeedback(error instanceof Error ? error.message : 'Unable to publish announcement');
+      const message = error instanceof Error ? error.message : 'Unable to publish announcement';
+      setPublishError(
+        wasCreated
+          ? `Announcement posted, but its attachments could not be uploaded: ${message}`
+          : message,
+      );
     } finally {
       setIsPublishing(false);
     }
@@ -1053,6 +1099,15 @@ export const CourseDetailView: React.FC<Props> = ({
                         />
                       </label>
 
+                      <AttachmentPicker
+                        files={postFiles}
+                        onChange={setPostFiles}
+                        onPreview={(file) => setPostPreview({ fileName: file.name, blob: file })}
+                        disabled={isPublishing}
+                        label="Announcement attachments"
+                        inputTestId="announcement"
+                      />
+
                       <label className="check">
                         <input
                           type="checkbox"
@@ -1067,17 +1122,31 @@ export const CourseDetailView: React.FC<Props> = ({
                           Cancel
                         </button>
                         <button type="submit" className="btn btn-primary" disabled={isPublishing}>
-                          {isPublishing ? 'Posting…' : 'Post announcement'}
+                          {isPublishing
+                            ? pendingAnnouncementId !== null ? 'Uploading…' : 'Posting…'
+                            : pendingAnnouncementId !== null ? 'Retry attachment upload' : 'Post announcement'}
                         </button>
                       </div>
                     </form>
                   )}
 
+                  {publishError && (
+                    <p className="notice notice-negative" role="alert" style={{ marginTop: '12px' }}>
+                      {publishError}
+                    </p>
+                  )}
                   <div aria-live="polite">
                     {publishFeedback && (
                       <p className="notice notice-positive" style={{ marginTop: '12px' }}>{publishFeedback}</p>
                     )}
                   </div>
+                  {postPreview && (
+                    <FilePreview
+                      fileName={postPreview.fileName}
+                      blob={postPreview.blob}
+                      onClose={() => setPostPreview(null)}
+                    />
+                  )}
                 </div>
               )}
 

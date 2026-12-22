@@ -1,12 +1,16 @@
 import React, { useState } from 'react';
 import { ChevronRight, Download, Eye, ExternalLink, FileText, Pencil, Send, Trash2, X } from 'lucide-react';
 import type { CourseAnnouncement } from '../../patterns/facade/ClassroomAcademicFacade';
-import api, { type BackendComment } from '../../services/api';
+import api, {
+  type BackendAnnouncementAttachment,
+  type BackendComment,
+} from '../../services/api';
 import type { IUserSession } from '../../types/auth';
 import { getInitials, getPersonTint } from '../../utils/courseTheme';
 import { formatBytes } from '../../utils/assignmentFormat';
 import { FilePreview } from './FilePreview';
-import { downloadFileUrl } from '../../utils/fileDownload';
+import { AttachmentPicker } from './AttachmentPicker';
+import { downloadFileUrl, saveDownload } from '../../utils/fileDownload';
 
 const INITIAL_VISIBLE_COMMENTS = 3;
 
@@ -16,7 +20,12 @@ interface Props {
   session: IUserSession | null;
   isCourseTeacher: boolean;
   canComment: boolean;
-  onAnnouncementUpdated: (updated: { announcement_id: number; title: string; content: string }) => void;
+  onAnnouncementUpdated: (updated: {
+    announcement_id: number;
+    title: string;
+    content: string;
+    attachments?: BackendAnnouncementAttachment[];
+  }) => void;
   onAnnouncementDeleted: (announcementId: number) => void;
   onCommentAdded: (announcementId: number, comment: BackendComment) => void;
   onCommentUpdated: (announcementId: number, comment: BackendComment) => void;
@@ -40,6 +49,7 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
   const [isEditingAnnouncement, setIsEditingAnnouncement] = useState(false);
   const [editTitle, setEditTitle] = useState(item.title);
   const [editContent, setEditContent] = useState(item.content);
+  const [editFiles, setEditFiles] = useState<File[]>([]);
   const [announcementActionError, setAnnouncementActionError] = useState<string | null>(null);
   const [announcementBusy, setAnnouncementBusy] = useState(false);
 
@@ -54,7 +64,8 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
   const [showAllComments, setShowAllComments] = useState(false);
   const [preview, setPreview] = useState<{
     fileName: string;
-    sourceUrl: string;
+    sourceUrl?: string;
+    blob?: Blob;
     onDownload: () => void;
   } | null>(null);
 
@@ -80,11 +91,16 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
         title: editTitle.trim(),
         content: editContent.trim(),
       });
+      const newAttachments = editFiles.length > 0
+        ? await api.uploadAnnouncementAttachments(announcementId, editFiles)
+        : [];
       onAnnouncementUpdated({
         announcement_id: announcementId,
         title: updated.title,
         content: updated.content,
+        attachments: [...(updated.attachments ?? item.attachments ?? []), ...newAttachments],
       });
+      setEditFiles([]);
       setIsEditingAnnouncement(false);
     } catch (error) {
       setAnnouncementActionError(error instanceof Error ? error.message : 'Unable to update announcement');
@@ -186,6 +202,50 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
     }
   };
 
+  const openAnnouncementFile = async (
+    file: BackendAnnouncementAttachment,
+    download = false,
+  ) => {
+    setAnnouncementActionError(null);
+    setAnnouncementBusy(true);
+    try {
+      const { url } = await api.getAnnouncementAttachmentUrl(announcementId, file.file_id, download);
+      if (download) {
+        downloadFileUrl(url);
+      } else {
+        setPreview({
+          fileName: file.file_name,
+          sourceUrl: url,
+          onDownload: () => {
+            void openAnnouncementFile(file, true);
+          },
+        });
+      }
+    } catch (error) {
+      setAnnouncementActionError(error instanceof Error ? error.message : 'Unable to open the attachment');
+    } finally {
+      setAnnouncementBusy(false);
+    }
+  };
+
+  const removeAnnouncementFile = async (file: BackendAnnouncementAttachment) => {
+    setAnnouncementBusy(true);
+    setAnnouncementActionError(null);
+    try {
+      await api.deleteAnnouncementAttachment(announcementId, file.file_id);
+      onAnnouncementUpdated({
+        announcement_id: announcementId,
+        title: item.title,
+        content: item.content,
+        attachments: (item.attachments ?? []).filter((entry) => entry.file_id !== file.file_id),
+      });
+    } catch (error) {
+      setAnnouncementActionError(error instanceof Error ? error.message : 'Unable to remove the attachment');
+    } finally {
+      setAnnouncementBusy(false);
+    }
+  };
+
   const hiddenCommentCount = !showAllComments && comments.length > INITIAL_VISIBLE_COMMENTS
     ? comments.length - INITIAL_VISIBLE_COMMENTS
     : 0;
@@ -266,6 +326,7 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
                 setAnnouncementActionError(null);
                 setEditTitle(item.title);
                 setEditContent(item.content);
+                setEditFiles([]);
                 setIsEditingAnnouncement(true);
               }}
               aria-label={`Edit announcement: ${item.title}`}
@@ -309,6 +370,26 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
               required
             />
           </label>
+          <AttachmentPicker
+            files={editFiles}
+            onChange={setEditFiles}
+            existing={item.attachments ?? []}
+            onPreview={(file) => setPreview({
+              fileName: file.name,
+              blob: file,
+              onDownload: () => {
+                saveDownload(file, file.name);
+              },
+            })}
+            onPreviewExisting={(file) => {
+              void openAnnouncementFile(file);
+            }}
+            onRemoveExisting={(file) => {
+              void removeAnnouncementFile(file);
+            }}
+            disabled={announcementBusy}
+            label="Announcement attachments"
+          />
           <div className="modal-actions">
             <button
               type="button"
@@ -353,6 +434,35 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
                     disabled={announcementBusy}
                     aria-label={`Download ${file.file_name}`}
                     onClick={() => void openMaterialFile(file.file_id, file.file_name, true)}
+                  >
+                    <Download size={16} aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {item.attachments && item.attachments.length > 0 && (
+            <ul className="file-rows" aria-label="Announcement attachments">
+              {item.attachments.map((file) => (
+                <li className="file-link-actions" key={file.file_id}>
+                  <button
+                    type="button"
+                    className="file-row file-link"
+                    disabled={announcementBusy}
+                    onClick={() => void openAnnouncementFile(file)}
+                    aria-label={`Preview ${file.file_name}, ${formatBytes(file.file_size)}`}
+                  >
+                    <FileText size={16} aria-hidden="true" className="file-row-icon" />
+                    <span className="file-row-name truncate">{file.file_name}</span>
+                    <span className="file-row-meta num">{formatBytes(file.file_size)}</span>
+                    <Eye size={16} aria-hidden="true" className="file-row-icon" />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm btn-icon"
+                    disabled={announcementBusy}
+                    aria-label={`Download ${file.file_name}`}
+                    onClick={() => void openAnnouncementFile(file, true)}
                   >
                     <Download size={16} aria-hidden="true" />
                   </button>
