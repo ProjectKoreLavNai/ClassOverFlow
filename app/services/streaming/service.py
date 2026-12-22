@@ -714,13 +714,18 @@ class StreamingService:
         author: dict,
         session: AsyncSession | None = None,
         dispatcher: NotificationDispatcher | None = None,
+        student_ids: set[int] | None = None,
     ) -> int:
-        """Enqueue and asynchronously dispatch an announcement, assignment, quiz, or CR notice event."""
+        """Enqueue and asynchronously dispatch an announcement, assignment, quiz, or CR notice event.
+
+        ``student_ids`` limits delivery to those students; None reaches the whole course.
+        """
         count, _ = await StreamingService._stream_course_event_with_summary(
             event,
             author=author,
             session=session,
             dispatcher=dispatcher,
+            student_ids=student_ids,
         )
         return count
 
@@ -731,6 +736,7 @@ class StreamingService:
         author: dict,
         session: AsyncSession | None = None,
         dispatcher: NotificationDispatcher | None = None,
+        student_ids: set[int] | None = None,
     ) -> tuple[int, list[str]]:
         active_dispatcher = dispatcher or get_notification_dispatcher()
         targets: list[DispatchTarget] = []
@@ -742,6 +748,8 @@ class StreamingService:
             raw_targets = await repo.list_course_streaming_targets(event.course_id)
             pending: list[tuple[str, str, str]] = []  # (platform, encrypted destination, plaintext)
             for row in raw_targets:
+                if student_ids is not None and row["student_id"] not in student_ids:
+                    continue
                 pname = row["platform_name"].upper()
                 if not _PLATFORM_META.get(pname, {}).get("supported"):
                     continue
@@ -796,6 +804,8 @@ class StreamingService:
         else:
             for (cid, sid, pname), pref_enabled in _MEMORY_COURSE_PREFS.items():
                 if cid != event.course_id or not pref_enabled:
+                    continue
+                if student_ids is not None and sid not in student_ids:
                     continue
                 platform_row = _MEMORY_USER_PLATFORMS.get((sid, pname))
                 if not platform_row or not platform_row.get("is_enabled"):

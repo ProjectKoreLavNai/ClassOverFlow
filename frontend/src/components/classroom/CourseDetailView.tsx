@@ -48,6 +48,9 @@ const JoinCourseModal = lazy(() =>
 const MarksDistributionModal = lazy(() =>
   import('./MarksDistributionModal').then((m) => ({ default: m.MarksDistributionModal }))
 );
+const AssignmentWeightsModal = lazy(() =>
+  import('./AssignmentWeightsModal').then((m) => ({ default: m.AssignmentWeightsModal }))
+);
 const AddTopicModal = lazy(() =>
   import('./AddTopicModal').then((m) => ({ default: m.AddTopicModal }))
 );
@@ -156,6 +159,7 @@ export const CourseDetailView: React.FC<Props> = ({
   const [showAIInsights, setShowAIInsights] = useState(false);
 
   const [isDistributionModalOpen, setIsDistributionModalOpen] = useState(false);
+  const [isWeightsModalOpen, setIsWeightsModalOpen] = useState(false);
   const [distributionLoadedFor, setDistributionLoadedFor] = useState<number | null>(null);
   const [activeDistribution, setActiveDistribution] = useState<MarksDistributionItem[]>(() =>
     course.courseId ? getStoredMarksDistribution(course.courseId) : DEFAULT_MARKS_DISTRIBUTION
@@ -1549,6 +1553,11 @@ export const CourseDetailView: React.FC<Props> = ({
                       <Sliders size={14} aria-hidden="true" />
                       Distribution
                     </button>
+                    {canManageCourse && (
+                      <button className="btn btn-secondary btn-sm" onClick={() => setIsWeightsModalOpen(true)}>
+                        Assignment weights
+                      </button>
+                    )}
                     <button
                       className="btn btn-primary btn-sm"
                       onClick={() => void handleSaveGradebook()}
@@ -1893,6 +1902,24 @@ export const CourseDetailView: React.FC<Props> = ({
             onSaved={(newDist) => {
               setActiveDistribution(newDist);
               setGradebookFeedback('Marks distribution updated successfully.');
+              // Assignment marks follow the category's new name and total.
+              void refreshGradebook(true);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {isWeightsModalOpen && canManageCourse && course.courseId && (
+        <Suspense fallback={null}>
+          <AssignmentWeightsModal
+            courseId={course.courseId}
+            assignments={upcoming}
+            distribution={activeDistribution}
+            onClose={() => setIsWeightsModalOpen(false)}
+            onSaved={() => {
+              setGradebookFeedback('Assignment weights saved.');
+              void refreshAssignments();
+              void refreshGradebook(true);
             }}
           />
         </Suspense>

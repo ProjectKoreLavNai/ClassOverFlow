@@ -20,6 +20,7 @@ import {
   stageFiles,
   toDateTimeLocal,
 } from '../../utils/assignmentFormat';
+import { AssignToField } from './AssignToField';
 import { AttachmentPicker } from './AttachmentPicker';
 import { FilePreview } from './FilePreview';
 import { QuizPanel } from './QuizPanel';
@@ -52,6 +53,14 @@ const errorText = (error: unknown, fallback: string) => (error instanceof Error 
 const studentName = (submission: BackendSubmission) => (
   submission.full_name || submission.username || `Student ${submission.student_id}`
 );
+const recipientsLabel = ({ student_ids }: BackendAssignment) => (
+  student_ids ? ` · For ${student_ids.length} ${student_ids.length === 1 ? 'student' : 'students'}` : ''
+);
+const sameStudents = (left: number[] | null, right: number[] | null) => (
+  left === right
+  || (left !== null && right !== null && left.length === right.length && left.every((id) => right.includes(id)))
+);
+const announceGradebookChange = () => window.dispatchEvent(new Event('classoverflow:gradebook-updated'));
 const ROSTER_ORDER: Record<BackendSubmission['status'], number> = { SUBMITTED: 0, UNSUBMITTED: 1, GRADED: 2 };
 const assignmentStatusPill = (status: string | undefined) => {
   if (status === 'PUBLISHED') return { label: 'Published', tone: 'pill-positive' };
@@ -279,6 +288,7 @@ export const ClassworkTab: React.FC<Props> = ({
   const [newNoDeadline, setNewNoDeadline] = useState(false);
   const [newTotalMarks, setNewTotalMarks] = useState('100');
   const [newFiles, setNewFiles] = useState<File[]>([]);
+  const [newStudentIds, setNewStudentIds] = useState<number[] | null>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
 
   // Edit
@@ -290,6 +300,7 @@ export const ClassworkTab: React.FC<Props> = ({
   const [editTotalMarks, setEditTotalMarks] = useState('');
   const [editStatus, setEditStatus] = useState<Visibility>('PUBLISHED');
   const [editFiles, setEditFiles] = useState<File[]>([]);
+  const [editStudentIds, setEditStudentIds] = useState<number[] | null>(null);
 
   // Messages live beside the thing they are about: key -1 is the new-assignment form.
   const [feedback, setFeedback] = useState<Record<number, Feedback>>({});
@@ -325,6 +336,7 @@ export const ClassworkTab: React.FC<Props> = ({
   const handledCalendarAssignmentId = useRef<number | null>(null);
   const [gradeMarks, setGradeMarks] = useState<Record<number, string>>({});
   const [gradeFeedback, setGradeFeedback] = useState<Record<number, string>>({});
+  const [regradingId, setRegradingId] = useState<number | null>(null);
   const [overrideChecks, setOverrideChecks] = useState<Record<number, boolean>>({});
   const [overrideReasons, setOverrideReasons] = useState<Record<number, string>>({});
 
@@ -408,6 +420,7 @@ export const ClassworkTab: React.FC<Props> = ({
     setNewNoDeadline(false);
     setNewTotalMarks('100');
     setNewFiles([]);
+    setNewStudentIds(null);
   };
 
   const handleCreate = async (status: 'DRAFT' | 'PUBLISHED') => {
@@ -420,6 +433,10 @@ export const ClassworkTab: React.FC<Props> = ({
       say(CREATE_KEY, 'Choose a due date in the future.', 'negative');
       return;
     }
+    if (newStudentIds?.length === 0) {
+      say(CREATE_KEY, 'Choose at least one student, or assign it to everyone.', 'negative');
+      return;
+    }
     setBusyId(CREATE_KEY);
     clear(CREATE_KEY);
     let created: BackendAssignment;
@@ -430,6 +447,7 @@ export const ClassworkTab: React.FC<Props> = ({
         deadline: newNoDeadline ? null : new Date(newDeadline).toISOString(),
         total_marks: totalMarks,
         status,
+        student_ids: newStudentIds,
       });
     } catch (error) {
       say(
@@ -448,19 +466,19 @@ export const ClassworkTab: React.FC<Props> = ({
       try {
         await api.uploadAssignmentAttachments(created.assignment_id, filesToUpload);
         say(
-          created.assignment_id,
+          CREATE_KEY,
           `${status === 'DRAFT' ? 'Draft saved' : 'Published'} with ${filesToUpload.length} attached ${filesToUpload.length === 1 ? 'file' : 'files'}.`,
           'positive',
         );
       } catch (error) {
         say(
-          created.assignment_id,
-          `Published, but the files didn't upload: ${errorText(error, 'upload failed')}. Add them again from Edit.`,
+          CREATE_KEY,
+          `${status === 'DRAFT' ? 'Draft saved' : 'Published'}, but the files didn't upload: ${errorText(error, 'upload failed')}. Add them again from Edit.`,
           'negative',
         );
       }
     } else {
-      say(created.assignment_id, status === 'DRAFT' ? 'Draft saved.' : 'Published.', 'positive');
+      say(CREATE_KEY, status === 'DRAFT' ? 'Draft saved.' : 'Published.', 'positive');
     }
     await onRefresh();
     setBusyId(null);
@@ -476,6 +494,7 @@ export const ClassworkTab: React.FC<Props> = ({
     setEditNoDeadline(assignment.deadline === null);
     setEditTotalMarks(String(assignment.total_marks));
     setEditFiles([]);
+    setEditStudentIds(assignment.student_ids ?? null);
     setEditStatus(
       assignment.status === 'DRAFT' || assignment.status === 'CLOSED' || assignment.status === 'ARCHIVED'
         ? assignment.status
@@ -493,6 +512,12 @@ export const ClassworkTab: React.FC<Props> = ({
       say(assignmentId, 'Add a title, choose a due-date option and enter a points value above zero.', 'negative');
       return;
     }
+    const savedStudentIds = assignments.find((item) => item.assignment_id === assignmentId)?.student_ids ?? null;
+    const recipientsChanged = !sameStudents(savedStudentIds, editStudentIds);
+    if (recipientsChanged && editStudentIds?.length === 0) {
+      say(assignmentId, 'Choose at least one student, or assign it to everyone.', 'negative');
+      return;
+    }
     setBusyId(assignmentId);
     try {
       await api.updateAssignment(assignmentId, {
@@ -501,12 +526,15 @@ export const ClassworkTab: React.FC<Props> = ({
         deadline: editNoDeadline ? null : new Date(editDeadline).toISOString(),
         total_marks: totalMarks,
         status: editStatus,
+        ...(recipientsChanged ? { student_ids: editStudentIds } : {}),
       });
     } catch (error) {
       say(assignmentId, errorText(error, 'Unable to save the changes. Try again.'), 'negative');
       setBusyId(null);
       return;
     }
+    if (recipientsChanged && submissionsById[assignmentId]) void loadSubmissions(assignmentId);
+    announceGradebookChange();
     if (editFiles.length) {
       try {
         await api.uploadAssignmentAttachments(assignmentId, editFiles);
@@ -538,6 +566,7 @@ export const ClassworkTab: React.FC<Props> = ({
     setBusyId(assignmentId);
     try {
       await api.deleteAssignment(assignmentId);
+      announceGradebookChange();
       await onRefresh();
     } catch (error) {
       say(assignmentId, errorText(error, 'Unable to delete the assignment. Try again.'), 'negative');
@@ -665,10 +694,18 @@ export const ClassworkTab: React.FC<Props> = ({
 
   /* ---------------------------------------------------------------- grading */
 
+  const startRegrade = (submission: BackendSubmission) => {
+    const submissionId = submission.submission_id;
+    if (typeof submissionId !== 'number') return;
+    setGradeMarks((current) => ({ ...current, [submissionId]: String(submission.marks_obtained ?? '') }));
+    setGradeFeedback((current) => ({ ...current, [submissionId]: submission.feedback ?? '' }));
+    setRegradingId(submissionId);
+  };
+
   const handleGrade = async (submission: BackendSubmission, totalMarks: number) => {
     const submissionId = submission.submission_id;
     const assignmentId = submission.assignment_id;
-    if (submission.status !== 'SUBMITTED' || typeof submissionId !== 'number') {
+    if (submission.status === 'UNSUBMITTED' || typeof submissionId !== 'number') {
       say(assignmentId, 'Only turned-in work can be graded.', 'negative');
       return;
     }
@@ -697,6 +734,8 @@ export const ClassworkTab: React.FC<Props> = ({
         ...(useOverride ? { legacy_override_reason: reason.trim() } : {}),
       });
       say(assignmentId, `Graded ${studentName(submission)}: ${marks} / ${totalMarks}.`, 'positive');
+      setRegradingId(null);
+      announceGradebookChange();
       await loadSubmissions(assignmentId);
     } catch (error) {
       say(assignmentId, errorText(error, 'Unable to save the grade. Try again.'), 'negative');
@@ -918,6 +957,7 @@ export const ClassworkTab: React.FC<Props> = ({
         )}
       </div>
 
+      {!isComposerOpen && renderFeedback(CREATE_KEY)}
       {dataError && <p className="notice notice-negative" role="alert">{dataError}</p>}
 
       <MaterialsPanel
@@ -1022,6 +1062,14 @@ export const ClassworkTab: React.FC<Props> = ({
                 />
                 <span>No due date</span>
               </label>
+              {courseId && (
+                <AssignToField
+                  courseId={courseId}
+                  value={newStudentIds}
+                  onChange={setNewStudentIds}
+                  disabled={busyId === CREATE_KEY}
+                />
+              )}
               <AttachmentPicker
                 files={newFiles}
                 onChange={setNewFiles}
@@ -1162,6 +1210,7 @@ export const ClassworkTab: React.FC<Props> = ({
                     <span className="assignment-preview-meta">
                       {item.deadline ? `Due ${formatDue(item.deadline)}` : 'No due date'} · {item.total_marks} points
                       {item.deadline && ` · ${isClosed ? 'Closed' : isPast ? `Closed ${formatRelative(item.deadline, clock)}` : formatRelative(item.deadline, clock)}`}
+                      {recipientsLabel(item)}
                     </span>
                     {canManage && hasSummaryOrRows && (
                       <span className="assignment-preview-meta">
@@ -1201,7 +1250,7 @@ export const ClassworkTab: React.FC<Props> = ({
                           {isClosed ? 'Closed' : isPast ? `closed ${formatRelative(item.deadline, clock)}` : formatRelative(item.deadline, clock)}
                           </span>
                         )}
-                        <span>{item.total_marks} points</span>
+                        <span>{item.total_marks} points{recipientsLabel(item)}</span>
                       </p>
                     </div>
                     {canManage && !readOnly && !isEditing && (
@@ -1334,6 +1383,14 @@ export const ClassworkTab: React.FC<Props> = ({
                               <option value="ARCHIVED">Archived</option>
                             </select>
                           </label>
+                          {courseId && (
+                            <AssignToField
+                              courseId={courseId}
+                              value={editStudentIds}
+                              onChange={setEditStudentIds}
+                              disabled={busyId === id}
+                            />
+                          )}
                           <AttachmentPicker
                             files={editFiles}
                             onChange={setEditFiles}
@@ -1559,7 +1616,9 @@ export const ClassworkTab: React.FC<Props> = ({
                       ) : !hasSummaryOrRows ? (
                         <p className="block-empty">Select “View submissions” to inspect student work.</p>
                       ) : totalStudents === 0 ? (
-                        <p className="block-empty">No students are enrolled yet.</p>
+                        <p className="block-empty">
+                          {item.student_ids ? 'The selected students have left this course.' : 'No students are enrolled yet.'}
+                        </p>
                       ) : (
                         <TurnInBar graded={graded} toGrade={toGrade} missing={missing} />
                       )}
@@ -1657,11 +1716,23 @@ export const ClassworkTab: React.FC<Props> = ({
                                       </button>
                                     )}
 
-                                    {submission.status === 'GRADED' && submission.feedback && (
-                                      <blockquote className="grade-feedback">{submission.feedback}</blockquote>
+                                    {submission.status === 'GRADED' && regradingId !== sid && (
+                                      <>
+                                        {submission.feedback && <blockquote className="grade-feedback">{submission.feedback}</blockquote>}
+                                        {!readOnly && (
+                                          <button
+                                            type="button"
+                                            className="btn btn-secondary btn-sm"
+                                            style={{ justifySelf: 'start' }}
+                                            onClick={() => startRegrade(submission)}
+                                          >
+                                            Change grade
+                                          </button>
+                                        )}
+                                      </>
                                     )}
 
-                                    {submission.status === 'SUBMITTED' && !readOnly && (
+                                    {(submission.status === 'SUBMITTED' || regradingId === sid) && !readOnly && (
                                       <div className="grade-form">
                                         {needsOverride && (
                                           <p className="inline-note is-negative">
@@ -1724,21 +1795,28 @@ export const ClassworkTab: React.FC<Props> = ({
                                               placeholder={`A note for ${name.split(' ')[0]}…`}
                                             />
                                           </label>
-                                          <button
-                                            className="btn btn-primary"
-                                            type="button"
-                                            disabled={
-                                              busyId === sid
-                                              || (needsOverride && (
-                                                !submission.legacy_override_available
-                                                || !overrideChecks[key]
-                                                || (overrideReasons[key] ?? '').trim().length < 10
-                                              ))
-                                            }
-                                            onClick={() => void handleGrade(submission, item.total_marks)}
-                                          >
-                                            {busyId === sid ? 'Saving…' : 'Save grade'}
-                                          </button>
+                                          <div className="composer-actions">
+                                            <button
+                                              className="btn btn-primary"
+                                              type="button"
+                                              disabled={
+                                                busyId === sid
+                                                || (needsOverride && (
+                                                  !submission.legacy_override_available
+                                                  || !overrideChecks[key]
+                                                  || (overrideReasons[key] ?? '').trim().length < 10
+                                                ))
+                                              }
+                                              onClick={() => void handleGrade(submission, item.total_marks)}
+                                            >
+                                              {busyId === sid ? 'Saving…' : 'Save grade'}
+                                            </button>
+                                            {regradingId === sid && (
+                                              <button className="btn btn-secondary" type="button" onClick={() => setRegradingId(null)}>
+                                                Cancel
+                                              </button>
+                                            )}
+                                          </div>
                                         </div>
                                       </div>
                                     )}

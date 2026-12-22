@@ -297,6 +297,9 @@ export interface BackendAssignment {
   deadline: string | null;
   total_marks: number;
   status?: 'DRAFT' | 'PUBLISHED' | 'CLOSED' | 'ARCHIVED';
+  /** Teachers only: null means everyone in the course. */
+  student_ids?: number[] | null;
+  weight?: number;
   attachments?: BackendAssignmentFile[];
   submission_summary?: AssignmentSubmissionSummary;
   submission?: {
@@ -787,6 +790,7 @@ class ApiClient {
       this.invalidateCache('/assignments');
       this.invalidateCache('/submissions');
       this.invalidateCache('/upcoming');
+      this.invalidateCache('/gradebook');
       return;
     }
     if (endpoint.includes('/streaming')) {
@@ -1428,6 +1432,7 @@ class ApiClient {
       deadline: string | null;
       total_marks: number;
       status?: 'DRAFT' | 'PUBLISHED';
+      student_ids?: number[] | null;
     }
   ): Promise<BackendAssignment> {
     const res = await this.request<{ data: BackendAssignment }>(
@@ -1445,6 +1450,7 @@ class ApiClient {
       deadline?: string | null;
       total_marks?: number;
       status?: 'DRAFT' | 'PUBLISHED' | 'CLOSED' | 'ARCHIVED';
+      student_ids?: number[] | null;
     }
   ): Promise<BackendAssignment> {
     const res = await this.request<{ data: BackendAssignment }>(
@@ -1452,6 +1458,16 @@ class ApiClient {
       { method: 'PATCH', body: JSON.stringify(payload) }
     );
     return res.data;
+  }
+
+  public async saveAssignmentWeights(
+    courseId: number,
+    items: Array<{ assignment_id: number; weight: number }>
+  ): Promise<void> {
+    await this.request(
+      `/api/v1/courses/${courseId}/assignment-weights`,
+      { method: 'PUT', body: JSON.stringify({ items }) }
+    );
   }
 
   public async deleteAssignment(assignmentId: number): Promise<void> {

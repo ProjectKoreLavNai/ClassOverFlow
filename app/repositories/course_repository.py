@@ -3,6 +3,8 @@ from __future__ import annotations
 from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.assignment_audience import assigned_to
+
 
 _COURSE_FIELDS = """
     c.course_id, c.teacher_id, c.course_name, c.course_code,
@@ -303,14 +305,20 @@ class CourseRepository:
         )
         return bool(result.scalar_one())
 
-    async def list_upcoming(self, course_id: int) -> list[dict]:
+    async def list_upcoming(self, course_id: int, student_id: int | None = None) -> list[dict]:
+        student_filter = f"AND {assigned_to(':student_id')} " if student_id is not None else ""
+        params = {"course_id": course_id}
+        if student_id is not None:
+            params["student_id"] = student_id
         result = await self.session.execute(
             text(
-                "SELECT assignment_id, title, deadline, total_marks "
-                "FROM public.assignments WHERE course_id = :course_id "
-                "AND deadline IS NOT NULL AND deadline >= NOW() "
-                "ORDER BY deadline, assignment_id LIMIT 10"
+                "SELECT a.assignment_id, a.title, a.deadline, a.total_marks "
+                "FROM public.assignments a WHERE a.course_id = :course_id "
+                "AND a.status = 'PUBLISHED' "
+                "AND a.deadline IS NOT NULL AND a.deadline >= NOW() "
+                f"{student_filter}"
+                "ORDER BY a.deadline, a.assignment_id LIMIT 10"
             ),
-            {"course_id": course_id},
+            params,
         )
         return [dict(row) for row in result.mappings().all()]
