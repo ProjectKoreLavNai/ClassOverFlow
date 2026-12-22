@@ -46,7 +46,9 @@ async def list_quiz_results(
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
     session = _service._require_database(session)
-    quiz = await _service._require_quiz_teacher(session, quiz_id, user)
+    quiz = await _service._require_quiz_teacher(
+        session, quiz_id, user, require_active=False
+    )
     if quiz["course_id"] != course_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Quiz not found")
     return {"data": await _service.list_results(quiz_id, user, session)}

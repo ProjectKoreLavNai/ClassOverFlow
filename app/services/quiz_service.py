@@ -1138,7 +1138,8 @@ class QuizService:
                     status_code=status.HTTP_409_CONFLICT,
                     detail="An attempt already exists for this quiz",
                 ) from exc
-            return await self.get_attempt(int(existing_attempt_id), user, session)
+            existing = await self.get_attempt(int(existing_attempt_id), user, session)
+            return {**existing, "existing_attempt": True}
         await QuizService._restore_user_context(session, user)
         return await self._attempt_response(session, dict(attempt), quiz, user)
 
@@ -1379,7 +1380,7 @@ class QuizService:
         )
         row = result.mappings().one_or_none()
         if row is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Course owner access required")
         if require_active:
             CourseService.require_course_active(dict(row))
         return dict(row)

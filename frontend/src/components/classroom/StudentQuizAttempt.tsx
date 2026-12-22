@@ -138,7 +138,8 @@ export const StudentQuizAttempt: React.FC<Props> = ({
         setError(errorMessage(finalizeError));
         try {
           const current = await api.getQuizAttempt(attemptId);
-          updateAttempt(current);
+          // Storing an unchanged in-progress attempt would re-trigger the expiry effect in a loop.
+          if (current.status !== 'IN_PROGRESS' || !attemptRef.current) updateAttempt(current);
           if (current.status !== 'IN_PROGRESS') {
             setError(null);
             notifyGradebookUpdated();
