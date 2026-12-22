@@ -123,8 +123,13 @@ async def send_email_verification(
         email_max_requests=3,
         ip_max_requests=8,
     )
+    if await EmailOtpService.registration_email_is_verified(str(payload.email), session):
+        return {"data": {"message": "Email is already verified."}}
+
     sent = await EmailOtpService.issue(str(payload.email), "registration", session)
     if not sent:
+        if await EmailOtpService.registration_email_is_verified(str(payload.email), session):
+            return {"data": {"message": "Email is already verified."}}
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Unable to send a verification code to that address. Check the email and try again.",

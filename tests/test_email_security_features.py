@@ -61,9 +61,39 @@ def test_registration_otp_is_single_use_and_marks_email_verified(monkeypatch):
     assert InMemoryStore.users["student@example.edu"]["email_verified"] is True
     assert InMemoryStore.users["student@example.edu"]["is_verified"] is True
     assert asyncio.run(AuthService.login(login_request))["token_type"] == "bearer"
-    with pytest.raises(HTTPException) as error:
-        asyncio.run(AuthService.verify_registration_email("student@example.edu", otp))
-    assert error.value.status_code == 400
+    assert asyncio.run(
+        AuthService.verify_registration_email("student@example.edu", "invalid")
+    )["message"] == "Email is already verified."
+
+
+def test_persistent_verified_email_returns_already_verified_without_consuming_otp(monkeypatch):
+    class VerifiedUserRepository:
+        def __init__(self, session):
+            pass
+
+        async def email_address_is_verified(self, email):
+            assert email == "student@example.edu"
+            return True
+
+    async def fail_if_otp_is_checked(*args, **kwargs):
+        raise AssertionError("A verified account should not consume an OTP")
+
+    monkeypatch.setattr("app.services.auth_service.UserRepository", VerifiedUserRepository)
+    monkeypatch.setattr(
+        EmailOtpService,
+        "verify_registration",
+        staticmethod(fail_if_otp_is_checked),
+    )
+
+    result = asyncio.run(
+        AuthService.verify_registration_email(
+            " Student@Example.edu ",
+            "invalid",
+            object(),
+        )
+    )
+
+    assert result["message"] == "Email is already verified."
 
 
 def test_registration_starts_with_both_verification_flags_false():

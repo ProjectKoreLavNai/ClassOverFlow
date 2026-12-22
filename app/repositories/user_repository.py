@@ -49,6 +49,13 @@ class UserRepository:
         )
         return bool(result.scalar_one())
 
+    async def email_address_is_verified(self, email: str) -> bool:
+        result = await self.session.execute(
+            text("SELECT public.app_email_address_is_verified(:email)"),
+            {"email": email},
+        )
+        return bool(result.scalar_one())
+
     async def email_verification_for_user(self, user_id: int) -> dict | None:
         result = await self.session.execute(
             text("SELECT * FROM public.app_email_verification_for_user(:user_id)"),

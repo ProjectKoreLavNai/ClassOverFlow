@@ -21,6 +21,17 @@ logger = logging.getLogger(__name__)
 
 class EmailOtpService:
     @staticmethod
+    async def registration_email_is_verified(
+        email: str,
+        session: AsyncSession | None,
+    ) -> bool:
+        clean_email = email.strip().casefold()
+        if session is not None:
+            return await UserRepository(session).email_address_is_verified(clean_email)
+        user = InMemoryStore.users.get(clean_email)
+        return bool(user and user.get("email_verified", True))
+
+    @staticmethod
     def _digest(email: str, purpose: str, otp: str) -> str:
         message = f"{purpose}:{email.casefold()}:{otp}".encode("utf-8")
         return hmac.new(settings.jwt_secret_key.encode("utf-8"), message, hashlib.sha256).hexdigest()

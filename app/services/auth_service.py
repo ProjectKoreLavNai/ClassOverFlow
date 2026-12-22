@@ -398,7 +398,11 @@ class AuthService:
         otp: str,
         session: AsyncSession | None = None,
     ) -> dict:
-        verified = await EmailOtpService.verify_registration(email, otp, session)
+        clean_email = str(email).strip().casefold()
+        if await EmailOtpService.registration_email_is_verified(clean_email, session):
+            return {"message": "Email is already verified."}
+
+        verified = await EmailOtpService.verify_registration(clean_email, otp, session)
         if not verified:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,

@@ -70,9 +70,9 @@ def test_u19_registration_otp_verifies_once_and_rejects_replay(monkeypatch):
     account = InMemoryStore.users["student@example.edu"]
     assert account["email_verified"] is True
     assert account["is_verified"] is True
-    with pytest.raises(HTTPException) as error:
-        asyncio.run(AuthService.verify_registration_email("student@example.edu", "123456"))
-    assert error.value.status_code == 400
+    assert asyncio.run(
+        AuthService.verify_registration_email("student@example.edu", "123456")
+    )["message"] == "Email is already verified."
 
 
 def test_u19_wrong_and_expired_registration_codes_fail(monkeypatch):

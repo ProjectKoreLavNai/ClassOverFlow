@@ -200,6 +200,7 @@ async def check_database_connection() -> None:
                 "AND to_regprocedure('public.current_app_user_role()') IS NOT NULL "
                 "AND to_regclass('public.token_revocations') IS NOT NULL "
                 "AND to_regprocedure('public.app_email_is_verified(text)') IS NOT NULL "
+                "AND to_regprocedure('public.app_email_address_is_verified(text)') IS NOT NULL "
                 "AND to_regprocedure('public.app_email_verification_for_user(integer)') IS NOT NULL "
                 "AND to_regprocedure('public.app_issue_email_challenge(text,text,text)') IS NOT NULL "
                 "AND to_regprocedure('public.app_consume_email_challenge(text,text,text)') IS NOT NULL "
