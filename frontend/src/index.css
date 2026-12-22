@@ -1523,7 +1523,7 @@ input, select, textarea {
   color: var(--muted);
 }
 
-.assignment-detail-modal {
+.modal.assignment-detail-modal {
   max-width: 940px;
 }
 
@@ -3340,6 +3340,7 @@ input, select, textarea {
   position: absolute;
   top: 14px;
   right: 14px;
+  z-index: 1;
 }
 
 .modal-title {

@@ -105,7 +105,7 @@ class AnnouncementService:
                 reference_id=announcement.get("announcement_id"),
                 title=announcement["title"],
                 content=announcement["content"],
-                author_name=author.get("email", "Instructor"),
+                author_name=announcement.get("author_name") or author.get("email", "Instructor"),
                 triggered_by_user=author.get("user_id"),
             )
             await StreamingService.stream_course_event(event, author=author, session=session)

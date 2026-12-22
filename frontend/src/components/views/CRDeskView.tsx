@@ -232,7 +232,7 @@ export const CRDeskView: React.FC = () => {
         <section className="panel" aria-labelledby="broadcast-title">
           <h2 id="broadcast-title" className="panel-title" style={{ marginBottom: '4px' }}>Notice broadcast</h2>
           <p className="panel-desc" style={{ marginTop: 0 }}>
-            Posts a notice to the selected course Stream and streams it to enrolled students who have enabled Discord or Telegram alerts.
+            Posts a notice to the selected course Stream and streams it to enrolled students who have enabled Discord, Telegram or email alerts.
           </p>
 
           {coursesError && (
@@ -307,7 +307,7 @@ export const CRDeskView: React.FC = () => {
                   name="broadcast-message"
                   value={broadcastMsg}
                   onChange={(event) => setBroadcastMsg(event.target.value)}
-                  placeholder="Write the notice to post to the course Stream and stream to your classmates' Discord and Telegram alerts…"
+                  placeholder="Write the notice to post to the course Stream and stream to your classmates' Discord, Telegram and email alerts…"
                   rows={4}
                   maxLength={2000}
                   disabled={isSending}

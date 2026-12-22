@@ -643,7 +643,10 @@ class CourseService:
                 detail="Persistent upcoming coursework storage is unavailable",
             )
 
-        return await CourseRepository(session).list_upcoming(course_id)
+        return await CourseRepository(session).list_upcoming(
+            course_id,
+            student_id=user["user_id"] if user["role"] == "student" else None,
+        )
 
     @staticmethod
     async def require_course_access(

@@ -46,10 +46,13 @@ logger = logging.getLogger(__name__)
 PLATFORM_CATALOG: list[dict] = [
     {"platform_name": "DISCORD", "label": "Discord", "supported": True, "coming_soon": False},
     {"platform_name": "TELEGRAM", "label": "Telegram", "supported": True, "coming_soon": False},
+    {"platform_name": "EMAIL", "label": "Email", "supported": True, "coming_soon": False},
     {"platform_name": "WHATSAPP", "label": "WhatsApp", "supported": False, "coming_soon": True},
     {"platform_name": "MESSENGER", "label": "Messenger", "supported": False, "coming_soon": True},
 ]
 _PLATFORM_META = {item["platform_name"]: item for item in PLATFORM_CATALOG}
+# Assignments, quizzes and polls stay off email to save the daily email allowance.
+_EMAIL_EVENT_TYPES = {"ANNOUNCEMENT", "DEADLINE_ALERT", "SCHEDULE_UPDATE"}
 
 # In-memory fallback stores when STORAGE_BACKEND=memory
 _MEMORY_USER_PLATFORMS: dict[tuple[int, str], dict] = {}
@@ -162,6 +165,13 @@ class NotificationDispatcher:
         rls_user_role: str | None = None,
     ) -> None:
         final_statuses: list[dict] = []
+        emails = [target for target in targets if target.platform_name == "EMAIL"]
+        if emails:
+            # One request for the whole class keeps clear of the email provider's rate limit.
+            targets = [target for target in targets if target.platform_name != "EMAIL"]
+            targets.append(
+                DispatchTarget(None, "EMAIL", ",".join(target.destination_url for target in emails))
+            )
         tasks = [
             self.dispatch_single(
                 target,
@@ -174,7 +184,17 @@ class NotificationDispatcher:
             if target.platform_name in payloads_by_platform
         ]
         if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            if emails:
+                final_statuses.extend(
+                    {
+                        "notification_id": target.notification_id,
+                        "status": "SENT" if results[-1] is True else "FAILED",
+                        "retry_count": 0,
+                    }
+                    for target in emails
+                    if target.notification_id is not None
+                )
         # Previously every recipient opened its own database session to record "SENT", so a
         # course with 60 subscribers grabbed up to 60 pooled connections at once (pool max is
         # 20) and other users' requests queued behind them. Now: one session, one statement.
@@ -257,10 +277,13 @@ class StreamingService:
         return user_id
 
     @staticmethod
-    def _validate_platform_name(platform_name: str, *, require_active: bool = False) -> str:
+    def _validate_platform_name(
+        platform_name: str, *, require_active: bool = False, allow_email: bool = False
+    ) -> str:
+        """Email uses the account's own address, so it is not a platform students connect."""
         upper = platform_name.strip().upper()
         meta = _PLATFORM_META.get(upper)
-        if meta is None:
+        if meta is None or (upper == "EMAIL" and not allow_email):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Unknown platform '{platform_name}'",
@@ -287,6 +310,8 @@ class StreamingService:
 
         results: list[PlatformStatusResponse] = []
         for meta in PLATFORM_CATALOG:
+            if meta["platform_name"] == "EMAIL":
+                continue
             row = by_name.get(meta["platform_name"])
             results.append(
                 PlatformStatusResponse(
@@ -538,7 +563,8 @@ class StreamingService:
                 label=meta["label"],
                 supported=meta["supported"],
                 coming_soon=meta["coming_soon"],
-                is_connected=connected_map.get(meta["platform_name"], False),
+                is_connected=meta["platform_name"] == "EMAIL"
+                or connected_map.get(meta["platform_name"], False),
                 is_enabled=pref_map.get(meta["platform_name"], False),
             )
             for meta in PLATFORM_CATALOG
@@ -555,10 +581,19 @@ class StreamingService:
         await CourseService.require_course_access(
             course_id, user, session, for_write=True
         )
-        upper = StreamingService._validate_platform_name(payload.platform_name, require_active=True)
+        upper = StreamingService._validate_platform_name(
+            payload.platform_name, require_active=True, allow_email=True
+        )
 
         if session is not None:
             repo = StreamingRepository(session)
+            if upper == "EMAIL" and payload.is_enabled:
+                await repo.upsert_user_platform(
+                    student_id=student_id,
+                    platform_name=upper,
+                    destination_id=user["email"],
+                    is_enabled=True,
+                )
             platform_row = await repo.get_user_platform(student_id, upper)
             if payload.is_enabled and (platform_row is None or not platform_row["is_enabled"]):
                 label = _PLATFORM_META[upper]["label"]
@@ -575,6 +610,12 @@ class StreamingService:
             await session.commit()
             is_connected = platform_row is not None and bool(platform_row["is_enabled"])
         else:
+            if upper == "EMAIL" and payload.is_enabled:
+                _MEMORY_USER_PLATFORMS[(student_id, upper)] = {
+                    "platform_name": upper,
+                    "destination_id": user["email"],
+                    "is_enabled": True,
+                }
             platform_row = _MEMORY_USER_PLATFORMS.get((student_id, upper))
             if payload.is_enabled and (platform_row is None or not platform_row["is_enabled"]):
                 label = _PLATFORM_META[upper]["label"]
@@ -591,7 +632,7 @@ class StreamingService:
             label=meta["label"],
             supported=meta["supported"],
             coming_soon=meta["coming_soon"],
-            is_connected=is_connected,
+            is_connected=upper == "EMAIL" or is_connected,
             is_enabled=payload.is_enabled,
         )
 
@@ -693,7 +734,7 @@ class StreamingService:
         else:
             detail = (
                 f"Posted to the {course_code} Stream. "
-                "No enrolled students currently have Discord or Telegram streaming enabled "
+                "No enrolled students currently have Discord, Telegram or email alerts enabled "
                 f"for {course_code}."
             )
 
@@ -714,13 +755,18 @@ class StreamingService:
         author: dict,
         session: AsyncSession | None = None,
         dispatcher: NotificationDispatcher | None = None,
+        student_ids: set[int] | None = None,
     ) -> int:
-        """Enqueue and asynchronously dispatch an announcement, assignment, quiz, or CR notice event."""
+        """Enqueue and asynchronously dispatch an announcement, assignment, quiz, or CR notice event.
+
+        ``student_ids`` limits delivery to those students; None reaches the whole course.
+        """
         count, _ = await StreamingService._stream_course_event_with_summary(
             event,
             author=author,
             session=session,
             dispatcher=dispatcher,
+            student_ids=student_ids,
         )
         return count
 
@@ -731,6 +777,7 @@ class StreamingService:
         author: dict,
         session: AsyncSession | None = None,
         dispatcher: NotificationDispatcher | None = None,
+        student_ids: set[int] | None = None,
     ) -> tuple[int, list[str]]:
         active_dispatcher = dispatcher or get_notification_dispatcher()
         targets: list[DispatchTarget] = []
@@ -742,8 +789,12 @@ class StreamingService:
             raw_targets = await repo.list_course_streaming_targets(event.course_id)
             pending: list[tuple[str, str, str]] = []  # (platform, encrypted destination, plaintext)
             for row in raw_targets:
+                if student_ids is not None and row["student_id"] not in student_ids:
+                    continue
                 pname = row["platform_name"].upper()
                 if not _PLATFORM_META.get(pname, {}).get("supported"):
+                    continue
+                if pname == "EMAIL" and event.event_type not in _EMAIL_EVENT_TYPES:
                     continue
                 try:
                     plaintext_url = decrypt_destination(row["destination_id"])
@@ -796,6 +847,10 @@ class StreamingService:
         else:
             for (cid, sid, pname), pref_enabled in _MEMORY_COURSE_PREFS.items():
                 if cid != event.course_id or not pref_enabled:
+                    continue
+                if student_ids is not None and sid not in student_ids:
+                    continue
+                if pname == "EMAIL" and event.event_type not in _EMAIL_EVENT_TYPES:
                     continue
                 platform_row = _MEMORY_USER_PLATFORMS.get((sid, pname))
                 if not platform_row or not platform_row.get("is_enabled"):

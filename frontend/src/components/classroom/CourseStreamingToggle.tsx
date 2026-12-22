@@ -62,7 +62,8 @@ export const CourseStreamingToggle: React.FC<Props> = ({ courseId }) => {
         Stream alerts
       </h2>
       <p className="muted" style={{ fontSize: '0.8rem', margin: '0 0 10px' }}>
-        Get course announcements, published assignments, and MCQ quizzes in your personal app.
+        Get course announcements, published assignments, and MCQ quizzes in your personal app. Email
+        sends announcements and class notices to your account's address.
       </p>
 
       {error && <p className="notice notice-negative" role="alert" style={{ marginBottom: '8px' }}>{error}</p>}

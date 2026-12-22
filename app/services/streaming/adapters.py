@@ -4,9 +4,11 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 import httpx
+from fastapi import HTTPException
 
 from app.config import settings
 from app.core.http_clients import streaming_http
+from app.services.email_otp_service import EmailOtpService
 
 
 @dataclass(frozen=True)
@@ -157,6 +159,36 @@ class TelegramBotAdapter(NotificationAdapter):
         return None
 
 
+class EmailAdapter(NotificationAdapter):
+    """Sends one separate email to each address in a comma-separated destination."""
+
+    platform_name = "EMAIL"
+
+    async def send(self, destination: str, payload: dict) -> DeliveryResult:
+        try:
+            await EmailOtpService.send_batch(
+                [(email, payload["subject"], payload["html"]) for email in destination.split(",")]
+            )
+        except HTTPException as exc:
+            return DeliveryResult(success=False, error=str(exc.detail), retryable=False)
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            return DeliveryResult(
+                success=False,
+                status_code=code,
+                error=f"Brevo returned HTTP {code}",
+                retryable=code == 429 or code >= 500,
+            )
+        except httpx.HTTPError as exc:
+            # After any other failure Brevo may already have the emails; retrying could send them twice.
+            return DeliveryResult(
+                success=False,
+                error=f"Brevo HTTP error: {type(exc).__name__}",
+                retryable=isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)),
+            )
+        return DeliveryResult(success=True, retryable=False)
+
+
 class UnsupportedPlatformAdapter(NotificationAdapter):
     """Placeholder adapter for upcoming platforms (WhatsApp, Messenger)."""
 
@@ -175,6 +207,7 @@ def build_default_adapters() -> dict[str, NotificationAdapter]:
     return {
         "DISCORD": DiscordWebhookAdapter(),
         "TELEGRAM": TelegramBotAdapter(),
+        "EMAIL": EmailAdapter(),
         "WHATSAPP": UnsupportedPlatformAdapter("WHATSAPP"),
         "MESSENGER": UnsupportedPlatformAdapter("MESSENGER"),
     }

@@ -161,6 +161,18 @@ async def check_database_connection() -> None:
                 "app/db/migrations/031_lecture_plan_drafts.sql"
             )
 
+        assignment_recipient_schema = await connection.execute(
+            text(
+                "SELECT to_regclass('public.assignment_recipients') IS NOT NULL "
+                "AND to_regprocedure('public.sync_assignment_mark_for_student(integer,integer,integer,boolean)') IS NOT NULL"
+            )
+        )
+        if not assignment_recipient_schema.scalar_one():
+            raise RuntimeError(
+                "Assignment recipients and weights migration 036 is missing; apply "
+                "app/db/migrations/036_assignment_recipients_and_weights.sql"
+            )
+
         result = await connection.execute(
             text(
                 "SELECT "

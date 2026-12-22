@@ -26,6 +26,7 @@ from pypdf import PdfReader
 from app.core.background import spawn_background
 from app.config import settings
 from app.db.connection import AsyncSessionLocal
+from app.services.assignment_audience import AssignmentAudience, assigned_to
 from app.services.course_service import CourseService
 from app.services.supabase_storage import ASSIGNMENT_STORAGE_BUCKET, SupabaseStorage
 from app.services.storage import StorageService
@@ -101,7 +102,8 @@ class GradedSubmissionState:
         raise ValueError("A graded submission cannot be returned")
 
     def grade(self) -> None:
-        raise ValueError("This submission is already graded")
+        # A teacher may correct a grade; every grade stays in the submission history.
+        return None
 
 
 ASSIGNMENT_SUBMISSION_STATES = {
@@ -311,7 +313,7 @@ class AssignmentService:
                     "(course_id, title, description, deadline, total_marks, status, created_by) "
                     "VALUES (:course_id, :title, :description, :deadline, :total_marks, :status, :created_by) "
                     "RETURNING assignment_id, course_id, title, description, deadline, total_marks, "
-                    "status, created_at, edited_at"
+                    "status, created_at, edited_at, audience, weight"
                 ),
                 {
                     "course_id": course_id,
@@ -323,12 +325,22 @@ class AssignmentService:
                     "created_by": user["user_id"],
                 },
             )
-            row = result.mappings().one()
+            row = dict(result.mappings().one())
+            recipients = None
+            if payload.student_ids is not None:
+                recipients = set(payload.student_ids)
+                await AssignmentAudience.replace(
+                    session, row["assignment_id"], course_id, recipients
+                )
+                row["audience"] = "SELECTED"
+            serialized = AssignmentService.serialize_assignment(row, None)
+            await AssignmentAudience.attach([serialized], session)
             await session.commit()
-            serialized = AssignmentService.serialize_assignment(dict(row), None)
             if row["status"] == "PUBLISHED":
                 spawn_background(
-                    AssignmentService._stream_published_assignment_background(dict(row), dict(user))
+                    AssignmentService._stream_published_assignment_background(
+                        row, dict(user), recipients
+                    )
                 )
             return serialized
         except IntegrityError as exc:
@@ -355,6 +367,8 @@ class AssignmentService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found")
         await AssignmentService.require_course_teacher(row["course_id"], user, session)
         values = payload.model_dump(exclude_unset=True)
+        change_recipients = "student_ids" in values
+        student_ids = values.pop("student_ids", None)
         created_at_update = ""
         if values.get("status") == "PUBLISHED" and row["status"] != "PUBLISHED":
             created_at_update = ", created_at = clock_timestamp()"
@@ -387,25 +401,53 @@ class AssignmentService:
                     detail="Total marks cannot be lower than a grade already awarded",
                 )
             values["total_marks"] = total_marks
-        if not values:
-            return AssignmentService.serialize_assignment(dict(row))
-        assignments = ", ".join(f"{key} = :{key}" for key in values)
-        assignments += created_at_update
+        added_students: set[int] = set()
+        if change_recipients:
+            added_students = await AssignmentAudience.replace(
+                session, assignment_id, row["course_id"], student_ids
+            )
+        elif not values:
+            serialized = AssignmentService.serialize_assignment(dict(row))
+            await AssignmentAudience.attach([serialized], session)
+            return serialized
+        assignments = "".join(f"{key} = :{key}, " for key in values)
         updated = await session.execute(
             text(
-                f"UPDATE public.assignments SET {assignments}, edited_at = NOW() "
+                f"UPDATE public.assignments SET {assignments}edited_at = NOW(){created_at_update} "
                 "WHERE assignment_id = :assignment_id "
                 "RETURNING *"
             ),
             {**values, "assignment_id": assignment_id},
         )
         saved = updated.mappings().one()
-        await session.commit()
+        serialized = AssignmentService.serialize_assignment(dict(saved))
+        await AssignmentAudience.attach([serialized], session)
+        already_announced = True
         if row["status"] != "PUBLISHED" and saved["status"] == "PUBLISHED":
-            spawn_background(
-                AssignmentService._stream_published_assignment_background(dict(saved), dict(user))
+            announced = await session.execute(
+                text(
+                    "SELECT EXISTS (SELECT 1 FROM public.notification_queue "
+                    "WHERE event_type = 'ASSIGNMENT_PUBLISHED' AND reference_id = :assignment_id)"
+                ),
+                {"assignment_id": assignment_id},
             )
-        return AssignmentService.serialize_assignment(dict(saved))
+            already_announced = announced.scalar_one()
+        await session.commit()
+        if saved["status"] == "PUBLISHED":
+            # The first announcement reaches every recipient; reopening is not a new
+            # assignment, so after that only students who were just added hear about it.
+            recipients = added_students
+            if not already_announced:
+                recipients = (
+                    None if serialized["student_ids"] is None else set(serialized["student_ids"])
+                )
+            if recipients is None or recipients:
+                spawn_background(
+                    AssignmentService._stream_published_assignment_background(
+                        dict(saved), dict(user), recipients
+                    )
+                )
+        return serialized
 
     @staticmethod
     async def delete_assignment(
@@ -470,7 +512,11 @@ class AssignmentService:
                 ) from exc
 
     @staticmethod
-    async def _stream_published_assignment_background(assignment: dict, author: dict) -> None:
+    async def _stream_published_assignment_background(
+        assignment: dict,
+        author: dict,
+        student_ids: set[int] | None = None,
+    ) -> None:
         try:
             async with AsyncSessionLocal() as bg_session:
                 user_id = author.get("user_id")
@@ -483,7 +529,9 @@ class AssignmentService:
                         ),
                         {"uid": str(user_id), "role": str(role).upper()},
                     )
-                await AssignmentService._stream_published_assignment(assignment, author, bg_session)
+                await AssignmentService._stream_published_assignment(
+                    assignment, author, bg_session, student_ids
+                )
         except Exception as exc:
             logger.warning(
                 "Background streaming failed for assignment %s: %s",
@@ -496,6 +544,7 @@ class AssignmentService:
         assignment: dict,
         author: dict,
         session: AsyncSession,
+        student_ids: set[int] | None = None,
     ) -> None:
         try:
             from app.repositories.streaming_repository import StreamingRepository
@@ -519,7 +568,9 @@ class AssignmentService:
                 deadline=assignment.get("deadline"),
                 total_marks=str(assignment.get("total_marks")) if assignment.get("total_marks") is not None else None,
             )
-            await StreamingService.stream_course_event(event, author=author, session=session)
+            await StreamingService.stream_course_event(
+                event, author=author, session=session, student_ids=student_ids
+            )
         except Exception as exc:
             logger.warning("Failed to stream assignment %s: %s", assignment.get("assignment_id"), exc)
 
@@ -571,6 +622,7 @@ class AssignmentService:
                     ") s ON TRUE "
                     "WHERE a.course_id = :course_id "
                     "AND (a.status = 'PUBLISHED' OR a.status = 'CLOSED') "
+                    f"AND {assigned_to(':student_id')} "
                     f"ORDER BY a.created_at DESC, a.assignment_id DESC{pagination_sql}"
                 ),
                 {"course_id": course_id, "student_id": user["user_id"], **page_params},
@@ -601,14 +653,12 @@ class AssignmentService:
         assignments = await AssignmentService.attach_assignment_resources(assignments, session)
 
         if user["role"] == "teacher" and assignments:
+            await AssignmentAudience.attach(assignments, session)
             assignment_ids = [item["assignment_id"] for item in assignments]
             summary_result = await session.execute(
                 text(
                     "WITH enrolled AS ("
                     "  SELECT student_id FROM public.enrollments WHERE course_id = :course_id"
-                    "), "
-                    "enrolled_count AS ("
-                    "  SELECT COUNT(*)::int AS total_students FROM enrolled"
                     "), "
                     "latest AS ("
                     "  SELECT DISTINCT ON (s.assignment_id, s.student_id) "
@@ -618,14 +668,15 @@ class AssignmentService:
                     "  WHERE s.assignment_id IN :assignment_ids "
                     "  ORDER BY s.assignment_id, s.student_id, s.attempt_number DESC, s.submission_id DESC"
                     ") "
-                    "SELECT a.assignment_id, ec.total_students, "
+                    "SELECT a.assignment_id, COUNT(e.student_id)::int AS total_students, "
                     "       COALESCE(COUNT(l.student_id) FILTER (WHERE l.status = 'SUBMITTED'), 0)::int AS submitted, "
                     "       COALESCE(COUNT(l.student_id) FILTER (WHERE l.status = 'GRADED'), 0)::int AS graded "
                     "FROM public.assignments a "
-                    "CROSS JOIN enrolled_count ec "
+                    f"LEFT JOIN enrolled e ON {assigned_to('e.student_id')} "
                     "LEFT JOIN latest l ON l.assignment_id = a.assignment_id "
+                    "AND l.student_id = e.student_id "
                     "WHERE a.assignment_id IN :assignment_ids "
-                    "GROUP BY a.assignment_id, ec.total_students"
+                    "GROUP BY a.assignment_id"
                 ).bindparams(bindparam("assignment_ids", expanding=True)),
                 {"course_id": course_id, "assignment_ids": assignment_ids},
             )
@@ -683,6 +734,7 @@ class AssignmentService:
                 "    ORDER BY s.attempt_number DESC, s.submission_id DESC LIMIT 1"
                 "  ) s ON TRUE "
                 "  WHERE e.student_id = :student_id AND a.status IN ('PUBLISHED', 'CLOSED') "
+                f"    AND {assigned_to(':student_id')} "
                 "  UNION ALL "
                 "  SELECT 'QUIZ'::text AS item_type, NULL::integer AS assignment_id, q.quiz_id, "
                 "         q.course_id, c.course_code, c.course_name, q.title, q.end_time AS deadline, "
@@ -721,6 +773,8 @@ class AssignmentService:
         data["attachments"] = []
         data["total_marks"] = float(data["total_marks"]) if data.get("total_marks") is not None else None
         data["marks_obtained"] = float(data["marks_obtained"]) if data.get("marks_obtained") is not None else None
+        if data.get("weight") is not None:
+            data["weight"] = float(data["weight"])
         if detail_row is not None:
             digest = str(detail_row["sha256_hash"]).strip() if detail_row.get("sha256_hash") else None
             submission_status = detail_row.get("submission_status")
@@ -825,7 +879,7 @@ class AssignmentService:
                 )
             )
             submission["legacy_override_available"] = bool(
-                submission["status"] == "SUBMITTED"
+                submission["status"] in ("SUBMITTED", "GRADED")
                 and submission.get("wax_seal_token") is None
             )
         return submissions
@@ -1132,6 +1186,14 @@ class AssignmentService:
         return item["content"], item["page_count"], item["processing_time"]
 
     @staticmethod
+    def _require_assigned(is_assigned: bool | None) -> None:
+        """None: not enrolled. False: enrolled, but the assignment is for other students."""
+        if is_assigned is None:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Course enrollment required")
+        if not is_assigned:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found")
+
+    @staticmethod
     async def assert_submission_access(
         assignment_id: int,
         user: dict,
@@ -1157,13 +1219,14 @@ class AssignmentService:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment is not accepting submissions")
         enrollment = await session.execute(
             text(
-                "SELECT 1 FROM public.enrollments "
-                "WHERE course_id = :course_id AND student_id = :student_id"
+                f"SELECT {assigned_to('e.student_id')} "
+                "FROM public.enrollments e "
+                "JOIN public.assignments a ON a.course_id = e.course_id "
+                "WHERE a.assignment_id = :assignment_id AND e.student_id = :student_id"
             ),
-            {"course_id": assignment_row["course_id"], "student_id": user["user_id"]},
+            {"assignment_id": assignment_id, "student_id": user["user_id"]},
         )
-        if enrollment.scalar_one_or_none() is None:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Course enrollment required")
+        AssignmentService._require_assigned(enrollment.scalar_one_or_none())
         deadline = assignment_row["deadline"]
         if deadline is not None and assignment_row["db_now"] > deadline:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Assignment deadline has passed")
@@ -1211,13 +1274,15 @@ class AssignmentService:
 
             enrollment = await session.execute(
                 text(
-                    "SELECT 1 FROM public.enrollments "
-                    "WHERE course_id = :course_id AND student_id = :student_id FOR SHARE"
+                    f"SELECT {assigned_to('e.student_id')} "
+                    "FROM public.enrollments e "
+                    "JOIN public.assignments a ON a.course_id = e.course_id "
+                    "WHERE a.assignment_id = :assignment_id AND e.student_id = :student_id "
+                    "FOR SHARE OF e"
                 ),
-                {"course_id": current_assignment["course_id"], "student_id": user["user_id"]},
+                {"assignment_id": assignment_id, "student_id": user["user_id"]},
             )
-            if enrollment.scalar_one_or_none() is None:
-                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Course enrollment required")
+            AssignmentService._require_assigned(enrollment.scalar_one_or_none())
 
             await session.execute(
                 text("SELECT pg_advisory_xact_lock(:assignment_id, :student_id)"),
@@ -1244,8 +1309,12 @@ class AssignmentService:
                 )
                 submission_id = submission_insert.scalar_one()
             else:
-                state = get_submission_state(submission_row["status"])
-                state.upload(deadline=deadline, current_time=current_assignment["db_now"])
+                try:
+                    get_submission_state(submission_row["status"]).upload(
+                        deadline, current_assignment["db_now"]
+                    )
+                except ValueError as exc:
+                    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
                 submission_id = submission_row["submission_id"]
 
             existing_files = await session.execute(
@@ -1479,19 +1548,22 @@ class AssignmentService:
         AssignmentService._require_database(session)
         result = await session.execute(
             text(
-                "SELECT a.course_id, a.status, f.file_id, f.file_name, f.storage_bucket, "
+                f"SELECT {assigned_to(':user_id')} AS is_assigned, "
+                "a.course_id, a.status, f.file_id, f.file_name, f.storage_bucket, "
                 "f.storage_url, f.mime_type, f.file_size, f.sha256_hash "
                 "FROM public.assignments a JOIN public.files f ON f.assignment_id = a.assignment_id "
                 "WHERE a.assignment_id = :assignment_id AND f.file_id = :file_id "
                 "AND f.category = 'Assignment_attachment'"
             ),
-            {"assignment_id": assignment_id, "file_id": file_id},
+            {"assignment_id": assignment_id, "file_id": file_id, "user_id": user["user_id"]},
         )
         file_row = result.mappings().one_or_none()
         if file_row is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment attachment not found")
         await AssignmentService.require_course_access(file_row["course_id"], user, session)
-        if user["role"] == "student" and file_row["status"] not in {"PUBLISHED", "CLOSED"}:
+        if user["role"] == "student" and (
+            file_row["status"] not in {"PUBLISHED", "CLOSED"} or not file_row["is_assigned"]
+        ):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment attachment not found")
         file_content = await AssignmentService.read_private_file(dict(file_row))
         stored_hash = str(file_row["sha256_hash"]).strip() if file_row["sha256_hash"] else None
@@ -1648,8 +1720,10 @@ class AssignmentService:
         row = result.mappings().first()
         if row is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Submission not found")
-        state = get_submission_state(row["status"])
-        state.submit(deadline=deadline, current_time=assignment_row["db_now"])
+        try:
+            get_submission_state(row["status"]).submit(deadline, assignment_row["db_now"])
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
         files_result = await session.execute(
             text(
@@ -1842,6 +1916,7 @@ class AssignmentService:
                 "st.full_name, st.username, COALESCE(s.status, 'UNSUBMITTED') AS status, "
                 "s.submitted_at, s.wax_seal_token, s.marks_obtained, s.feedback "
                 "FROM public.enrollments e "
+                "JOIN public.assignments a ON a.assignment_id = :assignment_id "
                 "JOIN public.students st ON st.student_id = e.student_id "
                 "LEFT JOIN LATERAL ("
                 "SELECT s.submission_id, s.status, s.submitted_at, s.wax_seal_token, "
@@ -1850,7 +1925,7 @@ class AssignmentService:
                 "WHERE s.assignment_id = :assignment_id AND s.student_id = e.student_id "
                 "ORDER BY s.attempt_number DESC, s.submission_id DESC LIMIT 1"
                 ") s ON TRUE "
-                "WHERE e.course_id = :course_id "
+                f"WHERE e.course_id = :course_id AND {assigned_to('e.student_id')} "
                 "ORDER BY st.full_name, e.student_id"
             ),
             {"assignment_id": assignment_id, "course_id": row["course_id"]},
@@ -1946,8 +2021,9 @@ class AssignmentService:
                 grade_result = await session.execute(
                     text(
                         "UPDATE public.submissions SET status = 'GRADED', "
-                        "marks_obtained = :marks_obtained, feedback = :feedback "
-                        "WHERE submission_id = :submission_id AND status = 'SUBMITTED' "
+                        "marks_obtained = :marks_obtained, "
+                        "feedback = CASE WHEN :keep_feedback THEN feedback ELSE :feedback END "
+                        "WHERE submission_id = :submission_id AND status IN ('SUBMITTED', 'GRADED') "
                         "RETURNING submission_id, status, submitted_at, wax_seal_token, "
                         "marks_obtained, feedback"
                     ),
@@ -1955,12 +2031,13 @@ class AssignmentService:
                         "submission_id": submission_id,
                         "marks_obtained": marks_obtained,
                         "feedback": payload.feedback,
+                        "keep_feedback": "feedback" not in payload.model_fields_set,
                     },
                 )
                 graded = grade_result.mappings().one_or_none()
                 if graded is None:
                     await session.rollback()
-                    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Submission was already graded")
+                    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Submission is no longer turned in")
                 if legacy_override_used:
                     await session.execute(
                         text(
@@ -2228,15 +2305,24 @@ class AssignmentService:
         AssignmentService._require_database(session)
         result = await session.execute(
             text(
-                "SELECT a.* FROM public.assignments a WHERE a.assignment_id = :assignment_id"
+                f"SELECT a.*, {assigned_to(':user_id')} AS is_assigned "
+                "FROM public.assignments a WHERE a.assignment_id = :assignment_id"
             ),
-            {"assignment_id": assignment_id},
+            {"assignment_id": assignment_id, "user_id": user["user_id"]},
         )
-        row = result.mappings().one_or_none()
-        if row is None:
+        found = result.mappings().one_or_none()
+        if found is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found")
+        row = dict(found)
+        is_assigned = row.pop("is_assigned")
         await AssignmentService.require_course_access(row["course_id"], user, session)
-        data = AssignmentService.serialize_assignment(dict(row))
+        if user["role"] == "student" and (
+            row["status"] not in {"PUBLISHED", "CLOSED"} or not is_assigned
+        ):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Assignment not found")
+        data = AssignmentService.serialize_assignment(row)
+        if user["role"] == "teacher":
+            await AssignmentAudience.attach([data], session)
         if user["role"] == "student":
             own = await session.execute(
                 text(

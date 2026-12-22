@@ -91,7 +91,7 @@ def test_assignment_draft_publication_refreshes_created_at(monkeypatch):
     class UpdateSession(QuerySession):
         def __init__(self):
             super().__init__()
-            self.results = [UpdateResult(original), UpdateResult(saved)]
+            self.results = [UpdateResult(original), UpdateResult(saved), UpdateResult(False)]
 
         async def execute(self, query, parameters=None):
             self.queries.append(str(query))
@@ -112,6 +112,9 @@ def test_assignment_draft_publication_refreshes_created_at(monkeypatch):
             return self.value
 
         def one(self):
+            return self.value
+
+        def scalar_one(self):
             return self.value
 
     async def allow_course_teacher(*args, **kwargs):

@@ -222,7 +222,7 @@ def test_as02b_course_teacher_can_create_without_a_deadline(monkeypatch):
 def test_as02c_course_teacher_can_publish_saved_draft(monkeypatch):
     original = assignment_row(status="DRAFT", created_by=11)
     published = assignment_row(status="PUBLISHED", created_by=11)
-    session = FakeSession(FakeResult(original), FakeResult(published))
+    session = FakeSession(FakeResult(original), FakeResult(published), FakeResult(False))
     spawned = []
 
     async def allow_teacher(*args, **kwargs):
@@ -608,8 +608,7 @@ def test_as08_submission_state_machine_rejects_invalid_transitions(monkeypatch):
         submitted.submit(deadline)
     with pytest.raises(ValueError, match="cannot be replaced"):
         submitted.upload(deadline)
-    with pytest.raises(ValueError, match="already graded"):
-        graded.grade()
+    graded.grade()
     with pytest.raises(ValueError, match="cannot be modified"):
         graded.upload(deadline)
 
@@ -1129,16 +1128,15 @@ def test_as14_teacher_can_grade_submitted_work_with_valid_marks(monkeypatch):
     assert not_turned_in.value.status_code == 409
 
     already_graded = dict(submitted, status="GRADED")
-    with pytest.raises(HTTPException) as duplicate_grade:
-        asyncio.run(
-            AssignmentService.update_submission(
-                20,
-                SubmissionUpdate(marks_obtained=Decimal("18")),
-                {"user_id": 11, "role": "teacher"},
-                FakeSession(FakeResult(already_graded)),
-            )
+    regraded = asyncio.run(
+        AssignmentService.update_submission(
+            20,
+            SubmissionUpdate(marks_obtained=Decimal("18")),
+            {"user_id": 11, "role": "teacher"},
+            FakeSession(FakeResult(already_graded), FakeResult(graded), FakeResult(None)),
         )
-    assert duplicate_grade.value.status_code == 409
+    )
+    assert regraded["marks_obtained"] == 18.0
 
     with pytest.raises(HTTPException) as student_grade:
         asyncio.run(

@@ -1,8 +1,13 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Optional
+from typing import Annotated, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+# None gives the assignment to everyone in the course.
+StudentIds = Optional[
+    Annotated[list[Annotated[int, Field(gt=0)]], Field(min_length=1, max_length=1000)]
+]
 
 
 class AssignmentCreate(BaseModel):
@@ -12,6 +17,7 @@ class AssignmentCreate(BaseModel):
     total_marks: Decimal = Field(default=Decimal("100"), gt=0, max_digits=7, decimal_places=2)
     status: str = Field(default="PUBLISHED", pattern=r"^(DRAFT|PUBLISHED)$")
     course_id: Optional[int] = Field(default=None, gt=0)
+    student_ids: StudentIds = None
 
     @field_validator("title")
     @classmethod
@@ -32,12 +38,28 @@ class AssignmentUpdate(BaseModel):
         decimal_places=2,
     )
     status: Optional[str] = Field(default=None, pattern=r"^(DRAFT|PUBLISHED|CLOSED|ARCHIVED)$")
+    student_ids: StudentIds = None
 
     @model_validator(mode="after")
     def reject_null_required_fields(self) -> "AssignmentUpdate":
         for field in ("title", "total_marks", "status"):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
+        return self
+
+
+class AssignmentWeightItem(BaseModel):
+    assignment_id: int = Field(gt=0)
+    weight: Decimal = Field(ge=0, max_digits=6, decimal_places=2)
+
+
+class AssignmentWeightsSave(BaseModel):
+    items: list[AssignmentWeightItem] = Field(min_length=1, max_length=1000)
+
+    @model_validator(mode="after")
+    def unique_assignments(self) -> "AssignmentWeightsSave":
+        if len({item.assignment_id for item in self.items}) != len(self.items):
+            raise ValueError("Each assignment can only have one weight")
         return self
 
 

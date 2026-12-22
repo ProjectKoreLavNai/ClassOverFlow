@@ -6,6 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.schemas.calendar import CalendarNoteCreate, CalendarNoteUpdate
+from app.services.assignment_audience import assigned_to
 
 
 class CalendarService:
@@ -60,11 +61,13 @@ class CalendarService:
 
         if user["role"] == "teacher":
             course_scope = "c.teacher_id = :user_id"
+            assignment_scope = course_scope
         else:
             course_scope = (
                 "EXISTS (SELECT 1 FROM public.enrollments e "
                 "WHERE e.course_id = c.course_id AND e.student_id = :user_id)"
             )
+            assignment_scope = f"{course_scope} AND {assigned_to(':user_id')}"
 
         result = await session.execute(
             text(
@@ -84,7 +87,7 @@ class CalendarService:
                 "      AND s.student_id = :user_id AND :user_role = 'student' "
                 "    ORDER BY s.attempt_number DESC, s.submission_id DESC LIMIT 1"
                 "  ) latest ON TRUE "
-                f"  WHERE {course_scope} AND a.status = 'PUBLISHED' "
+                f"  WHERE {assignment_scope} AND a.status = 'PUBLISHED' "
                 "    AND a.deadline >= :start_at AND a.deadline < :end_at "
                 "  UNION ALL "
                 "  SELECT 'QUIZ'::text AS event_type, q.quiz_id AS event_id, "
