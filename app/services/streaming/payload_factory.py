@@ -224,10 +224,34 @@ class TelegramPayloadFactory(NotificationPayloadFactory):
         }
 
 
+class EmailPayloadFactory(NotificationPayloadFactory):
+    """Builds the subject and HTML body for announcement and CR notice emails."""
+
+    def build_payload(self, event: StreamingEvent) -> dict:
+        content = (event.content or "").strip() or "No additional details."
+        # Every student gets a copy in one provider request, so a huge text would break it for all.
+        if len(content) > 10_000:
+            content = content[:10_000] + "...\n\nRead the rest on the course page."
+        content = html.escape(content)
+        return {
+            "subject": " ".join(f"[{event.course_code}] {event.title}".split()),
+            "html": (
+                f"<h2>{html.escape(event.title)}</h2>"
+                f"<p>{html.escape(event.course_code)} – {html.escape(event.course_name)}<br>"
+                f"Posted by {html.escape(event.author_name)}</p>"
+                f'<p style="white-space:pre-wrap">{content}</p>'
+                "<p><small>You turned on email alerts for this course. "
+                "To stop them, untick Email under Stream alerts on the course page.</small></p>"
+            ),
+        }
+
+
 def get_payload_factory(platform_name: str) -> NotificationPayloadFactory:
     upper = platform_name.upper()
     if upper == "DISCORD":
         return DiscordPayloadFactory()
     if upper == "TELEGRAM":
         return TelegramPayloadFactory()
+    if upper == "EMAIL":
+        return EmailPayloadFactory()
     raise ValueError(f"No payload factory registered for platform {upper}")

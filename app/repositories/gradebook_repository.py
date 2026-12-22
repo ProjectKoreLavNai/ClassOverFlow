@@ -222,6 +222,17 @@ class GradebookRepository:
         )
         return set(result.scalars().all())
 
+    async def student_emails(self, course_id: int) -> dict[int, str]:
+        result = await self.session.execute(
+            text(
+                "SELECT s.student_id, s.email FROM public.enrollments e "
+                "JOIN public.students s ON s.student_id = e.student_id "
+                "WHERE e.course_id = :course_id"
+            ),
+            {"course_id": course_id},
+        )
+        return {row["student_id"]: row["email"] for row in result.mappings().all()}
+
     async def save_attendance(
         self,
         course_id: int,

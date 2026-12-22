@@ -12,6 +12,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.core.http_clients import streaming_http
 from app.repositories.in_memory_store import InMemoryStore
 from app.repositories.user_repository import UserRepository
 
@@ -143,6 +144,41 @@ class EmailOtpService:
             )
             raise
         logger.info("Brevo email submission completed")
+
+    @staticmethod
+    async def send_batch(messages: list[tuple[str, str, str]]) -> None:
+        """Send ``(email, subject, html)`` messages in one request; nobody sees another recipient.
+
+        shortcut: Brevo takes at most 1000 messages per request, split them for bigger courses.
+        """
+        EmailOtpService._require_brevo()
+        payload = {
+            "sender": {
+                "name": settings.app_name,
+                "email": settings.brevo_sender_email.strip(),
+            },
+            # Brevo requires these; every version below replaces them.
+            "subject": settings.app_name,
+            "htmlContent": f"<p>Open {settings.app_name} to read this message.</p>",
+            "messageVersions": [
+                {"to": [{"email": email}], "subject": subject, "htmlContent": content}
+                for email, subject, content in messages
+            ],
+        }
+        try:
+            async with streaming_http.borrow() as client:
+                response = await client.post(
+                    "https://api.brevo.com/v3/smtp/email",
+                    headers={"api-key": settings.brevo_api_key.strip()},
+                    json=payload,
+                    timeout=20,
+                )
+            response.raise_for_status()
+        except httpx.HTTPError as exc:
+            code = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else "-"
+            logger.error("Brevo batch of %s failed: HTTP %s %s", len(messages), code, type(exc).__name__)
+            raise
+        logger.info("Brevo accepted a batch of %s emails", len(messages))
 
     @staticmethod
     async def consume(

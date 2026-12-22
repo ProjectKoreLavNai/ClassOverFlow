@@ -15,6 +15,7 @@ from app.api.v1.routes.assignments import (
     submission_router,
 )
 from app.api.v1.routes.assignment_weights import router as assignment_weights_router
+from app.api.v1.routes.result_emails import router as result_emails_router
 from app.api.v1.routes.class_materials import (
     course_materials_router,
     material_router,
@@ -43,6 +44,7 @@ api_router.include_router(course_assignments_router)
 api_router.include_router(assignment_router)
 api_router.include_router(submission_router)
 api_router.include_router(assignment_weights_router)
+api_router.include_router(result_emails_router)
 api_router.include_router(course_materials_router)
 api_router.include_router(material_router)
 api_router.include_router(streaming_router)

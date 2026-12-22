@@ -4,13 +4,14 @@ import api, { type BackendCourseMember } from '../../services/api';
 
 interface Props {
   courseId: number;
-  /** null gives the assignment to everyone in the course. */
+  label?: string;
+  /** null means everyone in the course. */
   value: number[] | null;
   onChange: (studentIds: number[] | null) => void;
   disabled?: boolean;
 }
 
-export const AssignToField: React.FC<Props> = ({ courseId, value, onChange, disabled }) => {
+export const AssignToField: React.FC<Props> = ({ courseId, label = 'Assign to', value, onChange, disabled }) => {
   const labelId = useId();
   const [members, setMembers] = useState<BackendCourseMember[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -56,7 +57,7 @@ export const AssignToField: React.FC<Props> = ({ courseId, value, onChange, disa
         if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault();
       }}
     >
-      <span className="field-label" id={labelId}>Assign to</span>
+      <span className="field-label" id={labelId}>{label}</span>
       <div className="segmented" style={{ alignSelf: 'flex-start' }}>
         <button type="button" aria-pressed={!isSelecting} disabled={disabled} onClick={() => onChange(null)}>
           Everyone
@@ -91,7 +92,7 @@ export const AssignToField: React.FC<Props> = ({ courseId, value, onChange, disa
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder="Search students…"
-              aria-label="Search students to assign"
+              aria-label="Search students"
             />
           </label>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>

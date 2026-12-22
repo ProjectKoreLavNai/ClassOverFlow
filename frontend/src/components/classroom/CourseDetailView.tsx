@@ -51,6 +51,9 @@ const MarksDistributionModal = lazy(() =>
 const AssignmentWeightsModal = lazy(() =>
   import('./AssignmentWeightsModal').then((m) => ({ default: m.AssignmentWeightsModal }))
 );
+const EmailResultsModal = lazy(() =>
+  import('./EmailResultsModal').then((m) => ({ default: m.EmailResultsModal }))
+);
 const AddTopicModal = lazy(() =>
   import('./AddTopicModal').then((m) => ({ default: m.AddTopicModal }))
 );
@@ -158,6 +161,7 @@ export const CourseDetailView: React.FC<Props> = ({
   const [gradebookPage, setGradebookPage] = useState(0);
   const [showAIInsights, setShowAIInsights] = useState(false);
 
+  const [isEmailResultsOpen, setIsEmailResultsOpen] = useState(false);
   const [isDistributionModalOpen, setIsDistributionModalOpen] = useState(false);
   const [isWeightsModalOpen, setIsWeightsModalOpen] = useState(false);
   const [distributionLoadedFor, setDistributionLoadedFor] = useState<number | null>(null);
@@ -1558,6 +1562,15 @@ export const CourseDetailView: React.FC<Props> = ({
                         Assignment weights
                       </button>
                     )}
+                    {canManageCourse && (
+                      <button
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => setIsEmailResultsOpen(true)}
+                        disabled={!gradebook}
+                      >
+                        Email results
+                      </button>
+                    )}
                     <button
                       className="btn btn-primary btn-sm"
                       onClick={() => void handleSaveGradebook()}
@@ -1905,6 +1918,19 @@ export const CourseDetailView: React.FC<Props> = ({
               // Assignment marks follow the category's new name and total.
               void refreshGradebook(true);
             }}
+          />
+        </Suspense>
+      )}
+
+      {isEmailResultsOpen && canManageCourse && course.courseId && gradebook && (
+        <Suspense fallback={null}>
+          <EmailResultsModal
+            courseId={course.courseId}
+            studentCount={gradebook.students.length}
+            distribution={activeDistribution}
+            hasUnsavedMarks={Object.keys(markDrafts).length > 0}
+            onClose={() => setIsEmailResultsOpen(false)}
+            onSent={setGradebookFeedback}
           />
         </Suspense>
       )}

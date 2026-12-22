@@ -1470,6 +1470,18 @@ class ApiClient {
     );
   }
 
+  /** null means every student, or every category plus the total. */
+  public async sendResultEmails(
+    courseId: number,
+    payload: { student_ids: number[] | null; assessment_names: string[] | null }
+  ): Promise<{ sent: number; skipped: number }> {
+    const res = await this.request<{ data: { sent: number; skipped: number } }>(
+      `/api/v1/courses/${courseId}/result-emails`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    );
+    return res.data;
+  }
+
   public async deleteAssignment(assignmentId: number): Promise<void> {
     await this.request<void>(`/api/v1/assignments/${assignmentId}`, { method: 'DELETE' });
   }

@@ -15,6 +15,7 @@ import asyncpg
 import httpx
 import pytest
 from fastapi import Request
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -22,9 +23,12 @@ from app.core.deps import get_current_user
 from app.db.connection import get_db
 from app.main import app
 from app.services import assignment_service as assignment_module
+from app.services.email_otp_service import EmailOtpService
 from app.services.storage import StorageService
 from app.services.streaming import service as streaming_module
+from app.services.streaming.payload_factory import StreamingEvent
 from app.services.streaming.security import encrypt_destination
+from app.services.streaming.service import StreamingService
 
 URL = os.environ.get("TEST_DATABASE_URL", "")
 pytestmark = pytest.mark.skipif(
@@ -164,6 +168,7 @@ async def _run(scenario, role, monkeypatch):
     monkeypatch.setattr(StorageService, "download_object", staticmethod(download))
     monkeypatch.setattr(StorageService, "delete_object", staticmethod(delete))
     monkeypatch.setattr(assignment_module, "AsyncSessionLocal", sessions)
+    monkeypatch.setattr(streaming_module, "AsyncSessionLocal", sessions)
     monkeypatch.setattr(assignment_module, "spawn_background", background.append)
     # Queue rows are real; nothing is sent to Discord.
     monkeypatch.setattr(streaming_module, "spawn_background", lambda coroutine: coroutine.close())
@@ -425,5 +430,77 @@ def test_course_with_graded_work_can_be_deleted_and_sync_is_not_public(run):
                 "'sync_assignment_mark_for_student(integer,integer,integer,boolean)', 'EXECUTE')",
                 role,
             )
+
+    run(scenario)
+
+
+def test_email_alerts_and_result_emails(run, monkeypatch):
+    batches = []
+
+    async def capture(messages):
+        batches.append(messages)
+
+    monkeypatch.setattr(EmailOtpService, "send_batch", staticmethod(capture))
+
+    async def scenario(flow):
+        first, second, _ = flow.students
+        preferences = f"/courses/{flow.course}/streaming-preferences"
+        for is_enabled in (True, False, True):
+            await flow.call(
+                first, "PUT", preferences, json={"platform_name": "EMAIL", "is_enabled": is_enabled}
+            )
+        listed = await flow.call(first, "GET", preferences)
+        email = next(item for item in listed if item["platform_name"] == "EMAIL")
+        assert email["is_connected"] and email["is_enabled"]
+
+        async with streaming_module.AsyncSessionLocal() as session:
+            await session.execute(
+                text(
+                    "SELECT set_config('app.current_user_id', :uid, true), "
+                    "set_config('app.current_user_role', 'TEACHER', true)"
+                ),
+                {"uid": str(flow.teacher["user_id"])},
+            )
+            event = StreamingEvent(
+                flow.course, "CSE", "Course", "ANNOUNCEMENT", flow.course, "Hi", "Text", "Teacher"
+            )
+            sent = await StreamingService.stream_course_event(
+                event, author=flow.teacher, session=session
+            )
+        assert sent == 4  # three Discord, one email
+        queued = await flow.db.fetchval(
+            "SELECT count(*) FROM notification_queue WHERE course_id = $1 AND target_platform = 'EMAIL'",
+            flow.course,
+        )
+        assert queued == 1
+
+        await flow.call(
+            flow.teacher,
+            "PUT",
+            f"/courses/{flow.course}/gradebook",
+            json={
+                "marks": [
+                    {
+                        "student_id": student["user_id"],
+                        "assessment_name": "Final",
+                        "marks_obtained": mark,
+                        "total_marks": 60,
+                    }
+                    for student, mark in ((first, 41), (second, 52))
+                ]
+            },
+        )
+        path = f"/courses/{flow.course}/result-emails"
+        assert await flow.call(flow.teacher, "POST", path, json={}) == {"sent": 2, "skipped": 1}
+        assert {(address, "41 / 60" in body) for address, _, body in batches[0]} == {
+            (first["email"], True),
+            (second["email"], False),
+        }
+        await flow.call(first, "POST", path, 403, json={})
+        stranger = await add_user(flow.db, "TEACHER")
+        flow.act_as(stranger)
+        refused = await flow.client.post(f"/api/v1{path}", json={})
+        assert refused.status_code in (403, 404)  # access policies hide the course entirely
+        assert len(batches) == 1
 
     run(scenario)

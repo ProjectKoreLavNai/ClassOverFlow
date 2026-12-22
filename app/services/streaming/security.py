@@ -67,7 +67,9 @@ def encrypt_destination(plaintext: str) -> str:
 
 def decrypt_destination(ciphertext: str) -> str:
     # Support legacy/plain values gracefully if ever present, while preferring Fernet
-    if ciphertext.startswith("https://"):
+    # Email addresses are stored plain (they are already plain in the students table), so they
+    # stay readable when servers have different keys. Fernet tokens never contain "@".
+    if ciphertext.startswith("https://") or "@" in ciphertext:
         return ciphertext
     try:
         return _get_fernet().decrypt(ciphertext.encode("utf-8")).decode("utf-8")
