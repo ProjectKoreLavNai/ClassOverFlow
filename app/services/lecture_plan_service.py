@@ -272,6 +272,8 @@ class LecturePlanService:
                 draft_json = {}
         if not isinstance(draft_json, dict):
             draft_json = {}
+        else:
+            draft_json = dict(draft_json)
         metadata = draft_json.pop("_metadata", {})
         try:
             draft = LecturePlanDraft.model_validate(draft_json)
