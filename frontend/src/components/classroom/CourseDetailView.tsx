@@ -186,7 +186,6 @@ export const CourseDetailView: React.FC<Props> = ({
   const [isComposerExpanded, setIsComposerExpanded] = useState(false);
   const [postTitle, setPostTitle] = useState('');
   const [postContent, setPostContent] = useState('');
-  const [streamDiscord, setStreamDiscord] = useState(true);
   const [isPublishing, setIsPublishing] = useState(false);
   const [publishFeedback, setPublishFeedback] = useState<string | null>(null);
   const [publishError, setPublishError] = useState<string | null>(null);
@@ -766,7 +765,6 @@ export const CourseDetailView: React.FC<Props> = ({
 
   const cleanTitle = course.title.replace(/^[A-Z]{2,4}-\d{3,4}:\s*/, '');
   const sectionLine = course.sectionInfo.split('•').map((s) => s.trim()).filter((s) => !/credit/i.test(s)).join(' · ');
-  const discordChannel = `#${course.code.toLowerCase().replace(/[^a-z0-9]/g, '')}-announcements`;
 
   const filteredAttendanceStudents = useMemo(() => {
     const students = gradebook?.students || [];
@@ -1107,15 +1105,6 @@ export const CourseDetailView: React.FC<Props> = ({
                         label="Announcement attachments"
                         inputTestId="announcement"
                       />
-
-                      <label className="check">
-                        <input
-                          type="checkbox"
-                          checked={streamDiscord}
-                          onChange={(e) => setStreamDiscord(e.target.checked)}
-                        />
-                        <span>Also post to <span translate="no">{discordChannel}</span> on Discord and the Messenger group</span>
-                      </label>
 
                       <div className="modal-actions">
                         <button type="button" className="btn btn-ghost" onClick={() => setIsComposerExpanded(false)} disabled={isPublishing}>

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
@@ -29,16 +30,110 @@ class NotificationAdapter(ABC):
         """Deliver a formatted payload to the destination."""
 
 
-class DiscordWebhookAdapter(NotificationAdapter):
+class DiscordBotAdapter(NotificationAdapter):
+    """Posts as the ClassOverFlow bot to a server channel or a personal chat, given the channel id."""
+
     platform_name = "DISCORD"
+    _API_URL = "https://discord.com/api/v10"
+    _NOT_REACHABLE = (
+        "The ClassOverFlow bot cannot message you. Join a Discord server that has the bot, "
+        "allow direct messages from that server, and try again."
+    )
+    _NO_CHANNEL_ACCESS = (
+        "The ClassOverFlow bot cannot post in that channel. Add the bot to the server, then allow it "
+        "to View Channel, Send Messages and Embed Links there."
+    )
+    _BOT_ERRORS = {
+        10003: _NO_CHANNEL_ACCESS,
+        50001: _NO_CHANNEL_ACCESS,
+        50008: "Choose a text channel.",
+        50013: _NO_CHANNEL_ACCESS,
+        50007: _NOT_REACHABLE,
+        50278: _NOT_REACHABLE,
+        10013: "Discord does not know that user ID. Copy it again from your Discord profile.",
+        40003: "Discord is limiting new chats right now. Try again in a few minutes.",
+    }
 
     def __init__(self, timeout_seconds: float = 5.0):
         self.timeout_seconds = timeout_seconds
+        # Every message goes through one bot, which Discord caps at 50 requests a second.
+        self._bot_slots = asyncio.Semaphore(5)
+        self._invite_url: str | None = None
+
+    @staticmethod
+    def _bot_headers() -> dict[str, str]:
+        token = (settings.discord_bot_token or "").strip()
+        if not token:
+            raise ValueError("Discord is not set up on this website yet.")
+        # Discord requires this User-Agent format from bots.
+        return {
+            "Authorization": f"Bot {token}",
+            "User-Agent": "DiscordBot (https://docs.discord.com, 1.0)",
+        }
+
+    @classmethod
+    def _error(cls, response: httpx.Response) -> str:
+        try:
+            code = response.json().get("code")
+        except (ValueError, AttributeError):
+            code = None
+        return cls._BOT_ERRORS.get(code) or f"Discord returned HTTP {response.status_code}"
+
+    async def get_invite_url(self) -> str:
+        """Return the link that adds this bot to a Discord server."""
+        if self._invite_url is None:
+            headers = self._bot_headers()
+            try:
+                async with streaming_http.borrow() as client:
+                    response = await client.get(
+                        f"{self._API_URL}/applications/@me", headers=headers, timeout=self.timeout_seconds
+                    )
+            except httpx.HTTPError as exc:
+                raise ValueError("Could not reach Discord. Try again shortly.") from exc
+            if response.status_code >= 400:
+                raise ValueError(self._error(response))
+            # 19456 = View Channel, Send Messages and Embed Links.
+            self._invite_url = (
+                "https://discord.com/oauth2/authorize"
+                f"?client_id={response.json()['id']}&scope=bot&permissions=19456"
+            )
+        return self._invite_url
+
+    async def open_direct_message(self, user_id: str) -> str:
+        """Return the id of the bot's chat with this user, creating the chat if needed.
+
+        Called once, when a student links. Discord blocks bots that keep opening chats, so
+        notifications reuse the saved id.
+        """
+        headers = self._bot_headers()
+        try:
+            async with streaming_http.borrow() as client:
+                response = await client.post(
+                    f"{self._API_URL}/users/@me/channels",
+                    headers=headers,
+                    json={"recipient_id": user_id},
+                    timeout=self.timeout_seconds,
+                )
+        except httpx.HTTPError as exc:
+            raise ValueError("Could not reach Discord. Try again shortly.") from exc
+        if response.status_code >= 400:
+            raise ValueError(self._error(response))
+        return str(response.json()["id"])
 
     async def send(self, destination: str, payload: dict) -> DeliveryResult:
         try:
+            headers = self._bot_headers()
+        except ValueError as exc:
+            return DeliveryResult(success=False, error=str(exc), retryable=False)
+        async with self._bot_slots:
+            return await self._post(f"{self._API_URL}/channels/{destination}/messages", headers, payload)
+
+    async def _post(self, url: str, headers: dict[str, str], payload: dict) -> DeliveryResult:
+        try:
             async with streaming_http.borrow() as client:
-                response = await client.post(destination, json=payload, timeout=self.timeout_seconds)
+                response = await client.post(
+                    url, headers=headers, json=payload, timeout=self.timeout_seconds
+                )
             if 200 <= response.status_code < 300:
                 return DeliveryResult(success=True, status_code=response.status_code, retryable=False)
 
@@ -46,7 +141,7 @@ class DiscordWebhookAdapter(NotificationAdapter):
             return DeliveryResult(
                 success=False,
                 status_code=response.status_code,
-                error=f"Discord returned HTTP {response.status_code}",
+                error=self._error(response),
                 retryable=retryable,
             )
         except httpx.TimeoutException:
@@ -273,25 +368,10 @@ class EmailAdapter(NotificationAdapter):
         return DeliveryResult(success=True, retryable=False)
 
 
-class UnsupportedPlatformAdapter(NotificationAdapter):
-    """Placeholder adapter for upcoming platforms (Messenger)."""
-
-    def __init__(self, platform_name: str):
-        self.platform_name = platform_name.upper()
-
-    async def send(self, destination: str, payload: dict) -> DeliveryResult:
-        return DeliveryResult(
-            success=False,
-            error=f"{self.platform_name} integration is not enabled yet",
-            retryable=False,
-        )
-
-
 def build_default_adapters() -> dict[str, NotificationAdapter]:
     return {
-        "DISCORD": DiscordWebhookAdapter(),
+        "DISCORD": DiscordBotAdapter(),
         "TELEGRAM": TelegramBotAdapter(),
         "EMAIL": EmailAdapter(),
         "WHATSAPP": WhatsAppCloudAdapter(),
-        "MESSENGER": UnsupportedPlatformAdapter("MESSENGER"),
     }

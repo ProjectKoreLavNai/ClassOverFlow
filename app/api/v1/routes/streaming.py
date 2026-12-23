@@ -11,6 +11,10 @@ from app.schemas.streaming import (
     CourseStreamingPreferenceUpdate,
     CRBroadcastRequest,
     CRBroadcastResponse,
+    DiscordInviteResponse,
+    DiscordLinkRequest,
+    DiscordLinkResponse,
+    DiscordVerifyRequest,
     PlatformStatusResponse,
     PlatformTestResponse,
     PlatformUpsertRequest,
@@ -41,6 +45,41 @@ async def list_platforms(
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
     return {"data": await StreamingService.list_platforms(user, session)}
+
+
+@streaming_router.get("/platforms/DISCORD/invite", response_model=dict[str, DiscordInviteResponse])
+async def get_discord_invite(
+    user: dict = Depends(get_current_user),
+    dispatcher: NotificationDispatcher = Depends(get_notification_dispatcher),
+):
+    return {"data": await StreamingService.get_discord_invite(user, dispatcher)}
+
+
+@streaming_router.post("/platforms/DISCORD/link", response_model=dict[str, DiscordLinkResponse])
+async def create_discord_link(
+    payload: DiscordLinkRequest,
+    user: dict = Depends(get_current_user),
+    dispatcher: NotificationDispatcher = Depends(get_notification_dispatcher),
+):
+    await RequestRateLimiter.enforce_user("discord_link", user, max_requests=3)
+    # The code goes to whichever account or channel was typed in, so nobody can be flooded with them.
+    await RequestRateLimiter.enforce(
+        action="discord_link_target",
+        principal=payload.user_id or payload.channel,
+        max_requests=3,
+        window_seconds=600,
+    )
+    return {"data": await StreamingService.create_discord_link(payload, user, dispatcher)}
+
+
+@streaming_router.post("/platforms/DISCORD/verify", response_model=dict[str, PlatformStatusResponse])
+async def verify_discord_link(
+    payload: DiscordVerifyRequest,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession | None = Depends(get_db_with_user_context),
+):
+    await RequestRateLimiter.enforce_user("discord_verify", user, max_requests=10)
+    return {"data": await StreamingService.verify_discord_link(payload, user, session)}
 
 
 @streaming_router.post("/platforms/TELEGRAM/link", response_model=dict[str, TelegramLinkResponse])

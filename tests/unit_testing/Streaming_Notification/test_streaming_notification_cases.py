@@ -1,19 +1,26 @@
 #run: PYTHONPATH=. venv/bin/pytest -q tests/unit_testing/Streaming_Notification/test_streaming_notification_cases.py
 import asyncio
 import json
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta
+from types import SimpleNamespace
 
+import httpx
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 
 from app.schemas.streaming import (
     CRBroadcastRequest,
     CourseStreamingPreferenceUpdate,
+    DiscordLinkRequest,
+    DiscordVerifyRequest,
     PlatformUpsertRequest,
     TelegramVerifyRequest,
 )
 from app.repositories.in_memory_store import InMemoryStore
+from app.services.streaming import adapters as adapters_module
 from app.services.streaming import service as streaming_service
 from app.services.streaming.payload_factory import (
     DiscordPayloadFactory,
@@ -41,7 +48,6 @@ from app.repositories.streaming_repository import StreamingRepository
 def clear_streaming_memory(monkeypatch):
     # These cases cover a server without WhatsApp keys, whatever the local .env contains.
     monkeypatch.setitem(streaming_service._PLATFORM_META["WHATSAPP"], "supported", False)
-    monkeypatch.setitem(streaming_service._PLATFORM_META["WHATSAPP"], "coming_soon", True)
     streaming_service._MEMORY_USER_PLATFORMS.clear()
     streaming_service._MEMORY_COURSE_PREFS.clear()
     InMemoryStore.reset()
@@ -112,7 +118,7 @@ def student_user():
 
 
 def discord_destination():
-    return "https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxYZ_0123456789"
+    return ",123456789012345678"  # a server channel
 
 
 class FakeTelegramAdapter:
@@ -162,24 +168,20 @@ def test_sn01_streaming_configuration_rejects_non_student_users():
     assert not streaming_service._MEMORY_USER_PLATFORMS
 
 
-def test_sn02_supported_and_coming_soon_platform_catalog():
+def test_sn02_supported_platform_catalog():
     platforms = asyncio.run(StreamingService.list_platforms(student_user()))
     by_name = {item.platform_name: item for item in platforms}
 
     assert by_name["DISCORD"].supported is True
-    assert by_name["DISCORD"].coming_soon is False
     assert by_name["TELEGRAM"].supported is True
-    assert by_name["TELEGRAM"].coming_soon is False
     assert by_name["WHATSAPP"].supported is False
-    assert by_name["WHATSAPP"].coming_soon is True
-    assert by_name["MESSENGER"].supported is False
-    assert by_name["MESSENGER"].coming_soon is True
+    assert "MESSENGER" not in by_name
 
 
 def test_sn03_unconfigured_student_status_is_safe():
     platforms = asyncio.run(StreamingService.list_platforms(student_user()))
 
-    assert len(platforms) == 4
+    assert len(platforms) == 3
     for item in platforms:
         assert item.is_configured is False
         assert item.is_enabled is False
@@ -192,9 +194,7 @@ def test_sn04_discord_destination_is_masked():
     ciphertext = encrypt_destination(plaintext)
     masked = mask_destination("DISCORD", ciphertext)
 
-    assert "/webhooks/" in masked
-    assert masked.endswith(("••••", masked[-4:]))
-    assert plaintext[-20:] not in masked
+    assert masked == "Server channel"
 
 
 def test_sn05_telegram_chat_id_is_masked():
@@ -213,11 +213,12 @@ def test_sn06_streaming_destination_encrypts_and_decrypts():
     assert decrypt_destination(ciphertext) == plaintext
 
 
-def test_sn07_malformed_discord_webhook_is_rejected():
+def test_sn07_malformed_discord_destination_is_rejected():
     invalid_destinations = (
         "",
-        "https://example.com/api/webhooks/123456789012345678/token",
-        "http://discord.com/api/webhooks/123456789012345678/abcdefghijklmnop",
+        ",",
+        "123456789012345678,../@me",
+        "https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxYZ_0123456789",
         "not-a-url",
     )
     for destination in invalid_destinations:
@@ -243,6 +244,7 @@ def test_sn09_connect_supported_platform_for_first_time():
             ),
             student_user(),
             session=None,
+            ownership_verified=True,
         )
     )
 
@@ -275,6 +277,7 @@ def test_sn11_update_existing_platform_preserves_destination():
             PlatformUpsertRequest(destination_id=discord_destination(), is_enabled=True),
             student_user(),
             session=None,
+            ownership_verified=True,
         )
     )
     stored_before = streaming_service._MEMORY_USER_PLATFORMS[(11, "DISCORD")]
@@ -316,6 +319,7 @@ def test_sn13_delete_existing_platform_connection():
             PlatformUpsertRequest(destination_id=discord_destination(), is_enabled=True),
             student_user(),
             session=None,
+            ownership_verified=True,
         )
     )
     asyncio.run(
@@ -343,6 +347,7 @@ def test_sn14_delete_unknown_platform_connection():
             PlatformUpsertRequest(destination_id=discord_destination(), is_enabled=True),
             student_user(),
             session=None,
+            ownership_verified=True,
         )
     )
     before = dict(streaming_service._MEMORY_USER_PLATFORMS)
@@ -473,6 +478,7 @@ def test_sn19_send_test_notification_to_discord():
             PlatformUpsertRequest(destination_id=discord_destination(), is_enabled=True),
             student_user(),
             session=None,
+            ownership_verified=True,
         )
     )
     adapter = FakeDiscordAdapter()
@@ -490,7 +496,7 @@ def test_sn19_send_test_notification_to_discord():
     assert result.delivered is True
     assert result.platform_name == "DISCORD"
     assert len(adapter.sent) == 1
-    assert adapter.sent[0][0] == discord_destination()
+    assert adapter.sent[0][0] == "123456789012345678"
     assert "embeds" in adapter.sent[0][1]
 
 
@@ -677,6 +683,7 @@ def test_sn26_list_course_streaming_preferences():
             PlatformUpsertRequest(destination_id=discord_destination(), is_enabled=True),
             student_user(),
             session=None,
+            ownership_verified=True,
         )
     )
     asyncio.run(
@@ -721,6 +728,7 @@ def test_sn27_enable_preference_only_for_connected_platform():
             PlatformUpsertRequest(destination_id=discord_destination(), is_enabled=False),
             student_user(),
             session=None,
+            ownership_verified=True,
         )
     )
     with pytest.raises(HTTPException) as disabled_error:
@@ -761,6 +769,7 @@ def test_sn28_disable_preference_without_disconnecting_platform():
             PlatformUpsertRequest(destination_id=discord_destination(), is_enabled=True),
             student_user(),
             session=None,
+            ownership_verified=True,
         )
     )
     asyncio.run(
@@ -1354,7 +1363,7 @@ def test_sn42_dispatch_many_processes_targets_concurrently(monkeypatch):
     adapter = ConcurrentAdapter()
     dispatcher = NotificationDispatcher(adapters={"DISCORD": adapter})
     targets = [
-        DispatchTarget(index, "DISCORD", f"https://destination/{index}")
+        DispatchTarget(index, "DISCORD", f"{10**17 + index}")
         for index in (1, 2, 3)
     ]
 
@@ -1389,6 +1398,7 @@ def test_sn43_test_delivery_failure_returns_502_without_destination():
             PlatformUpsertRequest(destination_id=discord_destination(), is_enabled=True),
             student_user(),
             session=None,
+            ownership_verified=True,
         )
     )
     dispatcher = NotificationDispatcher(adapters={"DISCORD": PermanentFailureAdapter()})
@@ -1575,3 +1585,225 @@ def test_sn45_primary_course_event_survives_streaming_unavailability(monkeypatch
             session=None,
         )
     )
+
+
+DISCORD_USER_ID = "123456789012345678"
+DISCORD_CHAT_ID = "987654321098765432"
+
+
+@pytest.fixture
+def discord_api(monkeypatch):
+    """The real Discord adapter talking to a fake Discord; set `reply` to change the answer."""
+    api = SimpleNamespace(requests=[], reply=lambda request: httpx.Response(200, json={"id": DISCORD_CHAT_ID}))
+
+    def handle(request):
+        api.requests.append(request)
+        return api.reply(request)
+
+    @asynccontextmanager
+    async def borrow():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            yield client
+
+    monkeypatch.setattr(adapters_module.streaming_http, "borrow", borrow)
+    monkeypatch.setattr(adapters_module.settings, "discord_bot_token", "test-bot-token")
+    return api
+
+
+def link_discord(user=None):
+    return asyncio.run(
+        StreamingService.create_discord_link(
+            DiscordLinkRequest(user_id=DISCORD_USER_ID), user or student_user(), NotificationDispatcher()
+        )
+    )
+
+
+def verify_discord(token, code, user=None):
+    return asyncio.run(
+        StreamingService.verify_discord_link(
+            DiscordVerifyRequest(verification_token=token, code=code), user or student_user()
+        )
+    )
+
+
+def test_discord_inbox_link_sends_a_code_and_saves_the_chat(discord_api):
+    link = link_discord()
+    opened, message = discord_api.requests
+    assert opened.url.path == "/api/v10/users/@me/channels"
+    assert json.loads(opened.content) == {"recipient_id": DISCORD_USER_ID}
+    assert message.url.path == f"/api/v10/channels/{DISCORD_CHAT_ID}/messages"
+    assert message.headers["Authorization"] == "Bot test-bot-token"
+    code = json.loads(message.content)["content"].split("**")[1]
+    assert code not in link.model_dump_json()
+
+    saved = verify_discord(link.verification_token, f" {code.upper()} ")
+
+    assert saved.is_enabled is True
+    assert saved.masked_destination == "Personal messages"
+    stored = streaming_service._MEMORY_USER_PLATFORMS[(11, "DISCORD")]
+    assert decrypt_destination(stored["destination_id"]) == DISCORD_CHAT_ID
+
+
+def test_discord_inbox_cannot_be_linked_without_proof(discord_api):
+    link = link_discord()
+    code = json.loads(discord_api.requests[1].content)["content"].split("**")[1]
+    other_student = {**student_user(), "user_id": 12, "email": "cr@example.edu"}
+    telegram_code, telegram_token = create_telegram_link_challenge(11)
+
+    for attempt in (
+        lambda: verify_discord(link.verification_token, "wrong"),
+        lambda: verify_discord(link.verification_token, code, other_student),
+        lambda: verify_discord(telegram_token, telegram_code[:20]),
+        lambda: asyncio.run(
+            StreamingService.upsert_platform(
+                "DISCORD",
+                PlatformUpsertRequest(destination_id=DISCORD_CHAT_ID, is_enabled=True),
+                student_user(),
+                session=None,
+            )
+        ),
+    ):
+        with pytest.raises(HTTPException) as error:
+            attempt()
+        assert error.value.status_code in (400, 403)
+    assert not streaming_service._MEMORY_USER_PLATFORMS
+
+
+def test_discord_inbox_link_explains_failures(discord_api, monkeypatch):
+    discord_api.reply = lambda request: (
+        httpx.Response(200, json={"id": DISCORD_CHAT_ID})
+        if request.url.path.endswith("/channels")
+        else httpx.Response(403, json={"code": 50007})
+    )
+    with pytest.raises(HTTPException) as error:
+        link_discord()
+    assert "cannot message you" in error.value.detail
+
+    monkeypatch.setattr(adapters_module.settings, "discord_bot_token", None)
+    with pytest.raises(HTTPException) as error:
+        link_discord()
+    assert "not set up" in error.value.detail
+
+
+def link_discord_channel(channel=f"https://discord.com/channels/111111111111111111/{discord_destination()[1:]}"):
+    return asyncio.run(
+        StreamingService.create_discord_link(
+            DiscordLinkRequest(channel=channel), student_user(), NotificationDispatcher()
+        )
+    )
+
+
+def last_discord_code(api):
+    return json.loads(api.requests[-1].content)["content"].split("**")[1]
+
+
+def test_discord_server_and_inbox_are_both_kept(discord_api):
+    channel = discord_destination()[1:]
+    link = link_discord_channel()
+    assert [r.url.path for r in discord_api.requests] == [f"/api/v10/channels/{channel}/messages"]
+    saved = verify_discord(link.verification_token, last_discord_code(discord_api))
+    assert saved.masked_destination == "Server channel"
+
+    link = link_discord()
+    saved = verify_discord(link.verification_token, last_discord_code(discord_api))
+    assert saved.masked_destination == "Server channel + Personal messages"
+
+    discord_api.requests.clear()
+    asyncio.run(StreamingService.test_platform("DISCORD", student_user(), NotificationDispatcher()))
+    assert {r.url.path for r in discord_api.requests} == {
+        f"/api/v10/channels/{channel}/messages",
+        f"/api/v10/channels/{DISCORD_CHAT_ID}/messages",
+    }
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"user_id": DISCORD_USER_ID, "channel": DISCORD_CHAT_ID},
+        {"channel": f"https://discord.com/channels/@me/{DISCORD_CHAT_ID}"},
+        {"channel": f"https://evil.example/channels/{DISCORD_CHAT_ID}/{DISCORD_CHAT_ID}"},
+        {"channel": f"{DISCORD_CHAT_ID}/../@me"},
+    ],
+)
+def test_discord_link_rejects_bad_targets(body):
+    with pytest.raises(ValidationError):
+        DiscordLinkRequest(**body)
+
+
+def test_discord_shared_channel_gets_each_alert_once(monkeypatch):
+    saved = []
+
+    async def persist(updates, *_):
+        saved.extend(updates)
+
+    class OneBlockedInbox(FakeDiscordAdapter):
+        async def send(self, destination, payload):
+            self.sent.append((destination, payload))
+            return DeliveryResult(success=destination != "222222222222222222", retryable=False)
+
+    monkeypatch.setattr(NotificationDispatcher, "_persist_statuses_bulk", staticmethod(persist))
+    adapter = OneBlockedInbox()
+    channel = discord_destination()
+    old_webhook = "https://discord.com/api/webhooks/123456789012345678/abcdefghijklmnopqrstuvwxYZ_0123456789"
+    asyncio.run(
+        NotificationDispatcher(adapters={"DISCORD": adapter}, max_retries=0).dispatch_many(
+            [
+                DispatchTarget(1, "DISCORD", f"111111111111111111{channel}"),
+                DispatchTarget(2, "DISCORD", f"222222222222222222{channel}"),
+                DispatchTarget(3, "DISCORD", channel),
+                DispatchTarget(4, "DISCORD", old_webhook),
+            ],
+            {"DISCORD": {"content": "Hi"}},
+        )
+    )
+
+    assert sorted(destination for destination, _ in adapter.sent) == [
+        "111111111111111111",
+        "123456789012345678",
+        "222222222222222222",
+    ]
+    assert {item["notification_id"]: item["status"] for item in saved} == {
+        1: "SENT",
+        2: "FAILED",
+        3: "SENT",
+        4: "FAILED",
+    }
+
+
+def test_discord_invite_link_uses_the_bots_own_id(discord_api):
+    invite = asyncio.run(StreamingService.get_discord_invite(student_user(), NotificationDispatcher()))
+    assert f"client_id={DISCORD_CHAT_ID}&scope=bot" in invite.invite_url
+    assert "test-bot-token" not in invite.invite_url
+
+
+def test_blocked_discord_inbox_does_not_stop_the_class(discord_api):
+    discord_api.reply = lambda request: httpx.Response(403, json={"code": 50007})
+    breaker = CircuitBreaker(failure_threshold=1)
+    dispatcher = NotificationDispatcher(circuit_breaker=breaker, retry_delay_seconds=0, max_retries=0)
+    target = DispatchTarget(None, "DISCORD", DISCORD_CHAT_ID)
+
+    assert asyncio.run(dispatcher.dispatch_single(target, {"content": "Hi"})) is False
+    assert breaker.status("DISCORD") == "CLOSED"
+
+
+def test_discord_inbox_messages_are_not_all_sent_at_once(monkeypatch):
+    active = peak = 0
+
+    async def slow_post(self, url, headers, payload):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0)
+        active -= 1
+        return DeliveryResult(success=True, status_code=200, retryable=False)
+
+    async def send_class():
+        adapter = adapters_module.DiscordBotAdapter()
+        return await asyncio.gather(*(adapter.send(DISCORD_CHAT_ID, {"content": "Hi"}) for _ in range(60)))
+
+    monkeypatch.setattr(adapters_module.settings, "discord_bot_token", "test-bot-token")
+    monkeypatch.setattr(adapters_module.DiscordBotAdapter, "_post", slow_post)
+    results = asyncio.run(send_class())
+    assert len(results) == 60 and all(result.success for result in results)
+    assert peak <= 5

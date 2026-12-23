@@ -1,11 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { BellRing, CheckCircle2, ExternalLink, Link2, Send, Trash2 } from 'lucide-react';
-import api, { type StreamingPlatformStatus, type TelegramLinkResponse, type WhatsAppLinkResponse } from '../../services/api';
+import api, { type DiscordLinkResponse, type StreamingPlatformStatus, type TelegramLinkResponse, type WhatsAppLinkResponse } from '../../services/api';
 
 export const StreamingConnectionsCard: React.FC = () => {
   const [platforms, setPlatforms] = useState<StreamingPlatformStatus[]>([]);
   const [loading, setLoading] = useState(true);
-  const [webhookInput, setWebhookInput] = useState('');
+  const [discordInviteUrl, setDiscordInviteUrl] = useState('');
+  const [discordChannel, setDiscordChannel] = useState('');
+  const [discordUserId, setDiscordUserId] = useState('');
+  const [discordCode, setDiscordCode] = useState('');
+  const [discordLink, setDiscordLink] = useState<DiscordLinkResponse | null>(null);
   const [telegramLink, setTelegramLink] = useState<TelegramLinkResponse | null>(null);
   const [whatsappLink, setWhatsAppLink] = useState<WhatsAppLinkResponse | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -28,31 +32,50 @@ export const StreamingConnectionsCard: React.FC = () => {
 
   useEffect(() => {
     void loadPlatforms();
+    // Without the link the form still works, and sending a code explains what is wrong.
+    api.getDiscordInviteUrl().then(setDiscordInviteUrl).catch(() => {});
   }, []);
 
   const discord = platforms.find((p) => p.platform_name === 'DISCORD');
   const telegram = platforms.find((p) => p.platform_name === 'TELEGRAM');
   const whatsapp = platforms.find((p) => p.platform_name === 'WHATSAPP');
-  const upcomingApps = platforms.filter((p) => p.coming_soon);
   const connectedCount = [discord, telegram, whatsapp].filter((p) => p?.is_configured).length;
 
-  const handleSaveDiscord = async (e: React.FormEvent) => {
+  const handleSendDiscordCode = async (e: React.FormEvent, target: { user_id: string } | { channel: string }) => {
     e.preventDefault();
-    if (!webhookInput.trim()) return;
-    setBusyAction('DISCORD_SAVE');
+    setBusyAction('channel' in target ? 'DISCORD_CHANNEL' : 'DISCORD_LINK');
     setFeedback(null);
     try {
-      const updated = await api.upsertStreamingPlatform('DISCORD', {
-        destination_id: webhookInput.trim(),
-        is_enabled: true,
-      });
-      setPlatforms((prev) => prev.map((p) => (p.platform_name === 'DISCORD' ? updated : p)));
-      setWebhookInput('');
-      setFeedback({ type: 'success', message: 'Discord webhook saved securely.' });
+      const data = await api.createDiscordLink(target);
+      setDiscordLink(data);
+      setDiscordCode('');
+      setFeedback({ type: 'success', message: data.detail });
     } catch (err) {
       setFeedback({
         type: 'error',
-        message: err instanceof Error ? err.message : 'Could not save Discord webhook',
+        message: err instanceof Error ? err.message : 'Could not send the Discord code',
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleVerifyDiscord = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!discordLink) return;
+    setBusyAction('DISCORD_VERIFY');
+    setFeedback(null);
+    try {
+      const updated = await api.verifyDiscordLink(discordLink.verification_token, discordCode.trim());
+      setPlatforms((prev) => prev.map((p) => (p.platform_name === 'DISCORD' ? updated : p)));
+      setDiscordLink(null);
+      setDiscordUserId('');
+      setDiscordChannel('');
+      setFeedback({ type: 'success', message: 'Discord connected. Use Send test to check delivery.' });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Could not verify the Discord code',
       });
     } finally {
       setBusyAction(null);
@@ -152,6 +175,7 @@ export const StreamingConnectionsCard: React.FC = () => {
     setFeedback(null);
     try {
       await api.deleteStreamingPlatform(platformName);
+      if (platformName === 'DISCORD') setDiscordLink(null);
       if (platformName === 'TELEGRAM') setTelegramLink(null);
       if (platformName === 'WHATSAPP') setWhatsAppLink(null);
       await loadPlatforms();
@@ -212,7 +236,7 @@ export const StreamingConnectionsCard: React.FC = () => {
           </div>
 
           <p style={{ fontSize: '0.78rem', color: 'var(--color-muted-foreground)', margin: '0 0 0.7rem' }}>
-            Paste a Discord Webhook URL from your server (Channel Settings → Integrations → Webhooks → Copy Webhook URL).
+            Send alerts to a server channel. Add your user ID as well to also get them in your own messages.
           </p>
 
           {discord?.masked_destination && (
@@ -221,35 +245,96 @@ export const StreamingConnectionsCard: React.FC = () => {
             </div>
           )}
 
-          <form onSubmit={handleSaveDiscord} style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
-            <input
-              className="input"
-              type="url"
-              value={webhookInput}
-              onChange={(e) => setWebhookInput(e.target.value)}
-              placeholder={discord?.is_configured ? 'Paste a new Discord Webhook URL to replace…' : 'https://discord.com/api/webhooks/...'}
-              disabled={isBusy}
-            />
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
-              <button type="submit" className="btn btn-primary btn-sm" disabled={isBusy || !webhookInput.trim()}>
-                <Link2 size={13} />
-                {busyAction === 'DISCORD_SAVE' ? 'Saving…' : discord?.is_configured ? 'Update webhook' : 'Connect Discord'}
-              </button>
-
-              {discord?.is_configured && (
-                <>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handleTestPlatform('DISCORD')} disabled={isBusy}>
+          {!discordLink ? (
+            <>
+              <form onSubmit={(e) => void handleSendDiscordCode(e, { channel: discordChannel })} style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', marginBottom: '0.95rem' }}>
+                <label htmlFor="discord-channel" style={{ fontSize: '0.8rem', fontWeight: 600 }}>Server channel</label>
+                <span id="discord-channel-help" style={{ fontSize: '0.74rem', color: 'var(--color-muted-foreground)' }}>
+                  Add the bot to your server (once per server). Then right-click the channel, choose <strong>Copy Link</strong> and paste it here.
+                </span>
+                <input
+                  id="discord-channel"
+                  aria-describedby="discord-channel-help"
+                  className="input"
+                  value={discordChannel}
+                  onChange={(e) => setDiscordChannel(e.target.value.trim())}
+                  placeholder="https://discord.com/channels/..."
+                  disabled={isBusy}
+                />
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                  {discordInviteUrl && (
+                    <a className="btn btn-secondary btn-sm" href={discordInviteUrl} target="_blank" rel="noopener noreferrer">
+                      <ExternalLink size={13} />
+                      Add bot to server
+                    </a>
+                  )}
+                  <button type="submit" className="btn btn-primary btn-sm" disabled={isBusy || !discordChannel}>
                     <Send size={13} />
-                    {busyAction === 'DISCORD_TEST' ? 'Sending…' : 'Send test'}
+                    {busyAction === 'DISCORD_CHANNEL' ? 'Sending code…' : 'Send code to channel'}
                   </button>
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => void handleDisconnectPlatform('DISCORD', 'Discord')} disabled={isBusy}>
-                    <Trash2 size={13} />
-                    Disconnect
+                </div>
+              </form>
+              <form onSubmit={(e) => void handleSendDiscordCode(e, { user_id: discordUserId })} style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', marginBottom: '0.95rem' }}>
+                <label htmlFor="discord-user-id" style={{ fontSize: '0.8rem', fontWeight: 600 }}>Personal messages (optional)</label>
+                <span id="discord-user-id-help" style={{ fontSize: '0.74rem', color: 'var(--color-muted-foreground)' }}>
+                  You must be in a server that has the bot, because Discord only lets bots message people they share a server with. In Discord, turn on Settings → Advanced → Developer Mode, then right-click your name and choose <strong>Copy User ID</strong>.
+                </span>
+                <input
+                  id="discord-user-id"
+                  aria-describedby="discord-user-id-help"
+                  className="input"
+                  inputMode="numeric"
+                  pattern="[0-9]{15,25}"
+                  title="Your numeric Discord user ID"
+                  value={discordUserId}
+                  onChange={(e) => setDiscordUserId(e.target.value.trim())}
+                  placeholder="Your Discord user ID"
+                  disabled={isBusy}
+                />
+                <div>
+                  <button type="submit" className="btn btn-primary btn-sm" disabled={isBusy || !discordUserId}>
+                    <Send size={13} />
+                    {busyAction === 'DISCORD_LINK' ? 'Sending code…' : 'Send me a code'}
                   </button>
-                </>
-              )}
+                </div>
+              </form>
+            </>
+          ) : (
+            <form onSubmit={handleVerifyDiscord} style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', marginBottom: '0.95rem' }}>
+              <label htmlFor="discord-code" style={{ fontSize: '0.8rem', fontWeight: 600 }}>Code from the bot's message</label>
+              <input
+                id="discord-code"
+                className="input"
+                autoComplete="one-time-code"
+                maxLength={20}
+                value={discordCode}
+                onChange={(e) => setDiscordCode(e.target.value)}
+                disabled={isBusy}
+              />
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={isBusy || !discordCode.trim()}>
+                  <CheckCircle2 size={13} />
+                  {busyAction === 'DISCORD_VERIFY' ? 'Verifying…' : 'Verify code'}
+                </button>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDiscordLink(null)} disabled={isBusy}>
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+
+          {discord?.is_configured && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handleTestPlatform('DISCORD')} disabled={isBusy}>
+                <Send size={13} />
+                {busyAction === 'DISCORD_TEST' ? 'Sending…' : 'Send test'}
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => void handleDisconnectPlatform('DISCORD', 'Discord')} disabled={isBusy}>
+                <Trash2 size={13} />
+                Disconnect
+              </button>
             </div>
-          </form>
+          )}
         </div>
 
         {/* Telegram */}
@@ -393,17 +478,6 @@ export const StreamingConnectionsCard: React.FC = () => {
             </div>
           )}
         </div>}
-
-        {upcomingApps.length > 0 && (
-          <div style={{ paddingTop: '0.7rem', borderTop: '1px solid var(--color-border)', display: 'flex', flexWrap: 'wrap', gap: '0.45rem', alignItems: 'center' }}>
-            <span style={{ fontSize: '0.74rem', color: 'var(--color-muted-foreground)' }}>Coming soon:</span>
-            {upcomingApps.map((app) => (
-              <span key={app.platform_name} className="status-chip" style={{ fontSize: '0.7rem', opacity: 0.75 }}>
-                {app.label}
-              </span>
-            ))}
-          </div>
-        )}
       </div>
     </div>
   );

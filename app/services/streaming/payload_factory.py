@@ -101,7 +101,6 @@ class DiscordPayloadFactory(NotificationPayloadFactory):
             fields.append({"name": "Total Marks", "value": str(event.total_marks), "inline": True})
 
         return {
-            "username": "ClassOverFlow",
             "embeds": [
                 {
                     "author": {"name": header},

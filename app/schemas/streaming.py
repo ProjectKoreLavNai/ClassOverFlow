@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-PlatformName = Literal["DISCORD", "TELEGRAM", "WHATSAPP", "MESSENGER", "EMAIL"]
+PlatformName = Literal["DISCORD", "TELEGRAM", "WHATSAPP", "EMAIL"]
 SupportedActivePlatform = Literal["DISCORD", "TELEGRAM"]
 CRNoticeType = Literal["DEADLINE_ALERT", "SCHEDULE_UPDATE"]
 
@@ -17,9 +18,53 @@ class PlatformUpsertRequest(BaseModel):
         default=None,
         min_length=5,
         max_length=500,
-        description="Platform destination (Discord Webhook URL or Telegram Chat ID). Omit to keep existing.",
+        description="Platform destination (for example a Telegram Chat ID). Omit to keep existing.",
     )
     is_enabled: bool = True
+
+
+class DiscordLinkRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: str | None = Field(default=None, pattern=r"^[0-9]{15,25}$")
+    channel: str | None = Field(default=None, max_length=200, description="Channel link or channel ID")
+
+    @field_validator("channel")
+    @classmethod
+    def channel_id_only(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        match = re.fullmatch(
+            r"(?:https://(?:ptb\.|canary\.)?discord\.com/channels/[0-9]{15,25}/)?([0-9]{15,25})/?",
+            value.strip(),
+        )
+        if match is None:
+            raise ValueError("Paste the link of a Discord server channel")
+        return match[1]
+
+    @model_validator(mode="after")
+    def exactly_one_target(self) -> "DiscordLinkRequest":
+        if (self.user_id is None) == (self.channel is None):
+            raise ValueError("Send either user_id or channel")
+        return self
+
+
+class DiscordInviteResponse(BaseModel):
+    invite_url: str
+
+
+class DiscordLinkResponse(BaseModel):
+    platform_name: Literal["DISCORD"] = "DISCORD"
+    verification_token: str
+    expires_in_seconds: int
+    detail: str
+
+
+class DiscordVerifyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    verification_token: str = Field(..., min_length=10, max_length=4096)
+    code: str = Field(..., min_length=1, max_length=20)
 
 
 class TelegramLinkResponse(BaseModel):
@@ -56,7 +101,6 @@ class PlatformStatusResponse(BaseModel):
     platform_name: PlatformName
     label: str
     supported: bool
-    coming_soon: bool
     is_configured: bool
     is_enabled: bool
     masked_destination: str | None = None
@@ -67,7 +111,6 @@ class CourseStreamingPreferenceItem(BaseModel):
     platform_name: PlatformName
     label: str
     supported: bool
-    coming_soon: bool
     is_connected: bool
     is_enabled: bool
 

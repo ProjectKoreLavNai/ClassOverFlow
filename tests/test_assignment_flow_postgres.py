@@ -207,7 +207,7 @@ async def _run(scenario, role, monkeypatch):
                     student_id,
                 )
                 destination = encrypt_destination(
-                    f"https://discord.com/api/webhooks/{student_id}/{uuid4().hex}"
+                    f"{10**17 + student_id}"
                 )
                 flow.destinations[destination] = student_id
                 await db.execute(

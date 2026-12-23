@@ -9,7 +9,7 @@ import { DEMO_ACCOUNTS, DEMO_ENABLED, DEMO_PASSWORD } from '../../config/demoAcc
 import { useRetryCountdown } from '../../utils/useRetryCountdown';
 
 const FEATURES = [
-  ['Course stream', 'Announcements that also reach the class Discord channel and Messenger group.'],
+  ['Course stream', 'Announcements that can also reach students on Discord, Telegram and email.'],
   ['Syllabus coverage', 'Tick off topics as they are taught; students see what is left before the exam.'],
   ['Attendance & gradebook', 'Daily attendance with the 75% minimum flagged, plus a separate course gradebook.'],
   ['AI studio', 'Lecture plans and quizzes for teachers, revision notes from slides for students.'],

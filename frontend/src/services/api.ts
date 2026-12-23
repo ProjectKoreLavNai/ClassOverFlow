@@ -1929,6 +1929,27 @@ class ApiClient {
     return res.data;
   }
 
+  public async getDiscordInviteUrl(): Promise<string> {
+    const res = await this.request<{ data: { invite_url: string } }>('/api/v1/streaming/platforms/DISCORD/invite');
+    return res.data.invite_url;
+  }
+
+  public async createDiscordLink(target: { user_id: string } | { channel: string }): Promise<DiscordLinkResponse> {
+    const res = await this.request<{ data: DiscordLinkResponse }>('/api/v1/streaming/platforms/DISCORD/link', {
+      method: 'POST',
+      body: JSON.stringify(target),
+    });
+    return res.data;
+  }
+
+  public async verifyDiscordLink(verificationToken: string, code: string): Promise<StreamingPlatformStatus> {
+    const res = await this.request<{ data: StreamingPlatformStatus }>('/api/v1/streaming/platforms/DISCORD/verify', {
+      method: 'POST',
+      body: JSON.stringify({ verification_token: verificationToken, code }),
+    });
+    return res.data;
+  }
+
   public async createTelegramLink(): Promise<TelegramLinkResponse> {
     const res = await this.request<{ data: TelegramLinkResponse }>('/api/v1/streaming/platforms/TELEGRAM/link', {
       method: 'POST',
@@ -2298,10 +2319,9 @@ class ApiClient {
 }
 
 export interface StreamingPlatformStatus {
-  platform_name: 'DISCORD' | 'TELEGRAM' | 'WHATSAPP' | 'MESSENGER' | 'EMAIL';
+  platform_name: 'DISCORD' | 'TELEGRAM' | 'WHATSAPP' | 'EMAIL';
   label: string;
   supported: boolean;
-  coming_soon: boolean;
   is_configured: boolean;
   is_enabled: boolean;
   masked_destination?: string | null;
@@ -2309,12 +2329,18 @@ export interface StreamingPlatformStatus {
 }
 
 export interface CourseStreamingPreference {
-  platform_name: 'DISCORD' | 'TELEGRAM' | 'WHATSAPP' | 'MESSENGER' | 'EMAIL';
+  platform_name: 'DISCORD' | 'TELEGRAM' | 'WHATSAPP' | 'EMAIL';
   label: string;
   supported: boolean;
-  coming_soon: boolean;
   is_connected: boolean;
   is_enabled: boolean;
+}
+
+export interface DiscordLinkResponse {
+  platform_name: 'DISCORD';
+  verification_token: string;
+  expires_in_seconds: number;
+  detail: string;
 }
 
 export interface TelegramLinkResponse {

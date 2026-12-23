@@ -1,6 +1,6 @@
 from app.services.streaming.adapters import (
     DeliveryResult,
-    DiscordWebhookAdapter,
+    DiscordBotAdapter,
     NotificationAdapter,
     TelegramBotAdapter,
     build_default_adapters,
@@ -18,7 +18,7 @@ __all__ = [
     "CircuitBreaker",
     "DeliveryResult",
     "DiscordPayloadFactory",
-    "DiscordWebhookAdapter",
+    "DiscordBotAdapter",
     "NotificationAdapter",
     "NotificationPayloadFactory",
     "StreamingEvent",

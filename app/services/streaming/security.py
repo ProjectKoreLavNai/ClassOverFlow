@@ -12,9 +12,8 @@ from fastapi import HTTPException, status
 
 from app.config import settings
 
-_DISCORD_WEBHOOK_RE = re.compile(
-    r"^https://(?:ptb\.|canary\.)?(?:discord|discordapp)\.com/api/webhooks/\d{15,25}/[A-Za-z0-9_-]{30,120}$"
-)
+# Saved as "<personal chat id>,<server channel id>"; either side may be missing.
+_DISCORD_DESTINATION_RE = re.compile(r"^(?=.)(?P<inbox>[0-9]{15,25})?(?:,(?P<server>[0-9]{15,25}))?$")
 _TELEGRAM_CHAT_ID_RE = re.compile(r"^-?\d{5,20}$")
 _WHATSAPP_NUMBER_RE = re.compile(r"^[1-9]\d{7,14}$")
 
@@ -35,18 +34,21 @@ def _get_fernet() -> Fernet:
     return Fernet(base64.urlsafe_b64encode(derived))
 
 
+def split_discord_destination(plaintext: str) -> dict[str, str]:
+    """Return the linked "inbox" and "server" channel ids. Old webhook URLs give nothing."""
+    match = _DISCORD_DESTINATION_RE.match(plaintext)
+    return {name: chat for name, chat in match.groupdict().items() if chat} if match else {}
+
+
 def validate_platform_destination(platform_name: str, destination: str) -> str:
     """Validate and normalize a user's external platform destination to prevent SSRF."""
     cleaned = destination.strip()
     upper = platform_name.upper()
     if upper == "DISCORD":
-        if not _DISCORD_WEBHOOK_RE.match(cleaned):
+        if not _DISCORD_DESTINATION_RE.match(cleaned):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=(
-                    "Invalid Discord Webhook URL. Expected format: "
-                    "https://discord.com/api/webhooks/<id>/<token>"
-                ),
+                detail="Invalid Discord connection. Connect Discord again.",
             )
         return cleaned
     if upper == "TELEGRAM":
@@ -65,7 +67,7 @@ def validate_platform_destination(platform_name: str, destination: str) -> str:
         return cleaned
     raise HTTPException(
         status_code=status.HTTP_400_BAD_REQUEST,
-        detail=f"{upper} streaming is coming soon and not yet configurable.",
+        detail=f"{upper} streaming is not available.",
     )
 
 
@@ -87,13 +89,12 @@ def decrypt_destination(ciphertext: str) -> str:
 
 def mask_plaintext_destination(platform_name: str, plaintext: str) -> str:
     """Return a safe masked preview from a plaintext destination."""
-    if platform_name.upper() == "DISCORD" and "/webhooks/" in plaintext:
-        prefix, _, tail = plaintext.partition("/webhooks/")
-        parts = tail.split("/", 1)
-        webhook_id = parts[0] if parts else ""
-        token = parts[1] if len(parts) > 1 else ""
-        suffix = token[-4:] if len(token) >= 4 else "••••"
-        return f"{prefix}/webhooks/{webhook_id}/••••{suffix}"
+    if platform_name.upper() == "DISCORD":
+        labels = {"server": "Server channel", "inbox": "Personal messages"}
+        chats = split_discord_destination(plaintext)
+        return " + ".join(label for name, label in labels.items() if name in chats) or (
+            "Old webhook, no longer used. Connect again."
+        )
 
     if platform_name.upper() in {"TELEGRAM", "WHATSAPP"}:
         if len(plaintext) <= 5:
@@ -106,7 +107,7 @@ def mask_plaintext_destination(platform_name: str, plaintext: str) -> str:
 
 
 def mask_destination(platform_name: str, ciphertext: str) -> str:
-    """Decrypt and return a safe masked preview without exposing the secret webhook/chat ID."""
+    """Decrypt and return a safe masked preview without exposing the chat ID."""
     try:
         plaintext = decrypt_destination(ciphertext)
     except ValueError:
@@ -114,9 +115,11 @@ def mask_destination(platform_name: str, ciphertext: str) -> str:
     return mask_plaintext_destination(platform_name, plaintext)
 
 
-def create_telegram_link_challenge(student_id: int) -> tuple[str, str]:
-    """Return (link_code, signed_verification_token) for Telegram or WhatsApp linking."""
-    link_code = f"cf_{secrets.token_urlsafe(12)}"
+def create_telegram_link_challenge(
+    student_id: int, link_code: str | None = None
+) -> tuple[str, str]:
+    """Return (link_code, encrypted_verification_token) for linking a personal chat."""
+    link_code = link_code or f"cf_{secrets.token_urlsafe(12)}"
     payload = {
         "sid": student_id,
         "code": link_code,
@@ -129,7 +132,7 @@ def create_telegram_link_challenge(student_id: int) -> tuple[str, str]:
 def verify_telegram_link_token(
     student_id: int, verification_token: str, label: str = "Telegram"
 ) -> str:
-    """Validate a signed Telegram or WhatsApp link token and return the expected code."""
+    """Validate an encrypted link token and return the expected code."""
     try:
         raw = _get_fernet().decrypt(verification_token.encode("utf-8")).decode("utf-8")
         data = json.loads(raw)

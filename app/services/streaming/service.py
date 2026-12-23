@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import logging
+import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
@@ -23,6 +25,10 @@ from app.schemas.streaming import (
     CourseStreamingPreferenceUpdate,
     CRBroadcastRequest,
     CRBroadcastResponse,
+    DiscordInviteResponse,
+    DiscordLinkRequest,
+    DiscordLinkResponse,
+    DiscordVerifyRequest,
     PlatformStatusResponse,
     PlatformTestResponse,
     PlatformUpsertRequest,
@@ -40,6 +46,7 @@ from app.services.streaming.security import (
     decrypt_destination,
     encrypt_destination,
     mask_destination,
+    split_discord_destination,
     validate_platform_destination,
     verify_telegram_link_token,
 )
@@ -48,17 +55,15 @@ from app.services.streaming.whatsapp_webhook import find_number_for_code
 logger = logging.getLogger(__name__)
 
 PLATFORM_CATALOG: list[dict] = [
-    {"platform_name": "DISCORD", "label": "Discord", "supported": True, "coming_soon": False},
-    {"platform_name": "TELEGRAM", "label": "Telegram", "supported": True, "coming_soon": False},
-    {"platform_name": "EMAIL", "label": "Email", "supported": True, "coming_soon": False},
-    # Stays "coming soon" until every WhatsApp credential is set in .env.
+    {"platform_name": "DISCORD", "label": "Discord", "supported": True},
+    {"platform_name": "TELEGRAM", "label": "Telegram", "supported": True},
+    {"platform_name": "EMAIL", "label": "Email", "supported": True},
+    # Hidden until every WhatsApp credential is set in .env.
     {
         "platform_name": "WHATSAPP",
         "label": "WhatsApp",
         "supported": settings.whatsapp_configured,
-        "coming_soon": not settings.whatsapp_configured,
     },
-    {"platform_name": "MESSENGER", "label": "Messenger", "supported": False, "coming_soon": True},
 ]
 _PLATFORM_META = {item["platform_name"]: item for item in PLATFORM_CATALOG}
 # Assignments, quizzes and polls stay off email to save the daily email allowance.
@@ -147,7 +152,10 @@ class NotificationDispatcher:
                 await finish("SENT", attempt)
                 return True
 
-            self.circuit_breaker.record_failure(target.platform_name)
+            # A refused recipient (blocked bot, deleted channel) is not an outage, so it must not
+            # stop delivery to the rest of the class.
+            if result.retryable:
+                self.circuit_breaker.record_failure(target.platform_name)
             if not result.retryable or attempt >= self.max_retries:
                 logger.warning(
                     "Notification %s to %s failed permanently: %s",
@@ -175,13 +183,22 @@ class NotificationDispatcher:
         rls_user_role: str | None = None,
     ) -> None:
         final_statuses: list[dict] = []
+        # Sent on behalf of several queue rows: (row, every destination that must succeed).
+        shared: list[tuple[DispatchTarget, list[str]]] = []
         emails = [target for target in targets if target.platform_name == "EMAIL"]
+        discord = [target for target in targets if target.platform_name == "DISCORD"]
+        targets = [target for target in targets if target.platform_name not in {"EMAIL", "DISCORD"}]
+        if discord:
+            shared += [(t, list(split_discord_destination(t.destination_url).values())) for t in discord]
+            # A server channel linked by several students still gets each alert once.
+            chats = dict.fromkeys(chat for _, row_chats in shared for chat in row_chats)
+            targets += [DispatchTarget(None, "DISCORD", chat) for chat in chats]
         if emails:
             # One request for the whole class keeps clear of the email provider's rate limit.
-            targets = [target for target in targets if target.platform_name != "EMAIL"]
-            targets.append(
-                DispatchTarget(None, "EMAIL", ",".join(target.destination_url for target in emails))
-            )
+            addresses = ",".join(target.destination_url for target in emails)
+            shared += [(target, [addresses]) for target in emails]
+            targets.append(DispatchTarget(None, "EMAIL", addresses))
+        targets = [target for target in targets if target.platform_name in payloads_by_platform]
         tasks = [
             self.dispatch_single(
                 target,
@@ -191,20 +208,26 @@ class NotificationDispatcher:
                 final_statuses=final_statuses,
             )
             for target in targets
-            if target.platform_name in payloads_by_platform
         ]
-        if tasks:
-            results = await asyncio.gather(*tasks, return_exceptions=True)
-            if emails:
-                final_statuses.extend(
-                    {
-                        "notification_id": target.notification_id,
-                        "status": "SENT" if results[-1] is True else "FAILED",
-                        "retry_count": 0,
-                    }
-                    for target in emails
-                    if target.notification_id is not None
-                )
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        sent = {
+            (target.platform_name, target.destination_url)
+            for target, result in zip(targets, results)
+            if result is True
+        }
+        final_statuses.extend(
+            {
+                "notification_id": row.notification_id,
+                "status": (
+                    "SENT"
+                    if destinations and all((row.platform_name, item) in sent for item in destinations)
+                    else "FAILED"
+                ),
+                "retry_count": 0,
+            }
+            for row, destinations in shared
+            if row.notification_id is not None
+        )
         # Previously every recipient opened its own database session to record "SENT", so a
         # course with 60 subscribers grabbed up to 60 pooled connections at once (pool max is
         # 20) and other users' requests queued behind them. Now: one session, one statement.
@@ -301,7 +324,7 @@ class StreamingService:
         if require_active and not meta["supported"]:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"{meta['label']} streaming is coming soon.",
+                detail=f"{meta['label']} streaming is not available on this server.",
             )
         return upper
 
@@ -328,7 +351,6 @@ class StreamingService:
                     platform_name=meta["platform_name"],
                     label=meta["label"],
                     supported=meta["supported"],
-                    coming_soon=meta["coming_soon"],
                     is_configured=row is not None,
                     is_enabled=bool(row["is_enabled"]) if row else False,
                     masked_destination=(
@@ -352,11 +374,19 @@ class StreamingService:
     ) -> PlatformStatusResponse:
         student_id = StreamingService._require_student_or_cr(user)
         upper = StreamingService._validate_platform_name(platform_name, require_active=True)
-        if upper == "WHATSAPP" and payload.destination_id is not None and not ownership_verified:
-            # Otherwise a student could sign someone else's phone up for alerts.
+        if (
+            upper in {"WHATSAPP", "DISCORD"}
+            and payload.destination_id is not None
+            and not ownership_verified
+        ):
+            # Otherwise a student could sign someone else up for alerts.
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Use Connect WhatsApp to link your number.",
+                detail=(
+                    "Use Connect WhatsApp to link your number."
+                    if upper == "WHATSAPP"
+                    else "Connect Discord with the code the bot sends."
+                ),
             )
 
         existing = (
@@ -400,7 +430,6 @@ class StreamingService:
             platform_name=upper,
             label=meta["label"],
             supported=meta["supported"],
-            coming_soon=meta["coming_soon"],
             is_configured=True,
             is_enabled=bool(saved["is_enabled"]),
             masked_destination=mask_destination(upper, saved["destination_id"]),
@@ -423,6 +452,93 @@ class StreamingService:
             return
         if _MEMORY_USER_PLATFORMS.pop((student_id, upper), None) is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Platform connection not found")
+
+    @staticmethod
+    async def get_discord_invite(
+        user: dict,
+        dispatcher: NotificationDispatcher,
+    ) -> DiscordInviteResponse:
+        StreamingService._require_student_or_cr(user)
+        try:
+            return DiscordInviteResponse(invite_url=await dispatcher.adapters["DISCORD"].get_invite_url())
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+
+    @staticmethod
+    async def create_discord_link(
+        payload: DiscordLinkRequest,
+        user: dict,
+        dispatcher: NotificationDispatcher,
+    ) -> DiscordLinkResponse:
+        """Send a code to the inbox or server channel; typing it back proves the student can read it."""
+        student_id = StreamingService._require_student_or_cr(user)
+        adapter = dispatcher.adapters["DISCORD"]
+        try:
+            chat_id = payload.channel or await adapter.open_direct_message(payload.user_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        code = secrets.token_hex(4)
+        result = await adapter.send(
+            chat_id,
+            {
+                "content": (
+                    f"ClassOverFlow code: **{code}**. Enter it on your profile page to get "
+                    "class alerts here. If you did not ask for this, ignore this message."
+                )
+            },
+        )
+        if not result.success:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=result.error or "Could not send the Discord message",
+            )
+        _, verification_token = create_telegram_link_challenge(
+            student_id, f"{'server' if payload.channel else 'inbox'}:{chat_id}:{code}"
+        )
+        return DiscordLinkResponse(
+            verification_token=verification_token,
+            expires_in_seconds=max(60, settings.telegram_link_ttl_seconds),
+            detail=(
+                "The bot posted a code in that channel. Enter it below."
+                if payload.channel
+                else "We sent a code to your Discord messages. Enter it below."
+            ),
+        )
+
+    @staticmethod
+    async def verify_discord_link(
+        payload: DiscordVerifyRequest,
+        user: dict,
+        session: AsyncSession | None = None,
+    ) -> PlatformStatusResponse:
+        student_id = StreamingService._require_student_or_cr(user)
+        expected = verify_telegram_link_token(student_id, payload.verification_token, "Discord")
+        target, _, rest = expected.partition(":")
+        chat_id, _, code = rest.partition(":")
+        if not code or not hmac.compare_digest(payload.code.strip().lower().encode(), code.encode()):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="That code is not right. Copy it from the bot's message.",
+            )
+        row = (
+            await StreamingRepository(session).get_user_platform(student_id, "DISCORD")
+            if session is not None
+            else _MEMORY_USER_PLATFORMS.get((student_id, "DISCORD"))
+        )
+        try:
+            chats = split_discord_destination(decrypt_destination(row["destination_id"])) if row else {}
+        except ValueError:
+            chats = {}
+        # Linking one side keeps the other, so a student can have both.
+        chats[target] = chat_id
+        destination = chats.get("inbox", "") + (f",{chats['server']}" if "server" in chats else "")
+        return await StreamingService.upsert_platform(
+            "DISCORD",
+            PlatformUpsertRequest(destination_id=destination, is_enabled=True),
+            user,
+            session,
+            ownership_verified=True,
+        )
 
     @staticmethod
     async def create_telegram_link(
@@ -584,12 +700,21 @@ class StreamingService:
         adapter = dispatcher.adapters.get(upper)
         if adapter is None:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported platform")
-        result = await adapter.send(plaintext_url, payload)
-        if not result.success:
+        destinations = (
+            list(split_discord_destination(plaintext_url).values()) if upper == "DISCORD" else [plaintext_url]
+        )
+        if not destinations:
             raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=result.error or "Failed to deliver test message",
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Discord webhooks are no longer used. Connect Discord again.",
             )
+        for destination in destinations:
+            result = await adapter.send(destination, payload)
+            if not result.success:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=result.error or "Failed to deliver test message",
+                )
         return PlatformTestResponse(
             platform_name=upper,
             delivered=True,
@@ -625,7 +750,6 @@ class StreamingService:
                 platform_name=meta["platform_name"],
                 label=meta["label"],
                 supported=meta["supported"],
-                coming_soon=meta["coming_soon"],
                 is_connected=meta["platform_name"] == "EMAIL"
                 or connected_map.get(meta["platform_name"], False),
                 is_enabled=pref_map.get(meta["platform_name"], False),
@@ -694,7 +818,6 @@ class StreamingService:
             platform_name=upper,
             label=meta["label"],
             supported=meta["supported"],
-            coming_soon=meta["coming_soon"],
             is_connected=upper == "EMAIL" or is_connected,
             is_enabled=payload.is_enabled,
         )

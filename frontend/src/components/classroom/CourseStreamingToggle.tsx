@@ -19,7 +19,7 @@ export const CourseStreamingToggle: React.FC<Props> = ({ courseId }) => {
     setError(null);
     api.listCourseStreamingPreferences(courseId)
       .then((data) => {
-        if (active) setPrefs(data);
+        if (active) setPrefs(data.filter((pref) => pref.supported));
       })
       .catch((err) => {
         if (active) setError(err instanceof Error ? err.message : 'Unable to load streaming preferences');
@@ -31,7 +31,6 @@ export const CourseStreamingToggle: React.FC<Props> = ({ courseId }) => {
   }, [courseId]);
 
   const handleToggle = async (pref: CourseStreamingPreference) => {
-    if (!pref.supported) return;
     setSavingPlatform(pref.platform_name);
     setError(null);
     setFeedback(null);
@@ -53,7 +52,7 @@ export const CourseStreamingToggle: React.FC<Props> = ({ courseId }) => {
     }
   };
 
-  const hasUnlinked = prefs.some((p) => p.supported && !p.is_connected);
+  const hasUnlinked = prefs.some((p) => !p.is_connected);
 
   return (
     <section className="panel" aria-labelledby="course-streaming-title">
@@ -77,26 +76,20 @@ export const CourseStreamingToggle: React.FC<Props> = ({ courseId }) => {
             <label
               key={pref.platform_name}
               className="check"
-              style={{
-                justifyContent: 'space-between',
-                opacity: pref.supported ? 1 : 0.6,
-                cursor: pref.supported ? 'pointer' : 'not-allowed',
-              }}
+              style={{ justifyContent: 'space-between' }}
             >
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
                 <input
                   type="checkbox"
                   checked={pref.is_enabled}
-                  disabled={!pref.supported || savingPlatform === pref.platform_name || (pref.supported && !pref.is_connected && !pref.is_enabled)}
+                  disabled={savingPlatform === pref.platform_name || (!pref.is_connected && !pref.is_enabled)}
                   onChange={() => void handleToggle(pref)}
                 />
                 <span>{pref.label}</span>
               </span>
-              {pref.coming_soon ? (
-                <span className="status-chip" style={{ fontSize: '0.68rem' }}>Soon</span>
-              ) : !pref.is_connected ? (
+              {!pref.is_connected && (
                 <span className="status-chip" style={{ fontSize: '0.68rem' }}>Not linked</span>
-              ) : null}
+              )}
             </label>
           ))}
 

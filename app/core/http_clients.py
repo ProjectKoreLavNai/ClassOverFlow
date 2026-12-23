@@ -55,7 +55,7 @@ _KEEPALIVE_LIMITS = httpx.Limits(max_connections=50, max_keepalive_connections=2
 
 # Supabase Storage uploads/downloads (private submission files and attachments).
 storage_http = SharedAsyncClient(timeout=60.0, limits=_KEEPALIVE_LIMITS)
-# Discord webhooks and the Telegram Bot API (per-request timeouts are passed on each call).
+# The Discord and Telegram Bot APIs (per-request timeouts are passed on each call).
 streaming_http = SharedAsyncClient(timeout=10.0, limits=_KEEPALIVE_LIMITS)
 
 
