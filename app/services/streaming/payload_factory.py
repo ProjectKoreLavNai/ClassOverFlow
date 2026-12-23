@@ -270,7 +270,34 @@ class WhatsAppPayloadFactory(NotificationPayloadFactory):
         cleaned = " ".join(value.split()) or "-"
         return cleaned if len(cleaned) <= limit else cleaned[: limit - 3] + "..."
 
+    @staticmethod
+    def _deadline(event: StreamingEvent) -> str:
+        if event.deadline is None:
+            return ""
+        deadline_utc = (
+            event.deadline.replace(tzinfo=timezone.utc)
+            if event.deadline.tzinfo is None
+            else event.deadline.astimezone(timezone.utc)
+        )
+        return deadline_utc.strftime("%b %d, %Y at %H:%M UTC")
+
+    def _build_free_text(self, event: StreamingEvent) -> dict:
+        label = self._LABELS.get(event.event_type, "New announcement")
+        lines = [f"*[{event.course_code}] {label}*", event.title, f"Posted by {event.author_name}"]
+        if event.deadline is not None:
+            lines.append(f"Due: {self._deadline(event)}")
+        content = (event.content or "").strip()
+        if content and event.event_type != "QUIZ_PUBLISHED":
+            lines += ["", content if len(content) <= 1800 else content[:1797] + "..."]
+        return {
+            "messaging_product": "whatsapp",
+            "type": "text",
+            "text": {"body": "\n".join(lines)[:4096]},
+        }
+
     def build_payload(self, event: StreamingEvent) -> dict:
+        if settings.whatsapp_free_text:
+            return self._build_free_text(event)
         template: dict = {
             "name": settings.whatsapp_template_name,
             "language": {"code": settings.whatsapp_template_language},
@@ -278,12 +305,7 @@ class WhatsAppPayloadFactory(NotificationPayloadFactory):
         if settings.whatsapp_template_name != "hello_world":
             update = f"{self._LABELS.get(event.event_type, 'New announcement')}: {event.title}"
             if event.deadline is not None:
-                deadline_utc = (
-                    event.deadline.replace(tzinfo=timezone.utc)
-                    if event.deadline.tzinfo is None
-                    else event.deadline.astimezone(timezone.utc)
-                )
-                update += f" (due {deadline_utc.strftime('%b %d, %Y at %H:%M UTC')})"
+                update += f" (due {self._deadline(event)})"
             if (event.content or "").strip() and event.event_type != "QUIZ_PUBLISHED":
                 update += f" - {event.content}"
             template["components"] = [

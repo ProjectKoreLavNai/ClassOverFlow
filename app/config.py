@@ -54,6 +54,9 @@ class Settings(BaseSettings):
     whatsapp_verify_token: str | None = None
     whatsapp_template_name: str = "hello_world"
     whatsapp_template_language: str = "en_US"
+    # Sends the full text without a template. WhatsApp only delivers it to people who messaged
+    # the business number in the last 24 hours, so this is for demos, not a whole class.
+    whatsapp_free_text: bool = False
     whatsapp_api_version: str = "v23.0"
     ai_api_key: str | None = None
     ai_base_url: str = "https://api.openai.com/v1/chat/completions"
