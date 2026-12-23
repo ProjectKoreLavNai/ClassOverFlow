@@ -147,6 +147,9 @@ def course_alerts(monkeypatch):
     monkeypatch.setattr(CourseService, "require_course_access", staticmethod(access))
     monkeypatch.setattr(streaming, "_MEMORY_USER_PLATFORMS", {})
     monkeypatch.setattr(streaming, "_MEMORY_COURSE_PREFS", {})
+    students = {student["email"]: student for student in map(_learner, (11, 12, 13))}
+    monkeypatch.setattr(streaming.InMemoryStore, "users", students)
+    monkeypatch.setattr(streaming.InMemoryStore, "memberships", {(1, email) for email in students})
     monkeypatch.setattr(streaming, "spawn_background", tasks.append)
     return tasks
 
