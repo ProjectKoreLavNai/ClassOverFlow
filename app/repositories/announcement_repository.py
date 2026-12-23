@@ -62,6 +62,8 @@ _ANNOUNCEMENT_FROM = """
 
 
 class AnnouncementRepository:
+    _UPDATABLE_COLUMNS = frozenset({"title", "content"})
+
     def __init__(self, session: AsyncSession):
         self.session = session
 
@@ -254,6 +256,9 @@ class AnnouncementRepository:
         )
 
     async def update(self, announcement_id: int, values: dict) -> dict | None:
+        invalid = set(values) - self._UPDATABLE_COLUMNS
+        if invalid:
+            raise ValueError(f"Unsupported announcement update columns: {sorted(invalid)}")
         assignments = ", ".join(f"{column} = :{column}" for column in values)
         if assignments:
             await self.session.execute(

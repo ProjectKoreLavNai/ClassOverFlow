@@ -958,7 +958,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public;
 
 DROP TRIGGER IF EXISTS trg_audit_marks ON marks;
 CREATE TRIGGER trg_audit_marks
@@ -987,7 +987,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public;
 
 DROP TRIGGER IF EXISTS trg_audit_student_status ON students;
 CREATE TRIGGER trg_audit_student_status
@@ -1007,7 +1007,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public;
 
 DROP TRIGGER IF EXISTS trg_audit_teacher_status ON teachers;
 CREATE TRIGGER trg_audit_teacher_status
@@ -1027,7 +1027,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public;
 
 DROP TRIGGER IF EXISTS trg_audit_user_role ON users;
 CREATE TRIGGER trg_audit_user_role
@@ -1048,7 +1048,7 @@ BEGIN
     );
     RETURN OLD;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public;
 
 DROP TRIGGER IF EXISTS trg_audit_course_delete ON courses;
 CREATE TRIGGER trg_audit_course_delete

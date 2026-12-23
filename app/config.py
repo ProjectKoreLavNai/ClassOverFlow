@@ -63,8 +63,9 @@ class Settings(BaseSettings):
     ai_base_url: str = "https://api.openai.com/v1/chat/completions"
     ai_model: str = "gpt-4o-mini"
     ai_timeout_seconds: int = Field(default=120, ge=1, le=120)
-    # Comma-separated website addresses allowed to call the API; "*" allows any.
-    cors_allowed_origins: str = "*"
+    # Comma-separated frontend origins allowed to call the API.
+    # Set CORS_ALLOWED_ORIGINS in the environment for production deployments.
+    cors_allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     @field_validator("jwt_secret_key")
     @classmethod

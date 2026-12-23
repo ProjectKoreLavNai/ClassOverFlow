@@ -25,6 +25,7 @@ from app.core.security import (
     verify_password,
 )
 from app.main import app
+from app.repositories.announcement_repository import AnnouncementRepository
 from app.repositories.class_material_repository import ClassMaterialRepository
 from app.repositories.course_repository import CourseRepository
 from app.repositories.in_memory_store import InMemoryStore
@@ -125,10 +126,22 @@ def test_responses_carry_security_headers_and_no_cookie_cors(monkeypatch):
     assert response.headers["x-frame-options"] == "DENY"
     assert response.headers["cache-control"] == "no-store"
     assert "access-control-allow-credentials" not in response.headers
-    assert response.headers["access-control-allow-origin"] == "*"
+    assert "access-control-allow-origin" not in response.headers
+    trusted = call("GET", "/api/v1/courses", headers={"Origin": "http://localhost:5173"})
+    assert trusted.headers["access-control-allow-origin"] == "http://localhost:5173"
+    assert "access-control-allow-credentials" not in trusted.headers
     assert "strict-transport-security" not in response.headers
     monkeypatch.setattr(settings, "environment", "production")
     assert "strict-transport-security" in call("GET", "/health/live").headers
+
+
+def test_repository_updates_reject_unknown_sql_columns():
+    with pytest.raises(ValueError):
+        asyncio.run(AnnouncementRepository(None).update(1, {"title; DROP TABLE users; --": "x"}))
+    with pytest.raises(ValueError):
+        asyncio.run(CourseRepository(None).update(1, {"teacher_id": 2}))
+    with pytest.raises(ValueError):
+        asyncio.run(ClassMaterialRepository(None).update(1, {"status": "PUBLISHED"}))
 
 
 @pytest.mark.parametrize("chunked", [False, True])

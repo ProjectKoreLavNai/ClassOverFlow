@@ -10,6 +10,8 @@ from app.services.assignment_audience import assigned_to
 
 
 class CalendarService:
+    _UPDATABLE_NOTE_COLUMNS = frozenset({"note_date", "title", "body"})
+
     @staticmethod
     def _require_database(session: AsyncSession | None) -> None:
         if session is None:
@@ -191,6 +193,14 @@ class CalendarService:
         CalendarService._require_note_role(user)
         CalendarService._require_database(session)
         values = payload.model_dump(exclude_unset=True)
+        invalid = set(values) - CalendarService._UPDATABLE_NOTE_COLUMNS
+        if invalid:
+            raise ValueError(f"Unsupported calendar note update columns: {sorted(invalid)}")
+        if not values:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="At least one field must be provided",
+            )
         assignments = ", ".join(f"{field} = :{field}" for field in values)
         values.update({"note_id": note_id, "user_id": user["user_id"]})
         result = await session.execute(

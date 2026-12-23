@@ -93,8 +93,9 @@ app.add_middleware(
     ],
     # Sign-in uses the Authorization header, never cookies, so other sites get no credentials.
     allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept"],
+    expose_headers=["Retry-After", "Content-Disposition"],
 )
 app.add_middleware(SecurityHeadersMiddleware)
 

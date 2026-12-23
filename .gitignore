@@ -5,3 +5,4 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 private_submission_files/
+strix_runs/

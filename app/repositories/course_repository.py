@@ -34,6 +34,15 @@ _COURSE_FROM = """
 
 
 class CourseRepository:
+    _UPDATABLE_COLUMNS = frozenset({
+        "course_name",
+        "course_code",
+        "description",
+        "syllabus",
+        "email_domain_restriction_enabled",
+        "allowed_email_domains",
+    })
+
     def __init__(self, session: AsyncSession):
         self.session = session
 
@@ -198,6 +207,9 @@ class CourseRepository:
         return bool(result.scalar_one())
 
     async def update(self, course_id: int, values: dict) -> dict | None:
+        invalid = set(values) - self._UPDATABLE_COLUMNS
+        if invalid:
+            raise ValueError(f"Unsupported course update columns: {sorted(invalid)}")
         assignments = ", ".join(f"{column} = :{column}" for column in values)
         if assignments:
             await self.session.execute(

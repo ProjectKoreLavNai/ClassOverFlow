@@ -17,6 +17,14 @@ _MATERIAL_FROM = """
 
 
 class ClassMaterialRepository:
+    _UPDATABLE_COLUMNS = frozenset({
+        "title",
+        "description",
+        "topic_id",
+        "material_type",
+        "external_url",
+    })
+
     def __init__(self, session: AsyncSession):
         self.session = session
 
@@ -116,6 +124,9 @@ class ClassMaterialRepository:
 
     async def update(self, material_id: int, values: dict) -> dict | None:
         if values:
+            invalid = set(values) - self._UPDATABLE_COLUMNS
+            if invalid:
+                raise ValueError(f"Unsupported material update columns: {sorted(invalid)}")
             assignments = ", ".join(f"{column} = :{column}" for column in values)
             await self.session.execute(
                 text(
