@@ -28,6 +28,7 @@ from app.services.assignment_service import AssignmentService
 from app.services.course_service import CourseService
 from app.services.quiz_ai import MCQGenerationProxy
 from app.schemas.lecture_summary import LectureSummary
+from app.core.text_sanitizer import sanitize_academic_text
 from app.services.supabase_storage import ASSIGNMENT_STORAGE_BUCKET, SupabaseStorage
 from app.services.storage import StorageService
 
@@ -425,29 +426,7 @@ class ClassMaterialService:
 
     @staticmethod
     def _sanitize_academic_text(text: str) -> str:
-        text = unicodedata.normalize("NFKC", text)
-        text = re.sub(
-            r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b",
-            "[REDACTED]",
-            text,
-            flags=re.IGNORECASE,
-        )
-        text = re.sub(
-            r"(?:\+?\d[\d\-\s().]{7,}\d)",
-            "[REDACTED]",
-            text,
-        )
-        text = re.sub(
-            r"(?i)\b(?:student|teacher|instructor|author|creator|created\s+by|"
-            r"submitted\s+by|name|registration(?:\s+number)?|student\s*id|roll(?:\s+)?no\.?)"
-            r"\s*(?:[:\-]|\s)\s*[^\n,;]+",
-            "[REDACTED]",
-            text,
-        )
-        text = re.sub(r"\b(?:ID|ROLL|REG(?:ISTRATION)?)[-:\s]*[A-Z0-9/-]{3,}\b", "[REDACTED]", text, flags=re.IGNORECASE)
-        text = re.sub(r"[ \t]+", " ", text)
-        text = re.sub(r"\n{3,}", "\n\n", text)
-        return text.strip()[:30000]
+        return sanitize_academic_text(text, 30000)
 
     @staticmethod
     def _extract_pdf_page_texts(content: bytes) -> list[str]:

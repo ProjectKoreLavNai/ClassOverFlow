@@ -72,7 +72,24 @@ async def register(
 
 
 @router.post("/login")
-async def login(payload: UserLogin, session: AsyncSession | None = Depends(get_db)):
+async def login(
+    payload: UserLogin,
+    request: Request,
+    session: AsyncSession | None = Depends(get_db),
+):
+    ip_address = request.client.host if request.client else "unknown"
+    await RequestRateLimiter.enforce(
+        action="login_ip",
+        principal=ip_address,
+        max_requests=20,
+        window_seconds=60,
+    )
+    await RequestRateLimiter.enforce(
+        action="login",
+        principal=str(payload.email).strip().casefold(),
+        max_requests=5,
+        window_seconds=60,
+    )
     token_data = await AuthService.login(payload, session)
     return {"data": token_data}
 

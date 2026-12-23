@@ -304,6 +304,22 @@ def test_u16_valid_refresh_token_is_single_use():
     assert error.value.status_code == 401
 
 
+def test_refresh_rejects_blocked_or_demoted_in_memory_account():
+    verified_user()
+    refresh_token = create_refresh_token("testuser@example.edu", "student", 1)
+
+    InMemoryStore.users["testuser@example.edu"]["is_verified"] = False
+    with pytest.raises(HTTPException) as blocked:
+        asyncio.run(AuthService.refresh(refresh_token))
+    assert blocked.value.status_code == 401
+
+    InMemoryStore.users["testuser@example.edu"]["is_verified"] = True
+    InMemoryStore.users["testuser@example.edu"]["role"] = "teacher"
+    with pytest.raises(HTTPException) as demoted:
+        asyncio.run(AuthService.refresh(refresh_token))
+    assert demoted.value.status_code == 401
+
+
 def test_u17_logout_revokes_both_tokens_and_rejects_repeated_logout():
     access_token = create_access_token("testuser@example.edu", "student", 1)
     refresh_token = create_refresh_token("testuser@example.edu", "student", 1)

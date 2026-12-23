@@ -147,10 +147,25 @@ class AuthService:
         if settings.storage_backend == "database":
             if not email or not role or not isinstance(user_id, int):
                 raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
+            if session is None:
+                raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Persistent authentication storage is unavailable")
+            account = await UserRepository(session).get_admin_user(user_id)
+            if (
+                account is None
+                or not account.get("is_verified", False)
+                or str(account["role"]).lower() != str(role).lower()
+            ):
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account state or role is no longer valid")
+            email = str(account["email"]).casefold()
+            role = str(account["role"]).lower()
         else:
             user = InMemoryStore.users.get(email)
             if not user:
                 raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
+            if not user.get("is_verified", True):
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account is unavailable")
+            if str(role).lower() != str(user["role"]).lower():
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token role is no longer valid")
             role = user["role"]
             user_id = user["user_id"]
 
