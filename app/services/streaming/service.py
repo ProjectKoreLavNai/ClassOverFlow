@@ -845,8 +845,15 @@ class StreamingService:
             if targets:
                 await session.commit()
         else:
+            enrolled_ids = {
+                InMemoryStore.users[email]["user_id"]
+                for cid, email in InMemoryStore.memberships
+                if cid == event.course_id and email in InMemoryStore.users
+            }
             for (cid, sid, pname), pref_enabled in _MEMORY_COURSE_PREFS.items():
-                if cid != event.course_id or not pref_enabled:
+                if cid != event.course_id or not pref_enabled or sid not in enrolled_ids:
+                    continue
+                if not _PLATFORM_META.get(pname, {}).get("supported"):
                     continue
                 if student_ids is not None and sid not in student_ids:
                     continue

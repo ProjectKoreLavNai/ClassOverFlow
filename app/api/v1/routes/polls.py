@@ -5,6 +5,7 @@ from app.core.deps import get_current_user, require_roles
 from app.db.database import get_db_with_user_context
 from app.schemas.poll import PollCreate, PollResponse, PollResultsEmailRequest, PollVoteRequest
 from app.services.poll_service import PollService
+from app.services.request_rate_limiter import RequestRateLimiter
 from app.services.streaming.service import (
     NotificationDispatcher,
     get_notification_dispatcher,
@@ -92,6 +93,7 @@ async def send_poll_results(
     user: dict = Depends(require_roles("student")),
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
+    await RequestRateLimiter.enforce_user("result_email", user, max_requests=10)
     return {
         "data": await PollService.send_results_email(
             poll_id,

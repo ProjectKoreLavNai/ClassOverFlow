@@ -12,8 +12,13 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.v1.api import api_router
 from app.config import settings
+from app.core.background import spawn_background
 from app.core.http_clients import close_shared_clients
-from app.core.middleware import DownloadAwareGZipMiddleware
+from app.core.middleware import (
+    BodySizeLimitMiddleware,
+    DownloadAwareGZipMiddleware,
+    SecurityHeadersMiddleware,
+)
 from app.db.database import check_database_connection, engine
 from app.repositories.in_memory_store import InMemoryStore
 
@@ -51,7 +56,7 @@ async def _quiz_expiration_loop():
 async def lifespan(_: FastAPI):
     expiration_task = None
     if settings.storage_backend == "database":
-        asyncio.create_task(_startup_db_check())
+        spawn_background(_startup_db_check())
         expiration_task = asyncio.create_task(_quiz_expiration_loop())
     else:
         InMemoryStore.seed_defaults()
@@ -80,13 +85,18 @@ app = FastAPI(
 )
 
 app.add_middleware(DownloadAwareGZipMiddleware, minimum_size=1000)
+app.add_middleware(BodySizeLimitMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=[
+        origin.strip().rstrip("/") for origin in settings.cors_allowed_origins.split(",") if origin.strip()
+    ],
+    # Sign-in uses the Authorization header, never cookies, so other sites get no credentials.
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(SecurityHeadersMiddleware)
 
 app.include_router(api_router)
 

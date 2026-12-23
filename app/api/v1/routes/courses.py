@@ -5,6 +5,7 @@ from app.core.deps import get_current_user, require_roles
 from app.db.database import get_db_with_user_context
 from app.schemas.course import CourseCreate, CourseRepresentativeUpdate, CourseUpdate, MembershipCreate
 from app.services.course_service import CourseService
+from app.services.request_rate_limiter import RequestRateLimiter
 
 router = APIRouter(prefix="/api/v1", tags=["Courses"])
 
@@ -117,6 +118,7 @@ async def join_course(
     user: dict = Depends(get_current_user),
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
+    await RequestRateLimiter.enforce_user("course_join", user, max_requests=10)
     return {"data": await CourseService.join_by_code(payload.class_code, user, session)}
 
 

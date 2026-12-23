@@ -22,6 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.core.security import restore_user_context
 from app.repositories.class_material_repository import ClassMaterialRepository
 from app.repositories.topic_repository import TopicRepository
 from app.services.assignment_service import AssignmentService
@@ -84,6 +85,20 @@ class ClassMaterialService:
             )
 
     @staticmethod
+    def _hide_draft_from_students(material: dict, user: dict) -> None:
+        """The database policy hides drafts too, but it is off when the app connects with BYPASSRLS."""
+        if user["role"] != "teacher" and material["status"] != "PUBLISHED":
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Material not found")
+
+    @staticmethod
+    def _public_files(files: list[dict]) -> list[dict]:
+        """File details for the browser, without where the object is stored."""
+        return [
+            {key: value for key, value in file.items() if key not in ("storage_bucket", "storage_url")}
+            for file in files
+        ]
+
+    @staticmethod
     def _announcement_content(material: dict) -> str:
         title = material["title"]
         return f"{title} was added to Classwork. Open it to view the material."
@@ -99,8 +114,15 @@ class ClassMaterialService:
         await CourseService.require_course_access(course_id, user, session)
         repository = ClassMaterialRepository(session)
         materials = await repository.list_for_course(course_id)
+        if user["role"] != "teacher":
+            materials = [material for material in materials if material["status"] == "PUBLISHED"]
+        files = await repository.list_files_by_material(
+            [material["material_id"] for material in materials]
+        )
         for material in materials:
-            material["files"] = await repository.list_files(material["material_id"])
+            material["files"] = ClassMaterialService._public_files(
+                files.get(material["material_id"], [])
+            )
         return materials
 
     @staticmethod
@@ -146,7 +168,8 @@ class ClassMaterialService:
         if material is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Material not found")
         await CourseService.require_course_access(material["course_id"], user, session)
-        material["files"] = await repository.list_files(material_id)
+        ClassMaterialService._hide_draft_from_students(material, user)
+        material["files"] = ClassMaterialService._public_files(await repository.list_files(material_id))
         return material
 
     @staticmethod
@@ -193,6 +216,7 @@ class ClassMaterialService:
                     content=ClassMaterialService._announcement_content(updated),
                 )
             await session.commit()
+            updated["files"] = ClassMaterialService._public_files(updated.get("files", []))
             return updated
         except IntegrityError as exc:
             await session.rollback()
@@ -214,7 +238,9 @@ class ClassMaterialService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Material not found")
         await ClassMaterialService._require_course_teacher(material["course_id"], user, session)
         if material["status"] == "PUBLISHED":
-            material["files"] = await repository.list_files(material_id)
+            material["files"] = ClassMaterialService._public_files(
+                await repository.list_files(material_id)
+            )
             return material
         published, created = await repository.publish(
             material_id,
@@ -223,8 +249,10 @@ class ClassMaterialService:
         )
         if published is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Material not found")
+        published["files"] = ClassMaterialService._public_files(published.get("files", []))
         await session.commit()
         if created:
+            await restore_user_context(session, user)
             from app.services.announcement_service import AnnouncementService
 
             announcement = await repository.session.execute(
@@ -324,17 +352,7 @@ class ClassMaterialService:
         ]
         uploaded: list[dict] = []
         try:
-            for item in staged:
-                stored = await StorageService.upload_object(
-                    ASSIGNMENT_STORAGE_BUCKET,
-                    item["object_key"],
-                    item["content"],
-                    item["mime_type"],
-                )
-                item["storage_provider"] = stored.provider
-                item["storage_bucket"] = stored.bucket
-                item["object_key"] = stored.object_key
-                uploaded.append({"bucket": stored.bucket, "object_key": stored.object_key})
+            await AssignmentService.upload_staged_objects(staged, uploaded)
             inserted = []
             for item in staged:
                 inserted.append(
@@ -573,7 +591,7 @@ class ClassMaterialService:
         await CourseService.require_course_access(material["course_id"], user, session)
         if material["status"] != "PUBLISHED":
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Material not found")
-        file_row = await repository.get_file(material_id, file_id, for_update=True)
+        file_row = await repository.get_file(material_id, file_id)
         if file_row is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Material file not found")
         note = await repository.get_lecture_note(
@@ -608,7 +626,7 @@ class ClassMaterialService:
         await CourseService.require_course_access(material["course_id"], user, session, for_write=True)
         if material["status"] != "PUBLISHED":
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Material not found")
-        file_row = await repository.get_file(material_id, file_id, for_update=True)
+        file_row = await repository.get_file(material_id, file_id)
         if file_row is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Material file not found")
 
@@ -631,6 +649,9 @@ class ClassMaterialService:
                 status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
                 detail="Lecture summarization requires a PDF",
             )
+        # Download, OCR and AI can take most of a minute. End the transaction first so this request
+        # does not hold a database connection the whole time; the insert ignores a duplicate summary.
+        await session.commit()
         content = await StorageService.download_object(
             file_row["storage_bucket"] or ASSIGNMENT_STORAGE_BUCKET,
             file_row["storage_url"],
@@ -647,22 +668,14 @@ class ClassMaterialService:
                 detail="The stored lecture file is not a valid PDF",
             )
         try:
-            raw_text = await asyncio.to_thread(ClassMaterialService._extract_pdf_text, content)
-        except HTTPException:
-            raw_text = ""
-        except Exception as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="The PDF text could not be read",
-            ) from exc
-
-        try:
             page_texts = await asyncio.to_thread(
                 ClassMaterialService._extract_pdf_page_texts,
                 content,
             )
+            raw_text = ClassMaterialService._normalize_pdf_text(page_texts)
         except HTTPException:
             page_texts = None
+            raw_text = ""
 
         sanitized = ClassMaterialService._sanitize_academic_text(raw_text)
         if page_texts is not None:
@@ -739,6 +752,7 @@ class ClassMaterialService:
                 detail="The AI returned an invalid summary; please retry later",
             ) from exc
 
+        await restore_user_context(session, user)
         note = await repository.insert_lecture_note(
             course_id=material["course_id"],
             topic_id=material["topic_id"],
@@ -776,6 +790,7 @@ class ClassMaterialService:
         if material is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Material not found")
         await CourseService.require_course_access(material["course_id"], user, session)
+        ClassMaterialService._hide_draft_from_students(material, user)
         file_row = await repository.get_file(material_id, file_id)
         if file_row is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Material file not found")
@@ -800,6 +815,7 @@ class ClassMaterialService:
         if material is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Material not found")
         await CourseService.require_course_access(material["course_id"], user, session)
+        ClassMaterialService._hide_draft_from_students(material, user)
         file_row = await repository.get_file(material_id, file_id)
         if file_row is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Material file not found")

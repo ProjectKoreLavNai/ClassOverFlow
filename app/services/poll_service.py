@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError, ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.background import spawn_background
+from app.core.security import restore_user_context
 from app.db.connection import AsyncSessionLocal
 from app.repositories.in_memory_store import InMemoryStore
 from app.repositories.streaming_repository import StreamingRepository
@@ -94,19 +95,7 @@ class PollService:
         lines.append("Open the course Stream in ClassOverFlow to cast your vote — 1 vote per student.")
         return "\n".join(lines)
 
-    @staticmethod
-    async def _restore_user_context(session: AsyncSession, user: dict) -> None:
-        user_id = int(user["user_id"])
-        role = str(user["role"]).upper()
-        await session.execute(
-            text(
-                "SELECT set_config('app.current_user_id', :uid, true), "
-                "set_config('app.current_user_role', :role, true)"
-            ),
-            {"uid": str(user_id), "role": role},
-        )
-        if hasattr(session, "info"):
-            session.info["rls_context_set"] = (user_id, role)
+    _restore_user_context = staticmethod(restore_user_context)
 
     @staticmethod
     async def _fetch_vote_counts(session: AsyncSession, poll_ids: list[int]) -> dict[int, dict[int, int]]:

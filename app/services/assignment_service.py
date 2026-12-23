@@ -120,6 +120,10 @@ def get_submission_state(name: str):
         raise ValueError("Unknown submission state") from exc
 
 
+def sha256_hex(content: bytes) -> str:
+    return hashlib.sha256(content).hexdigest()
+
+
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -978,7 +982,7 @@ class AssignmentService:
                         status_code=status.HTTP_409_CONFLICT,
                         detail="Submission file size does not match its stored metadata",
                     )
-                actual_hash = hashlib.sha256(content).hexdigest()
+                actual_hash = await asyncio.to_thread(sha256_hex, content)
                 if stored_hash is not None and actual_hash != stored_hash:
                     raise HTTPException(
                         status_code=status.HTTP_409_CONFLICT,
@@ -1097,7 +1101,9 @@ class AssignmentService:
             if not content.startswith(b"%PDF-"):
                 raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail="Invalid PDF file")
             try:
-                page_count = len(PdfReader(io.BytesIO(content), strict=True).pages)
+                page_count = await asyncio.to_thread(
+                    lambda: len(PdfReader(io.BytesIO(content), strict=True).pages)
+                )
             except Exception as exc:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -1136,7 +1142,7 @@ class AssignmentService:
             "file_name": safe_name,
             "mime_type": mime_type,
             "file_size": len(content),
-            "sha256_hash": hashlib.sha256(content).hexdigest(),
+            "sha256_hash": await asyncio.to_thread(sha256_hex, content),
             "page_count": page_count,
             "processing_time": f"{time.monotonic() - started:.3f}s",
         }
@@ -2174,18 +2180,24 @@ class AssignmentService:
                 },
             )
 
-        archive_buffer = io.BytesIO()
-        with zipfile.ZipFile(archive_buffer, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
-            for file_row in files:
-                content = verified_contents.get(file_row["file_id"])
-                if content is None:
-                    content = await AssignmentService.read_private_file(file_row)
-                archive.writestr(
-                    f"{file_row['file_id']}-{os.path.basename(file_row['file_name'])}",
-                    content,
-                )
+        members = []
+        for file_row in files:
+            content = verified_contents.get(file_row["file_id"])
+            if content is None:
+                content = await AssignmentService.read_private_file(file_row)
+            members.append(
+                (f"{file_row['file_id']}-{os.path.basename(file_row['file_name'])}", content)
+            )
+
+        def build_archive() -> bytes:
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
+                for name, content in members:
+                    archive.writestr(name, content)
+            return buffer.getvalue()
+
         return Response(
-            content=archive_buffer.getvalue(),
+            content=await asyncio.to_thread(build_archive),
             media_type="application/zip",
             headers={
                 "Content-Disposition": f'attachment; filename="submission-{submission_id}.zip"',

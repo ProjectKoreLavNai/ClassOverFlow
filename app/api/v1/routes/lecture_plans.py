@@ -10,6 +10,7 @@ from app.schemas.lecture_plan import (
     LecturePlanRegenerateRequest,
 )
 from app.services.lecture_plan_service import LecturePlanService
+from app.services.request_rate_limiter import RequestRateLimiter
 
 
 lecture_plan_router = APIRouter(
@@ -36,6 +37,7 @@ async def generate_lecture_plan_draft(
     user: dict = Depends(require_roles("teacher")),
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
+    await RequestRateLimiter.enforce_user("lecture_plan", user, max_requests=10)
     return await LecturePlanService.generate(course_id, payload, user, session)
 
 
@@ -99,6 +101,7 @@ async def regenerate_lecture_plan_section(
     user: dict = Depends(require_roles("teacher")),
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
+    await RequestRateLimiter.enforce_user("lecture_plan", user, max_requests=10)
     return {
         "data": await LecturePlanService.regenerate_section(
             course_id,

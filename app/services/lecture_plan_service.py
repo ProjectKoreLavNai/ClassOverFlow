@@ -10,6 +10,7 @@ from fastapi import HTTPException, status
 from pypdf import PdfReader
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.security import restore_user_context
 from app.repositories.course_repository import CourseRepository
 from app.repositories.lecture_plan_repository import LecturePlanRepository
 from app.repositories.topic_repository import TopicRepository
@@ -169,6 +170,8 @@ class LecturePlanService:
             outline_file = await repository.get_outline_file(course_id, payload.outline_file_id)
             if outline_file is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course-outline PDF not found")
+            # Nothing below needs the database, so do not hold a connection during the slow work.
+            await session.commit()
             content = await StorageService.download_object(
                 outline_file["storage_bucket"] or ASSIGNMENT_STORAGE_BUCKET,
                 outline_file["storage_url"],
@@ -199,6 +202,7 @@ class LecturePlanService:
         safe_topic_name = LecturePlanService._sanitize_academic_text(topic_name, 200)
         safe_instructions = LecturePlanService._sanitize_academic_text(payload.instructions, 2000)
 
+        await session.commit()
         try:
             draft = await MCQGenerationProxy().generate_lecture_plan(
                 topic_name=safe_topic_name,
@@ -374,32 +378,38 @@ class LecturePlanService:
         session = LecturePlanService._require_database(session)
         await LecturePlanService._require_owner(course_id, user, session)
         repository = LecturePlanRepository(session)
-        existing = await repository.get_for_course(course_id, plan_id, user["user_id"], for_update=True)
-        if existing is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lecture-plan draft not found")
 
-        existing_json = existing["draft_json"]
-        if isinstance(existing_json, str):
+        async def load_draft(*, for_update: bool) -> tuple[LecturePlanDraft, dict]:
+            existing = await repository.get_for_course(
+                course_id, plan_id, user["user_id"], for_update=for_update
+            )
+            if existing is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lecture-plan draft not found")
+            existing_json = existing["draft_json"]
+            if isinstance(existing_json, str):
+                try:
+                    existing_json = json.loads(existing_json)
+                except json.JSONDecodeError:
+                    existing_json = {}
+            existing_json = dict(existing_json) if isinstance(existing_json, dict) else {}
+            metadata = existing_json.pop("_metadata", {})
             try:
-                existing_json = json.loads(existing_json)
-            except json.JSONDecodeError:
-                existing_json = {}
-        if not isinstance(existing_json, dict):
-            existing_json = {}
-        metadata = existing_json.pop("_metadata", {})
-        try:
-            current = LecturePlanDraft.model_validate(existing_json)
-        except Exception as exc:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="The stored lecture-plan draft is invalid",
-            ) from exc
+                return LecturePlanDraft.model_validate(existing_json), metadata
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="The stored lecture-plan draft is invalid",
+                ) from exc
 
+        current, metadata = await load_draft(for_update=False)
         duration = int(metadata.get("duration_minutes", 60))
         instructions = LecturePlanService._sanitize_academic_text(
             str(metadata.get("instructions", "")),
             2000,
         )
+        # Do not hold a connection or lock the draft while the AI works. It is read again below, so
+        # edits saved in the meantime are kept.
+        await session.commit()
         try:
             regenerated = await MCQGenerationProxy().generate_lecture_plan(
                 topic_name=current.topic_context or current.lecture_title,
@@ -416,6 +426,8 @@ class LecturePlanService:
         except (ValueError, TypeError, KeyError) as exc:
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="The AI returned an invalid lecture-plan section; please retry later") from exc
 
+        await restore_user_context(session, user)
+        current, metadata = await load_draft(for_update=True)
         current_data = current.model_dump()
         if section in current_data:
             current_data[section] = regenerated.get(section, current_data[section])

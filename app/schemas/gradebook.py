@@ -12,7 +12,7 @@ class AttendanceRecordInput(BaseModel):
 
 class AttendanceSave(BaseModel):
     session_date: date
-    records: list[AttendanceRecordInput]
+    records: list[AttendanceRecordInput] = Field(max_length=5000)
 
 
 class GradebookMarkInput(BaseModel):
@@ -31,9 +31,9 @@ class GradebookMarkInput(BaseModel):
 
 class GradebookSave(BaseModel):
     session_date: date | None = None
-    attendance: list[AttendanceRecordInput] | None = None
-    marks: list[GradebookMarkInput] = Field(default_factory=list)
-    delete_mark_ids: list[int] = Field(default_factory=list)
+    attendance: list[AttendanceRecordInput] | None = Field(default=None, max_length=5000)
+    marks: list[GradebookMarkInput] = Field(default_factory=list, max_length=20000)
+    delete_mark_ids: list[int] = Field(default_factory=list, max_length=20000)
 
 
 class MarksDistributionItem(BaseModel):

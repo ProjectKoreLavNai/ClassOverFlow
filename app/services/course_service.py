@@ -582,7 +582,11 @@ class CourseService:
     ) -> list[dict]:
         await CourseService.require_course_access(course_id, user, session)
         if session is not None:
-            return await CourseRepository(session).list_members(course_id)
+            members = await CourseRepository(session).list_members(course_id)
+            if user["role"] == "student":
+                # The database policy says the same, but is off when the app connects with BYPASSRLS.
+                return [member for member in members if member["student_id"] == user["user_id"]]
+            return members
         members = []
         for joined_course_id, email in sorted(InMemoryStore.memberships):
             if joined_course_id != course_id:

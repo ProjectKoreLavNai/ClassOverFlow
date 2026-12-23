@@ -60,6 +60,25 @@ class ClassMaterialRepository:
         )
         return [dict(row) for row in result.mappings().all()]
 
+    async def list_files_by_material(self, material_ids: list[int]) -> dict[int, list[dict]]:
+        """Files of many materials in one query."""
+        if not material_ids:
+            return {}
+        result = await self.session.execute(
+            text(
+                "SELECT material_id, file_id, file_name, mime_type, file_size, uploaded_at "
+                "FROM public.files "
+                "WHERE material_id = ANY(:material_ids) AND category = 'Class_material' "
+                "ORDER BY uploaded_at, file_id"
+            ),
+            {"material_ids": material_ids},
+        )
+        files: dict[int, list[dict]] = {}
+        for row in result.mappings().all():
+            file = dict(row)
+            files.setdefault(file.pop("material_id"), []).append(file)
+        return files
+
     async def create(
         self,
         *,

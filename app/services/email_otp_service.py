@@ -135,13 +135,14 @@ class EmailOtpService:
             "textContent": message.get_content(),
         }
         try:
-            async with httpx.AsyncClient(timeout=15) as client:
+            async with streaming_http.borrow() as client:
                 response = await client.post(
                     url,
                     headers={"api-key": settings.brevo_api_key.strip()},
                     json=payload,
+                    timeout=15,
                 )
-                response.raise_for_status()
+            response.raise_for_status()
         except httpx.HTTPError as exc:
             status_detail = (
                 f" HTTP {exc.response.status_code}"

@@ -272,6 +272,16 @@ def test_streaming_reaches_only_the_given_students(monkeypatch):
             (16, "DISCORD"): {**platform, "destination_id": "to-16"},
         },
     )
+    monkeypatch.setattr(
+        streaming_module.InMemoryStore,
+        "users",
+        {"s15@example.edu": {"user_id": 15}, "s16@example.edu": {"user_id": 16}},
+    )
+    monkeypatch.setattr(
+        streaming_module.InMemoryStore,
+        "memberships",
+        {(3, "s15@example.edu"), (3, "s16@example.edu")},
+    )
     monkeypatch.setattr(streaming_module, "decrypt_destination", lambda value: value)
     monkeypatch.setattr(streaming_module, "spawn_background", lambda _: None)
     event = StreamingEvent(3, "CSE", "Course", "ASSIGNMENT_PUBLISHED", 7, "Essay", "", "Teacher")

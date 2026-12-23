@@ -491,7 +491,7 @@ def test_lp21_course_syllabus_is_used_as_fallback_context(monkeypatch):
             1,
             LecturePlanGenerateRequest(topic_name="Ecosystems", duration_minutes=45),
             {"user_id": 5, "role": "teacher"},
-            object(),
+            SimpleNamespace(commit=AsyncMock()),
         )
     )
 
@@ -518,7 +518,7 @@ def test_lp22_topic_description_is_used_as_fallback_context(monkeypatch):
             1,
             LecturePlanGenerateRequest(topic_id=3),
             {"user_id": 5, "role": "teacher"},
-            object(),
+            SimpleNamespace(commit=AsyncMock()),
         )
     )
 
@@ -554,7 +554,7 @@ def test_lp23_outline_storage_size_mismatch_is_rejected(monkeypatch):
                 1,
                 LecturePlanGenerateRequest(outline_file_id=7),
                 {"user_id": 5, "role": "teacher"},
-                object(),
+                SimpleNamespace(commit=AsyncMock()),
             )
         )
 
@@ -588,7 +588,7 @@ def test_lp24_personal_data_is_sanitized_from_ai_context(monkeypatch):
             1,
             LecturePlanGenerateRequest(topic_id=3),
             {"user_id": 5, "role": "teacher"},
-            object(),
+            SimpleNamespace(commit=AsyncMock()),
         )
     )
 
@@ -614,7 +614,7 @@ def test_lp25_ai_generation_returns_valid_draft(monkeypatch):
             1,
             LecturePlanGenerateRequest(topic_name="Ecosystems", duration_minutes=50),
             {"user_id": 5, "role": "teacher"},
-            object(),
+            SimpleNamespace(commit=AsyncMock()),
         )
     )
 
@@ -638,7 +638,7 @@ def test_lp26_ai_generation_timeout_returns_gateway_timeout(monkeypatch):
                 1,
                 LecturePlanGenerateRequest(topic_name="Ecosystems"),
                 {"user_id": 5, "role": "teacher"},
-                object(),
+                SimpleNamespace(commit=AsyncMock()),
             )
         )
 
@@ -668,7 +668,7 @@ def test_lp27_ai_generation_rate_limit_or_outage_returns_service_unavailable(
                 1,
                 LecturePlanGenerateRequest(topic_name="Ecosystems"),
                 {"user_id": 5, "role": "teacher"},
-                object(),
+                SimpleNamespace(commit=AsyncMock()),
             )
         )
 
@@ -686,7 +686,7 @@ def test_lp28_ai_generation_invalid_output_returns_bad_gateway(monkeypatch):
                 1,
                 LecturePlanGenerateRequest(topic_name="Ecosystems"),
                 {"user_id": 5, "role": "teacher"},
-                object(),
+                SimpleNamespace(commit=AsyncMock()),
             )
         )
 
@@ -1071,7 +1071,12 @@ def test_lp42_regenerate_updates_only_selected_section(monkeypatch):
     )
     patch_course_owner(monkeypatch, course_record(teacher_id=42))
     patch_ai_generator(monkeypatch, AsyncMock(return_value={"lecture_title": "New ecosystems lesson"}))
-    session = fake_session(FakeResult(value=existing), FakeResult(value=updated))
+    session = fake_session(
+        FakeResult(value=existing),
+        FakeResult(),  # access context, restored after the AI call
+        FakeResult(value=existing),
+        FakeResult(value=updated),
+    )
     session.commit = AsyncMock()
 
     result = asyncio.run(
@@ -1086,7 +1091,7 @@ def test_lp42_regenerate_updates_only_selected_section(monkeypatch):
 
     assert result["draft"] == LecturePlanDraft.model_validate(updated_draft).model_dump()
     assert result["duration_minutes"] == 60
-    session.commit.assert_awaited_once()
+    assert session.commit.await_count == 2
 
 
 def test_lp43_regenerate_preserves_other_sections(monkeypatch):
@@ -1108,12 +1113,21 @@ def test_lp43_regenerate_preserves_other_sections(monkeypatch):
         plan_id=43,
         draft_json={**expected_draft, "_metadata": metadata},
     )
+    edited_meanwhile = stored_plan_row(
+        plan_id=43,
+        draft_json={**existing_draft, "homework": ["Saved in another tab"], "_metadata": metadata},
+    )
     patch_course_owner(monkeypatch, course_record(teacher_id=43))
     patch_ai_generator(
         monkeypatch,
         AsyncMock(return_value={"activities": ["Replacement activity"]}),
     )
-    session = fake_session(FakeResult(value=existing), FakeResult(value=updated))
+    session = fake_session(
+        FakeResult(value=existing),
+        FakeResult(),  # access context, restored after the AI call
+        FakeResult(value=edited_meanwhile),
+        FakeResult(value=updated),
+    )
     session.commit = AsyncMock()
 
     result = asyncio.run(
@@ -1130,6 +1144,9 @@ def test_lp43_regenerate_preserves_other_sections(monkeypatch):
     assert result["draft"]["lecture_title"] == existing_draft["lecture_title"]
     assert result["draft"]["key_concepts"] == existing_draft["key_concepts"]
     assert result["draft"]["homework"] == existing_draft["homework"]
+    saved = json.loads(session.execute.await_args_list[3].args[1]["draft_json"])
+    assert saved["activities"] == ["Replacement activity"]
+    assert saved["homework"] == ["Saved in another tab"]
 
 
 def test_lp44_regenerate_missing_draft_returns_not_found(monkeypatch):
@@ -1211,7 +1228,7 @@ def test_lp46_regenerate_ai_timeout_returns_gateway_timeout(monkeypatch):
 
     assert error.value.status_code == 504
     assert "timed out" in error.value.detail
-    session.commit.assert_not_awaited()
+    assert session.execute.await_count == 1  # the draft was read, never written
 
 
 def test_lp47_regenerate_ai_failure_returns_service_unavailable(monkeypatch):
@@ -1238,7 +1255,7 @@ def test_lp47_regenerate_ai_failure_returns_service_unavailable(monkeypatch):
 
     assert error.value.status_code == 503
     assert "temporarily unavailable" in error.value.detail
-    session.commit.assert_not_awaited()
+    assert session.execute.await_count == 1  # the draft was read, never written
 
 
 def test_lp48_regenerate_invalid_ai_output_returns_bad_gateway(monkeypatch):
@@ -1265,7 +1282,7 @@ def test_lp48_regenerate_invalid_ai_output_returns_bad_gateway(monkeypatch):
 
     assert error.value.status_code == 502
     assert error.value.detail == "The AI returned an invalid lecture-plan section; please retry later"
-    session.commit.assert_not_awaited()
+    assert session.execute.await_count == 1  # the draft was read, never written
 
 
 def test_lp49_repository_create_inserts_draft_with_draft_status():

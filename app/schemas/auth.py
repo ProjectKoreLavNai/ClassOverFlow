@@ -75,7 +75,7 @@ class UserLogin(BaseModel):
 
 
 class RefreshRequest(BaseModel):
-    refresh_token: str = Field(..., min_length=1)
+    refresh_token: str = Field(..., min_length=1, max_length=4096)
 
 
 class UserUpdate(BaseModel):

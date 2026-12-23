@@ -1010,7 +1010,6 @@ def test_sn33_target_selection_excludes_disabled_unenrolled_and_unsupported(monk
         author_name="Teacher",
     )
 
-    failures = []
     result = asyncio.run(
         StreamingService._stream_course_event_with_summary(
             event,
@@ -1018,29 +1017,23 @@ def test_sn33_target_selection_excludes_disabled_unenrolled_and_unsupported(monk
             dispatcher=NotificationDispatcher(adapters={"DISCORD": FakeDiscordAdapter()}),
         )
     )
-    if result != (1, ["DISCORD"]):
-        failures.append(f"enrolled/active target result was {result!r}, expected one Discord target")
+    assert result == (1, ["DISCORD"])
 
-    streaming_service._MEMORY_USER_PLATFORMS[(12, "WHATSAPP")] = {
+    streaming_service._MEMORY_USER_PLATFORMS[(11, "WHATSAPP")] = {
         "platform_name": "WHATSAPP",
         "destination_id": encrypt_destination("unsupported"),
         "is_enabled": True,
     }
-    streaming_service._MEMORY_COURSE_PREFS[(1, 12, "WHATSAPP")] = True
-    try:
-        asyncio.run(
-            StreamingService._stream_course_event_with_summary(
-                event,
-                author=student_user(),
-                dispatcher=NotificationDispatcher(adapters={"DISCORD": FakeDiscordAdapter()}),
-            )
+    streaming_service._MEMORY_COURSE_PREFS[(1, 11, "WHATSAPP")] = True
+    result = asyncio.run(
+        StreamingService._stream_course_event_with_summary(
+            event,
+            author=student_user(),
+            dispatcher=NotificationDispatcher(adapters={"DISCORD": FakeDiscordAdapter()}),
         )
-        failures.append("unsupported WhatsApp platform was included instead of excluded")
-    except ValueError as exc:
-        failures.append(f"unsupported platform was not excluded: {exc}")
-
-    assert not failures, "; ".join(failures)
-    assert scheduled == [True]
+    )
+    assert result == (1, ["DISCORD"])
+    assert scheduled == [True, True]
 
 
 class _FakeMappings:

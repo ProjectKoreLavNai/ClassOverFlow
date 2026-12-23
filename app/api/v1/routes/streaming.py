@@ -14,6 +14,7 @@ from app.schemas.streaming import (
     TelegramLinkResponse,
     TelegramVerifyRequest,
 )
+from app.services.request_rate_limiter import RequestRateLimiter
 from app.services.streaming.service import (
     NotificationDispatcher,
     StreamingService,
@@ -77,6 +78,7 @@ async def test_platform(
     session: AsyncSession | None = Depends(get_db_with_user_context),
     dispatcher: NotificationDispatcher = Depends(get_notification_dispatcher),
 ):
+    await RequestRateLimiter.enforce_user("platform_test", user, max_requests=10)
     return {"data": await StreamingService.test_platform(platform_name, user, dispatcher, session)}
 
 

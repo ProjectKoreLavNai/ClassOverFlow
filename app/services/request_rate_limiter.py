@@ -54,9 +54,19 @@ class RequestRateLimiter:
             timestamps.append(now)
 
     @staticmethod
+    async def enforce_user(action: str, user: dict, *, max_requests: int) -> None:
+        """Per-minute cap for one signed-in user on routes that cost money or send messages."""
+        await RequestRateLimiter.enforce(
+            action=action,
+            principal=f"user:{user['user_id']}",
+            max_requests=max_requests,
+            window_seconds=60,
+        )
+
+    @staticmethod
     def _rate_limit_error(window_seconds: int) -> HTTPException:
         return HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many authentication requests. Try again shortly.",
+            detail="Too many requests. Try again shortly.",
             headers={"Retry-After": str(window_seconds)},
         )

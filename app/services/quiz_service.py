@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.background import spawn_background
+from app.core.security import restore_user_context
 from app.db.connection import AsyncSessionLocal
 from app.schemas.quiz import (
     AIQuestion,
@@ -1431,19 +1432,7 @@ class QuizService:
         if quiz["status"] != "DRAFT":
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Only draft quizzes can be changed")
 
-    @staticmethod
-    async def _restore_user_context(session: AsyncSession, user: dict) -> None:
-        user_id = int(user["user_id"])
-        role = str(user["role"]).upper()
-        await session.execute(
-            text(
-                "SELECT set_config('app.current_user_id', :uid, true), "
-                "set_config('app.current_user_role', :role, true)"
-            ),
-            {"uid": str(user_id), "role": role},
-        )
-        if hasattr(session, "info"):
-            session.info["rls_context_set"] = (user_id, role)
+    _restore_user_context = staticmethod(restore_user_context)
 
     @staticmethod
     async def _require_enrollment(session: AsyncSession, course_id: int, user: dict) -> None:

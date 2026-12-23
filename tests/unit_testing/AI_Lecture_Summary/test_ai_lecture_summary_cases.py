@@ -129,6 +129,9 @@ class FakeAsyncSession:
     async def commit(self):
         self.commit_calls += 1
 
+    async def execute(self, statement, parameters):
+        assert "set_config" in str(statement)
+
 
 def patch_generation_dependencies(
     monkeypatch,
@@ -166,8 +169,8 @@ def patch_generation_dependencies(
     )
     monkeypatch.setattr(
         ClassMaterialService,
-        "_extract_pdf_text",
-        staticmethod(lambda _content: "A readable lecture text long enough for summary generation."),
+        "_extract_pdf_page_texts",
+        staticmethod(lambda _content: ["A readable lecture text long enough for summary generation."]),
     )
     return repository, download_calls
 
@@ -459,12 +462,12 @@ def test_ls09_unknown_material_file_returns_not_found(monkeypatch):
                 1,
                 2,
                 {"role": "student", "user_id": 10},
-                object(),
+                FakeAsyncSession(),
             )
         )
 
     assert error.value.status_code == 404
-    assert repository.file_lookups == [(1, 2, True)]
+    assert repository.file_lookups == [(1, 2, False)]
 
 
 def test_ls10_only_pdf_files_are_accepted(monkeypatch):
@@ -480,12 +483,12 @@ def test_ls10_only_pdf_files_are_accepted(monkeypatch):
                 1,
                 2,
                 {"role": "student", "user_id": 10},
-                object(),
+                FakeAsyncSession(),
             )
         )
 
     assert error.value.status_code == 415
-    assert repository.file_lookups == [(1, 2, True)]
+    assert repository.file_lookups == [(1, 2, False)]
 
 
 def test_ls11_invalid_stored_file_size_is_rejected(monkeypatch):
@@ -502,12 +505,12 @@ def test_ls11_invalid_stored_file_size_is_rejected(monkeypatch):
                 1,
                 2,
                 {"role": "student", "user_id": 10},
-                object(),
+                FakeAsyncSession(),
             )
         )
 
     assert error.value.status_code == 409
-    assert repository.file_lookups == [(1, 2, True)]
+    assert repository.file_lookups == [(1, 2, False)]
     assert download_calls[0][1:] == ("lectures/example.pdf", len(content) + 1)
 
 
@@ -521,12 +524,12 @@ def test_ls12_invalid_file_signature_is_rejected(monkeypatch):
                 1,
                 2,
                 {"role": "student", "user_id": 10},
-                object(),
+                FakeAsyncSession(),
             )
         )
 
     assert error.value.status_code == 415
-    assert repository.file_lookups == [(1, 2, True)]
+    assert repository.file_lookups == [(1, 2, False)]
     assert download_calls[0][1:] == ("lectures/example.pdf", len(content))
 
 
@@ -586,12 +589,12 @@ def test_ls16_empty_or_image_only_pdf_is_rejected(monkeypatch):
                 1,
                 2,
                 {"role": "student", "user_id": 10},
-                object(),
+                FakeAsyncSession(),
             )
         )
 
     assert error.value.status_code == 422
-    assert repository.file_lookups == [(1, 2, True)]
+    assert repository.file_lookups == [(1, 2, False)]
     assert download_calls[0][1:] == ("lectures/example.pdf", len(content))
 
 
@@ -823,7 +826,7 @@ def test_ls26_valid_ai_summary_is_returned(monkeypatch):
         "cached": False,
     }
     assert repository.insert_calls
-    assert session.commit_calls == 1
+    assert session.commit_calls == 2  # before the slow work, then the insert
 
 
 def test_ls27_successful_summary_is_stored_and_committed(monkeypatch):
@@ -847,7 +850,7 @@ def test_ls27_successful_summary_is_stored_and_committed(monkeypatch):
         "student_id": 10,
     }
     assert json.loads(saved["summary_text"]) == expected_summary
-    assert session.commit_calls == 1
+    assert session.commit_calls == 2  # before the slow work, then the insert
 
 
 def test_ls28_summary_storage_failure_returns_service_unavailable(monkeypatch):
@@ -860,7 +863,7 @@ def test_ls28_summary_storage_failure_returns_service_unavailable(monkeypatch):
 
     assert error.value.status_code == 503
     assert len(repository.insert_calls) == 1
-    assert session.commit_calls == 1
+    assert session.commit_calls == 2  # before the slow work, then the insert
 
 
 def test_ls29_stored_summary_is_cached_per_student_and_file(monkeypatch):
@@ -942,7 +945,7 @@ def test_ls31_summary_retrieval_without_cache_returns_empty_result(monkeypatch):
     )
 
     assert result == {"data": None, "ai_generated": True, "cached": False}
-    assert repository.file_lookups == [(1, 2, True)]
+    assert repository.file_lookups == [(1, 2, False)]
     assert repository.note_lookups == [(2, 27)]
 
 

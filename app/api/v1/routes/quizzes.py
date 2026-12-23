@@ -12,6 +12,7 @@ from app.schemas.quiz import (
     QuizTimingUpdate,
 )
 from app.services.quiz_service import QuizService
+from app.services.request_rate_limiter import RequestRateLimiter
 
 course_quiz_router = APIRouter(prefix="/api/v1/courses", tags=["Quizzes"])
 quiz_router = APIRouter(prefix="/api/v1/quizzes", tags=["Quizzes"])
@@ -93,6 +94,7 @@ async def generate_quiz_questions(
     user: dict = Depends(require_roles("teacher")),
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
+    await RequestRateLimiter.enforce_user("quiz_generation", user, max_requests=10)
     return {"data": await _service.generate_questions(quiz_id, payload, user, session)}
 
 

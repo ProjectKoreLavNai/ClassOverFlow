@@ -1,4 +1,6 @@
 import asyncio
+import hashlib
+import hmac
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -43,8 +45,29 @@ def create_access_token(subject: str, role: str, user_id: int | None = None) -> 
     )
 
 
-def create_refresh_token(subject: str, role: str, user_id: int | None = None) -> str:
-    return _create_token(subject, role, user_id=user_id, token_type="refresh", expires_in=timedelta(days=7))
+def password_fingerprint(password_hash: str) -> str:
+    """Changes whenever the password does, so a reset ends refresh tokens issued before it."""
+    return hmac.new(
+        settings.jwt_secret_key.encode("utf-8"),
+        f"refresh-password:{password_hash}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def create_refresh_token(
+    subject: str,
+    role: str,
+    user_id: int | None = None,
+    password_hash: str | None = None,
+) -> str:
+    return _create_token(
+        subject,
+        role,
+        user_id=user_id,
+        token_type="refresh",
+        expires_in=timedelta(days=7),
+        extra={"pwf": password_fingerprint(password_hash)} if password_hash else None,
+    )
 
 
 def _create_token(
@@ -54,6 +77,7 @@ def _create_token(
     user_id: int | None,
     token_type: str,
     expires_in: timedelta,
+    extra: dict[str, Any] | None = None,
 ) -> str:
     now = datetime.now(timezone.utc)
     payload = {
@@ -63,6 +87,7 @@ def _create_token(
         "jti": secrets.token_urlsafe(16),
         "exp": now + expires_in,
         "iat": now,
+        **(extra or {}),
     }
     if user_id is not None:
         payload["uid"] = user_id
@@ -94,16 +119,23 @@ async def ensure_token_not_revoked(payload: dict[str, Any], session: AsyncSessio
     role = payload.get("role")
     if isinstance(user_id, int) and user_id >= 1 and isinstance(role, str) and role:
         role_upper = role.upper()
+        # The account check makes blocking or deleting a user take effect on their next request
+        # instead of when their token expires. Same statement, so no extra round trip.
         result = await session.execute(
             text(
                 "SELECT EXISTS ("
                 "SELECT 1 FROM public.token_revocations WHERE jti = :jti"
-                ") FROM ("
+                ") OR NOT COALESCE(public.app_email_is_verified(:email), FALSE) FROM ("
                 "SELECT set_config('app.current_user_id', :uid, true), "
                 "set_config('app.current_user_role', :role, true)"
                 ") AS _ctx"
             ),
-            {"jti": token_id, "uid": str(user_id), "role": role_upper},
+            {
+                "jti": token_id,
+                "email": str(payload.get("sub") or ""),
+                "uid": str(user_id),
+                "role": role_upper,
+            },
         )
         if hasattr(session, "info"):
             session.info["rls_context_set"] = (user_id, role_upper)
@@ -114,6 +146,21 @@ async def ensure_token_not_revoked(payload: dict[str, Any], session: AsyncSessio
         )
     if result.scalar_one():
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or revoked token")
+
+
+async def restore_user_context(session: AsyncSession, user: dict) -> None:
+    """Re-apply the access-policy identity, which PostgreSQL drops at every commit."""
+    user_id = int(user["user_id"])
+    role = str(user["role"]).upper()
+    await session.execute(
+        text(
+            "SELECT set_config('app.current_user_id', :uid, true), "
+            "set_config('app.current_user_role', :role, true)"
+        ),
+        {"uid": str(user_id), "role": role},
+    )
+    if hasattr(session, "info"):
+        session.info["rls_context_set"] = (user_id, role)
 
 
 async def revoke_token(payload: dict[str, Any], session: AsyncSession | None = None) -> None:

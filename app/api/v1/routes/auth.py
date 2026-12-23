@@ -72,7 +72,19 @@ async def register(
 
 
 @router.post("/login")
-async def login(payload: UserLogin, session: AsyncSession | None = Depends(get_db)):
+async def login(
+    payload: UserLogin,
+    request: Request,
+    session: AsyncSession | None = Depends(get_db),
+):
+    # The IP cap is loose because a whole class can sign in from one campus address.
+    await _enforce_email_rate_limit(
+        request,
+        action="login",
+        email=str(payload.email),
+        email_max_requests=10,
+        ip_max_requests=300,
+    )
     token_data = await AuthService.login(payload, session)
     return {"data": token_data}
 

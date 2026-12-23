@@ -239,10 +239,10 @@ def test_cm07_listing_requires_course_access(monkeypatch):
             pass
 
         async def list_for_course(self, course_id):
-            return [material(course_id=course_id)]
+            return [material(course_id=course_id, status="PUBLISHED"), material(11, course_id)]
 
-        async def list_files(self, material_id):
-            return []
+        async def list_files_by_material(self, material_ids):
+            return {}
 
     async def allow_access(course_id, user, session):
         if user["role"] == "admin" or user["user_id"] == 11:
@@ -251,7 +251,7 @@ def test_cm07_listing_requires_course_access(monkeypatch):
     monkeypatch.setattr("app.services.class_material_service.ClassMaterialRepository", Repository)
     monkeypatch.setattr(CourseService, "require_course_access", staticmethod(allow_access))
 
-    assert len(asyncio.run(ClassMaterialService.list_materials(1, TEACHER, session))) == 1
+    assert len(asyncio.run(ClassMaterialService.list_materials(1, TEACHER, session))) == 2
     assert len(asyncio.run(ClassMaterialService.list_materials(1, STUDENT, session))) == 1
     for denied in ({"role": "student", "user_id": 11}, ADMIN):
         with pytest.raises(HTTPException) as error:
@@ -267,7 +267,7 @@ def test_cm08_retrieve_material_and_files(monkeypatch):
             pass
 
         async def get_by_id(self, material_id):
-            return material(material_id) if material_id == 10 else None
+            return material(material_id, status="PUBLISHED") if material_id == 10 else None
 
         async def list_files(self, material_id):
             return [{"file_id": 1, "file_name": "notes.pdf"}]
@@ -651,7 +651,7 @@ def test_cm18_preview_download_urls_and_download_validation(monkeypatch):
             pass
 
         async def get_by_id(self, material_id):
-            return material() if material_id == 10 else None
+            return material(status="PUBLISHED") if material_id == 10 else None
 
         async def get_file(self, material_id, file_id):
             return row if file_id == 1 else None

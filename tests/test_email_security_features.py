@@ -334,7 +334,7 @@ def test_reset_email_delivery_failure_is_returned_as_an_error(monkeypatch):
     monkeypatch.setattr(settings, "brevo_sender_email", "noreply@example.edu")
 
     class FakeClient:
-        def __init__(self, timeout):
+        def __init__(self, **_):
             pass
 
         async def __aenter__(self):
@@ -343,7 +343,7 @@ def test_reset_email_delivery_failure_is_returned_as_an_error(monkeypatch):
         async def __aexit__(self, exc_type, exc_value, traceback):
             return None
 
-        async def post(self, url, *, headers, json):
+        async def post(self, url, *, headers, json, timeout=None):
             return httpx.Response(500, request=httpx.Request("POST", url))
 
     monkeypatch.setattr("app.services.email_otp_service.httpx.AsyncClient", FakeClient)
@@ -396,8 +396,8 @@ def test_email_sender_uses_brevo_transactional_api(monkeypatch):
     captured = {}
 
     class FakeClient:
-        def __init__(self, timeout):
-            captured["timeout"] = timeout
+        def __init__(self, **_):
+            pass
 
         async def __aenter__(self):
             return self
@@ -405,7 +405,7 @@ def test_email_sender_uses_brevo_transactional_api(monkeypatch):
         async def __aexit__(self, exc_type, exc_value, traceback):
             return None
 
-        async def post(self, url, *, headers, json):
+        async def post(self, url, *, headers, json, timeout=None):
             captured.update(url=url, headers=headers, payload=json)
             return httpx.Response(201, request=httpx.Request("POST", url))
 
@@ -439,7 +439,7 @@ def test_brevo_delivery_failure_keeps_email_endpoint_error(monkeypatch):
     }
 
     class FakeClient:
-        def __init__(self, timeout):
+        def __init__(self, **_):
             pass
 
         async def __aenter__(self):
@@ -448,7 +448,7 @@ def test_brevo_delivery_failure_keeps_email_endpoint_error(monkeypatch):
         async def __aexit__(self, exc_type, exc_value, traceback):
             return None
 
-        async def post(self, url, *, headers, json):
+        async def post(self, url, *, headers, json, timeout=None):
             request = httpx.Request("POST", url)
             return httpx.Response(401, request=request)
 
@@ -471,7 +471,7 @@ def test_invalid_email_rejection_is_reported_to_registration(monkeypatch):
     }
 
     class FakeClient:
-        def __init__(self, timeout):
+        def __init__(self, **_):
             pass
 
         async def __aenter__(self):
@@ -480,7 +480,7 @@ def test_invalid_email_rejection_is_reported_to_registration(monkeypatch):
         async def __aexit__(self, exc_type, exc_value, traceback):
             return None
 
-        async def post(self, url, *, headers, json):
+        async def post(self, url, *, headers, json, timeout=None):
             return httpx.Response(400, request=httpx.Request("POST", url))
 
     monkeypatch.setattr("app.services.email_otp_service.httpx.AsyncClient", FakeClient)

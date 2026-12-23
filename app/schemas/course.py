@@ -21,8 +21,8 @@ def _normalize_email_domains(domains: list[str]) -> list[str]:
 class CourseCreate(BaseModel):
     course_name: str = Field(..., min_length=1, max_length=150)
     course_code: str = Field(..., min_length=1, max_length=30)
-    description: Optional[str] = None
-    syllabus: Optional[str] = None
+    description: Optional[str] = Field(default=None, max_length=50000)
+    syllabus: Optional[str] = Field(default=None, max_length=200000)
     teacher_id: Optional[int] = Field(default=None, gt=0)
     email_domain_restriction_enabled: bool = False
     allowed_email_domains: list[str] = Field(default_factory=list, max_length=10)
@@ -38,8 +38,8 @@ class CourseCreate(BaseModel):
 class CourseUpdate(BaseModel):
     course_name: Optional[str] = Field(default=None, min_length=1, max_length=150)
     course_code: Optional[str] = Field(default=None, min_length=1, max_length=30)
-    description: Optional[str] = None
-    syllabus: Optional[str] = None
+    description: Optional[str] = Field(default=None, max_length=50000)
+    syllabus: Optional[str] = Field(default=None, max_length=200000)
     email_domain_restriction_enabled: bool | None = None
     allowed_email_domains: list[str] | None = Field(default=None, max_length=10)
 

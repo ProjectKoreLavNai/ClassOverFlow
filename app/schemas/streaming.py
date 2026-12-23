@@ -35,7 +35,7 @@ class TelegramLinkResponse(BaseModel):
 class TelegramVerifyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    verification_token: str = Field(..., min_length=10)
+    verification_token: str = Field(..., min_length=10, max_length=4096)
 
 
 class PlatformStatusResponse(BaseModel):

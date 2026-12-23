@@ -620,6 +620,9 @@ interface CacheEntry {
 class ApiClient {
   private token: string | null = null;
   private refreshToken: string | null = null;
+  private renewal: Promise<boolean> | null = null;
+  /** The token replaced by the last renewal; a sign-in or sign-out clears it. */
+  private renewedToken: string | null = null;
   private getCache = new Map<string, CacheEntry>();
   private inFlightGets = new Map<string, Promise<unknown>>();
   private logoutPromise: Promise<void> | null = null;
@@ -655,6 +658,7 @@ class ApiClient {
     writeSession(ACCESS_KEY, accessToken);
     this.getCache.clear();
     this.inFlightGets.clear();
+    this.renewedToken = null;
 
     if (refreshToken) {
       this.refreshToken = refreshToken;
@@ -671,6 +675,38 @@ class ApiClient {
 
   public getRefreshToken(): string | null {
     return this.refreshToken;
+  }
+
+  /**
+   * Swaps an expired access token for a new one. Requests that fail together share one
+   * renewal, because the backend accepts each refresh token only once.
+   */
+  private renewSession(expiredToken: string): Promise<boolean> {
+    // Retry only under the same sign-in, never as whoever signed in since.
+    if (this.token !== expiredToken) return Promise.resolve(this.renewedToken === expiredToken);
+    if (this.renewal) return this.renewal;
+    const refreshToken = this.refreshToken;
+    if (!refreshToken) return Promise.resolve(false);
+    this.renewal = (async () => {
+      try {
+        const response = await fetch(`${API_BASE_URL}/api/v1/auth/refresh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: refreshToken }),
+        });
+        if (!response.ok) return false;
+        const { data } = await response.json();
+        if (this.token !== expiredToken) return false;
+        this.setTokens(data.access_token, data.refresh_token);
+        this.renewedToken = expiredToken;
+        return true;
+      } catch {
+        return false;
+      } finally {
+        this.renewal = null;
+      }
+    })();
+    return this.renewal;
   }
 
   public async request<T>(
@@ -698,7 +734,9 @@ class ApiClient {
       }
     }
 
-    const execute = async (): Promise<T> => {
+    const canRenew = !endpoint.startsWith('/api/v1/auth/') || endpoint === '/api/v1/auth/me';
+
+    const execute = async (isRetry = false): Promise<T> => {
       const url = `${API_BASE_URL}${endpoint}`;
       const headers = new Headers(fetchOptions.headers || {});
 
@@ -716,6 +754,10 @@ class ApiClient {
           ...fetchOptions,
           headers,
         });
+
+        if (response.status === 401 && currentToken && canRenew && !isRetry) {
+          if (await this.renewSession(currentToken)) return execute(true);
+        }
 
         if (response.status === 204) {
           if (method !== 'GET') {
@@ -818,13 +860,16 @@ class ApiClient {
     this.getCache.clear();
   }
 
-  private async requestBlob(endpoint: string): Promise<Blob> {
+  private async requestBlob(endpoint: string, isRetry = false): Promise<Blob> {
     const headers = new Headers();
     const currentToken = this.getToken();
     if (currentToken) {
       headers.set('Authorization', `Bearer ${currentToken}`);
     }
     const response = await fetch(`${API_BASE_URL}${endpoint}`, { headers });
+    if (response.status === 401 && currentToken && !isRetry) {
+      if (await this.renewSession(currentToken)) return this.requestBlob(endpoint, true);
+    }
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
       const detail = data.detail || data.error || response.statusText || 'Unable to download file';

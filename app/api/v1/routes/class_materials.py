@@ -6,6 +6,7 @@ from app.core.deps import get_current_user, require_roles
 from app.db.database import get_db_with_user_context
 from app.schemas.class_material import MaterialCreate, MaterialUpdate
 from app.services.class_material_service import ClassMaterialService
+from app.services.request_rate_limiter import RequestRateLimiter
 
 
 course_materials_router = APIRouter(prefix="/api/v1/courses", tags=["Classwork Materials"])
@@ -130,6 +131,7 @@ async def generate_lecture_summary(
     user: dict = Depends(require_roles("student")),
     session: AsyncSession | None = Depends(get_db_with_user_context),
 ):
+    await RequestRateLimiter.enforce_user("lecture_summary", user, max_requests=10)
     return await ClassMaterialService.generate_lecture_summary(
         material_id,
         file_id,

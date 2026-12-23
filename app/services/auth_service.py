@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hmac
+
 from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,6 +13,7 @@ from app.core.security import (
     decode_access_token,
     ensure_token_not_revoked,
     hash_password_async,
+    password_fingerprint,
     revoke_token,
     verify_password_async,
 )
@@ -22,6 +25,10 @@ from app.schemas.auth import (
     UserRegister,
 )
 from app.services.email_otp_service import EmailOtpService
+
+# Compared against when the email is unknown, so both cases cost one bcrypt check and the
+# response time does not reveal which emails have an account. Same cost factor as real hashes.
+_UNKNOWN_USER_HASH = "$2b$12$o9vhstl92moLRxzoKu3MSONYZt/nHMtfSqxps1p1GS7ulWhErCUr2"
 
 
 class AuthService:
@@ -87,8 +94,8 @@ class AuthService:
         email = str(payload.email).casefold()
         if session is not None:
             user = await UserRepository(session).authenticate(email)
-            password_hash = user["password_hash"] if user else ""
-            if not user or not await verify_password_async(payload.password, password_hash):
+            password_hash = user["password_hash"] if user else _UNKNOWN_USER_HASH
+            if not await verify_password_async(payload.password, password_hash) or not user:
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Invalid email or password",
@@ -101,7 +108,7 @@ class AuthService:
             role = user["role"].lower()
             return {
                 "access_token": create_access_token(email, role, user["user_id"]),
-                "refresh_token": create_refresh_token(email, role, user["user_id"]),
+                "refresh_token": create_refresh_token(email, role, user["user_id"], password_hash),
                 "token_type": "bearer",
                 "expires_in": settings.access_token_expire_minutes * 60,
                 "user": {
@@ -112,10 +119,8 @@ class AuthService:
             }
 
         user = InMemoryStore.users.get(email)
-        if not user:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
-
-        if not await verify_password_async(payload.password, user["password"]):
+        password_hash = user["password"] if user else _UNKNOWN_USER_HASH
+        if not await verify_password_async(payload.password, password_hash) or not user:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
         if not user.get("email_verified", True) or not user.get("is_verified", True):
             raise HTTPException(
@@ -124,7 +129,9 @@ class AuthService:
             )
 
         token = create_access_token(user["email"], user["role"], user["user_id"])
-        refresh_token = create_refresh_token(user["email"], user["role"], user["user_id"])
+        refresh_token = create_refresh_token(
+            user["email"], user["role"], user["user_id"], user["password"]
+        )
         return {
             "access_token": token,
             "refresh_token": refresh_token,
@@ -147,17 +154,28 @@ class AuthService:
         if settings.storage_backend == "database":
             if not email or not role or not isinstance(user_id, int):
                 raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
+            account = await UserRepository(session).authenticate(email)
+            password_hash = account["password_hash"] if account else None
         else:
             user = InMemoryStore.users.get(email)
             if not user:
                 raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
             role = user["role"]
             user_id = user["user_id"]
+            password_hash = user["password"]
+
+        # Tokens issued before this claim existed carry none; the last of them expires within 7 days.
+        fingerprint = payload.get("pwf")
+        if password_hash is None or (
+            fingerprint is not None
+            and not hmac.compare_digest(str(fingerprint), password_fingerprint(password_hash))
+        ):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
 
         await revoke_token(payload, session)
         return {
             "access_token": create_access_token(email, role, user_id),
-            "refresh_token": create_refresh_token(email, role, user_id),
+            "refresh_token": create_refresh_token(email, role, user_id, password_hash),
             "token_type": "bearer",
             "expires_in": settings.access_token_expire_minutes * 60,
         }
