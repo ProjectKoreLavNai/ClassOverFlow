@@ -18,6 +18,16 @@ import {
 import { FilePreview } from './FilePreview';
 import { downloadFileUrl } from '../../utils/fileDownload';
 
+function safeExternalUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? url : null;
+  } catch {
+    return null;
+  }
+}
+
 interface Props {
   courseId?: number;
   topics: BackendTopic[];
@@ -554,12 +564,16 @@ export const MaterialsPanel: React.FC<Props> = ({
               {' · '}{selectedMaterial.status === 'DRAFT' ? 'Draft' : `Posted ${selectedMaterial.published_at ? new Date(selectedMaterial.published_at).toLocaleDateString() : ''}`}
             </p>
             {selectedMaterial.description && <p className="material-detail-description">{selectedMaterial.description}</p>}
-            {selectedMaterial.material_type === 'RESOURCES' && selectedMaterial.external_url && (
-              <a className="file-row file-link material-link" href={selectedMaterial.external_url} target="_blank" rel="noreferrer">
-                <Link2 size={14} aria-hidden="true" />
-                <span className="file-row-name truncate">{selectedMaterial.external_url}</span>
-              </a>
-            )}
+            {selectedMaterial.material_type === 'RESOURCES' && (() => {
+              const safeUrl = safeExternalUrl(selectedMaterial.external_url);
+              if (!safeUrl) return null;
+              return (
+                <a className="file-row file-link material-link" href={safeUrl} target="_blank" rel="noopener noreferrer">
+                  <Link2 size={14} aria-hidden="true" />
+                  <span className="file-row-name truncate">{safeUrl}</span>
+                </a>
+              );
+            })()}
             {selectedMaterial.files.length > 0 && (
               <section className="material-detail-files" aria-label="Attached files">
                 <h3 className="block-title">Attachments</h3>

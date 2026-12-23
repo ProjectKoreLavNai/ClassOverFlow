@@ -4,11 +4,13 @@ The last test needs TEST_DATABASE_URL (see test_assignment_flow_postgres.py) and
 """
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 import os
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
+import jwt
 import pytest
 from fastapi import FastAPI, HTTPException, Request
 from sqlalchemy import text
@@ -104,6 +106,66 @@ def test_password_change_ends_older_refresh_tokens(account):
         asyncio.run(AuthService.refresh(renewed))
     assert error.value.status_code == 401
     assert asyncio.run(AuthService.refresh(sign_in("NewPassword1")["refresh_token"]))
+
+
+def test_jwt_rejects_none_alg_forged_expired_and_missing_claims(account):
+    now = datetime.now(timezone.utc)
+    base = {
+        "sub": account["email"],
+        "role": "student",
+        "type": "access",
+        "jti": "jti-test-1",
+        "uid": account["user_id"],
+        "iat": now,
+        "exp": now + timedelta(minutes=15),
+    }
+
+    none_token = jwt.encode(base, "", algorithm="none")
+    forged_secret_token = jwt.encode(base, "wrong-secret-key-of-sufficient-length-32", algorithm=settings.jwt_algorithm)
+    wrong_alg_token = jwt.encode(base, settings.jwt_secret_key, algorithm="HS512")
+    expired_token = jwt.encode({**base, "exp": now - timedelta(minutes=1)}, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+    missing_exp = {k: v for k, v in base.items() if k != "exp"}
+    missing_exp_token = jwt.encode(missing_exp, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+    tampered_role_token = jwt.encode({**base, "role": "admin"}, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+
+    for bad_token in (
+        none_token,
+        forged_secret_token,
+        wrong_alg_token,
+        expired_token,
+        missing_exp_token,
+        tampered_role_token,
+    ):
+        response = call("GET", "/api/v1/auth/me", headers={"Authorization": f"Bearer {bad_token}"})
+        assert response.status_code == 401
+
+
+def test_jwt_type_confusion_and_replay_rejected(account):
+    tokens = sign_in()
+    access_token = tokens["access_token"]
+    refresh_token = tokens["refresh_token"]
+
+    # Refresh token rejected as Bearer access token
+    assert call("GET", "/api/v1/auth/me", headers={"Authorization": f"Bearer {refresh_token}"}).status_code == 401
+    # Access token rejected at refresh endpoint
+    assert call("POST", "/api/v1/auth/refresh", json={"refresh_token": access_token}).status_code == 401
+
+    # Rotate refresh token and reject replay of the old refresh token
+    rotated = call("POST", "/api/v1/auth/refresh", json={"refresh_token": refresh_token})
+    assert rotated.status_code == 200
+    new_access = rotated.json()["data"]["access_token"]
+    new_refresh = rotated.json()["data"]["refresh_token"]
+    assert call("POST", "/api/v1/auth/refresh", json={"refresh_token": refresh_token}).status_code == 401
+
+    # Logout and reject replay of the revoked access token
+    logout_res = call(
+        "POST",
+        "/api/v1/auth/logout",
+        headers={"Authorization": f"Bearer {new_access}"},
+        json={"refresh_token": new_refresh},
+    )
+    assert logout_res.status_code == 204
+    assert call("GET", "/api/v1/auth/me", headers={"Authorization": f"Bearer {new_access}"}).status_code == 401
 
 
 def test_costly_actions_are_limited_per_user(monkeypatch):

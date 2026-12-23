@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     environment: str = "development"
     storage_backend: Literal["memory", "database"] = "database"
     jwt_secret_key: str = Field(min_length=32)
-    jwt_algorithm: str = "HS256"
+    jwt_algorithm: Literal["HS256", "HS384", "HS512"] = "HS256"
     access_token_expire_minutes: int = 30
     database_url: str = "postgresql://user:password@localhost:5432/classoverflow"
     db_echo: bool = False
