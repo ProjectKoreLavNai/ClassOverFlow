@@ -38,7 +38,10 @@ from app.repositories.streaming_repository import StreamingRepository
 
 
 @pytest.fixture(autouse=True)
-def clear_streaming_memory():
+def clear_streaming_memory(monkeypatch):
+    # These cases cover a server without WhatsApp keys, whatever the local .env contains.
+    monkeypatch.setitem(streaming_service._PLATFORM_META["WHATSAPP"], "supported", False)
+    monkeypatch.setitem(streaming_service._PLATFORM_META["WHATSAPP"], "coming_soon", True)
     streaming_service._MEMORY_USER_PLATFORMS.clear()
     streaming_service._MEMORY_COURSE_PREFS.clear()
     InMemoryStore.reset()

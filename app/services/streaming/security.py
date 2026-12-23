@@ -16,6 +16,7 @@ _DISCORD_WEBHOOK_RE = re.compile(
     r"^https://(?:ptb\.|canary\.)?(?:discord|discordapp)\.com/api/webhooks/\d{15,25}/[A-Za-z0-9_-]{30,120}$"
 )
 _TELEGRAM_CHAT_ID_RE = re.compile(r"^-?\d{5,20}$")
+_WHATSAPP_NUMBER_RE = re.compile(r"^[1-9]\d{7,14}$")
 
 
 def _get_fernet() -> Fernet:
@@ -55,6 +56,13 @@ def validate_platform_destination(platform_name: str, destination: str) -> str:
                 detail="Invalid Telegram Chat ID. Expected a numeric chat ID (e.g. 987654321).",
             )
         return cleaned
+    if upper == "WHATSAPP":
+        if not _WHATSAPP_NUMBER_RE.match(cleaned):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Invalid WhatsApp number. Expected digits with the country code.",
+            )
+        return cleaned
     raise HTTPException(
         status_code=status.HTTP_400_BAD_REQUEST,
         detail=f"{upper} streaming is coming soon and not yet configurable.",
@@ -87,7 +95,7 @@ def mask_plaintext_destination(platform_name: str, plaintext: str) -> str:
         suffix = token[-4:] if len(token) >= 4 else "••••"
         return f"{prefix}/webhooks/{webhook_id}/••••{suffix}"
 
-    if platform_name.upper() == "TELEGRAM":
+    if platform_name.upper() in {"TELEGRAM", "WHATSAPP"}:
         if len(plaintext) <= 5:
             return "••••"
         return f"{plaintext[:2]}••••{plaintext[-3:]}"
@@ -107,7 +115,7 @@ def mask_destination(platform_name: str, ciphertext: str) -> str:
 
 
 def create_telegram_link_challenge(student_id: int) -> tuple[str, str]:
-    """Return (link_code, signed_verification_token) for 1-click Telegram bot linking."""
+    """Return (link_code, signed_verification_token) for Telegram or WhatsApp linking."""
     link_code = f"cf_{secrets.token_urlsafe(12)}"
     payload = {
         "sid": student_id,
@@ -118,25 +126,27 @@ def create_telegram_link_challenge(student_id: int) -> tuple[str, str]:
     return link_code, token
 
 
-def verify_telegram_link_token(student_id: int, verification_token: str) -> str:
-    """Validate signed Telegram link token and return the expected start code."""
+def verify_telegram_link_token(
+    student_id: int, verification_token: str, label: str = "Telegram"
+) -> str:
+    """Validate a signed Telegram or WhatsApp link token and return the expected code."""
     try:
         raw = _get_fernet().decrypt(verification_token.encode("utf-8")).decode("utf-8")
         data = json.loads(raw)
     except (InvalidToken, ValueError, TypeError) as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid Telegram link session. Click Connect Telegram again.",
+            detail=f"Invalid {label} link session. Click Connect {label} again.",
         ) from exc
 
     if data.get("sid") != student_id or not isinstance(data.get("code"), str):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Telegram link session does not match your account.",
+            detail=f"{label} link session does not match your account.",
         )
     if int(time.time()) > int(data.get("exp", 0)):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Telegram link session expired. Click Connect Telegram to generate a new link.",
+            detail=f"{label} link session expired. Click Connect {label} to generate a new link.",
         )
     return data["code"]
