@@ -252,7 +252,7 @@ def test_cm07_listing_requires_course_access(monkeypatch):
     monkeypatch.setattr(CourseService, "require_course_access", staticmethod(allow_access))
 
     assert len(asyncio.run(ClassMaterialService.list_materials(1, TEACHER, session))) == 1
-    assert len(asyncio.run(ClassMaterialService.list_materials(1, STUDENT, session))) == 1
+    assert len(asyncio.run(ClassMaterialService.list_materials(1, STUDENT, session))) == 0
     for denied in ({"role": "student", "user_id": 11}, ADMIN):
         with pytest.raises(HTTPException) as error:
             asyncio.run(ClassMaterialService.list_materials(1, denied, session))
@@ -267,7 +267,7 @@ def test_cm08_retrieve_material_and_files(monkeypatch):
             pass
 
         async def get_by_id(self, material_id):
-            return material(material_id) if material_id == 10 else None
+            return material(material_id, status="PUBLISHED") if material_id == 10 else None
 
         async def list_files(self, material_id):
             return [{"file_id": 1, "file_name": "notes.pdf"}]
@@ -283,6 +283,41 @@ def test_cm08_retrieve_material_and_files(monkeypatch):
     with pytest.raises(HTTPException) as error:
         asyncio.run(ClassMaterialService.get_material(999, STUDENT, session))
     assert error.value.status_code == 404
+
+
+def test_cm08b_draft_visibility_is_published_only_for_students_and_creator_only_for_teachers(monkeypatch):
+    session = FakeSession()
+
+    class Repository:
+        def __init__(self, session):
+            pass
+
+        async def get_by_id(self, material_id, for_update=False):
+            if material_id == 10:
+                return material(status="DRAFT", posted_by=1)
+            if material_id == 11:
+                return material(status="PUBLISHED", posted_by=1)
+            return None
+
+        async def list_files(self, material_id):
+            return []
+
+    async def allow_access(course_id, user, session):
+        return {"course_id": course_id}
+
+    monkeypatch.setattr("app.services.class_material_service.ClassMaterialRepository", Repository)
+    monkeypatch.setattr(CourseService, "require_course_access", staticmethod(allow_access))
+
+    for user in (STUDENT, OTHER_TEACHER):
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(ClassMaterialService.get_material(10, user, session))
+        assert error.value.status_code == 404
+
+    owner_result = asyncio.run(ClassMaterialService.get_material(10, TEACHER, session))
+    assert owner_result["status"] == "DRAFT"
+
+    published_result = asyncio.run(ClassMaterialService.get_material(11, STUDENT, session))
+    assert published_result["status"] == "PUBLISHED"
 
 
 def test_cm09_owner_updates_material_and_preserves_omitted_fields(monkeypatch):
@@ -651,7 +686,7 @@ def test_cm18_preview_download_urls_and_download_validation(monkeypatch):
             pass
 
         async def get_by_id(self, material_id):
-            return material() if material_id == 10 else None
+            return material(status="PUBLISHED") if material_id == 10 else None
 
         async def get_file(self, material_id, file_id):
             return row if file_id == 1 else None
