@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { BellRing, CheckCircle2, ExternalLink, Link2, Send, Trash2 } from 'lucide-react';
-import api, { type StreamingPlatformStatus, type TelegramLinkResponse } from '../../services/api';
+import api, { type StreamingPlatformStatus, type TelegramLinkResponse, type WhatsAppLinkResponse } from '../../services/api';
 
 export const StreamingConnectionsCard: React.FC = () => {
   const [platforms, setPlatforms] = useState<StreamingPlatformStatus[]>([]);
   const [loading, setLoading] = useState(true);
   const [webhookInput, setWebhookInput] = useState('');
   const [telegramLink, setTelegramLink] = useState<TelegramLinkResponse | null>(null);
+  const [whatsappLink, setWhatsAppLink] = useState<WhatsAppLinkResponse | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; message: string } | null>(null);
 
@@ -31,8 +32,9 @@ export const StreamingConnectionsCard: React.FC = () => {
 
   const discord = platforms.find((p) => p.platform_name === 'DISCORD');
   const telegram = platforms.find((p) => p.platform_name === 'TELEGRAM');
+  const whatsapp = platforms.find((p) => p.platform_name === 'WHATSAPP');
   const upcomingApps = platforms.filter((p) => p.coming_soon);
-  const connectedCount = [discord, telegram].filter((p) => p?.is_configured).length;
+  const connectedCount = [discord, telegram, whatsapp].filter((p) => p?.is_configured).length;
 
   const handleSaveDiscord = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -93,7 +95,43 @@ export const StreamingConnectionsCard: React.FC = () => {
     }
   };
 
-  const handleTestPlatform = async (platformName: 'DISCORD' | 'TELEGRAM') => {
+  const handleStartWhatsAppLink = async () => {
+    setBusyAction('WHATSAPP_LINK');
+    setFeedback(null);
+    try {
+      const data = await api.createWhatsAppLink();
+      setWhatsAppLink(data);
+      setFeedback({ type: 'success', message: data.detail });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Could not generate WhatsApp link',
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleVerifyWhatsApp = async () => {
+    if (!whatsappLink) return;
+    setBusyAction('WHATSAPP_VERIFY');
+    setFeedback(null);
+    try {
+      const updated = await api.verifyWhatsAppLink(whatsappLink.verification_token);
+      setPlatforms((prev) => prev.map((p) => (p.platform_name === 'WHATSAPP' ? updated : p)));
+      setWhatsAppLink(null);
+      setFeedback({ type: 'success', message: 'WhatsApp connected. Use Send test to check delivery.' });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Could not verify WhatsApp link',
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleTestPlatform = async (platformName: 'DISCORD' | 'TELEGRAM' | 'WHATSAPP') => {
     setBusyAction(`${platformName}_TEST`);
     setFeedback(null);
     try {
@@ -109,12 +147,13 @@ export const StreamingConnectionsCard: React.FC = () => {
     }
   };
 
-  const handleDisconnectPlatform = async (platformName: 'DISCORD' | 'TELEGRAM', label: string) => {
+  const handleDisconnectPlatform = async (platformName: 'DISCORD' | 'TELEGRAM' | 'WHATSAPP', label: string) => {
     setBusyAction(`${platformName}_DELETE`);
     setFeedback(null);
     try {
       await api.deleteStreamingPlatform(platformName);
       if (platformName === 'TELEGRAM') setTelegramLink(null);
+      if (platformName === 'WHATSAPP') setWhatsAppLink(null);
       await loadPlatforms();
       setFeedback({ type: 'success', message: `${label} disconnected.` });
     } catch (err) {
@@ -283,6 +322,77 @@ export const StreamingConnectionsCard: React.FC = () => {
             </div>
           )}
         </div>
+
+        {/* WhatsApp */}
+        {whatsapp?.supported && <div style={{ paddingTop: '0.85rem', borderTop: '1px solid var(--color-border)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+            <strong style={{ fontSize: '0.9rem', color: 'var(--color-foreground)' }}>WhatsApp</strong>
+            {whatsapp?.is_configured ? (
+              <span className="status-chip chip-verified" style={{ fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                <CheckCircle2 size={12} />
+                Connected
+              </span>
+            ) : (
+              <span className="status-chip" style={{ fontSize: '0.72rem' }}>Not connected</span>
+            )}
+          </div>
+
+          <p style={{ fontSize: '0.78rem', color: 'var(--color-muted-foreground)', margin: '0 0 0.7rem' }}>
+            Open WhatsApp, send the prepared message from your own number, then click <strong>Verify connection</strong>.
+          </p>
+
+          {whatsapp?.masked_destination && (
+            <div style={{ fontSize: '0.76rem', color: 'var(--color-foreground)', marginBottom: '0.65rem', fontFamily: 'monospace' }}>
+              Saved number: {whatsapp.masked_destination}
+            </div>
+          )}
+
+          {!whatsappLink ? (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => void handleStartWhatsAppLink()} disabled={isBusy}>
+                <Link2 size={13} />
+                {busyAction === 'WHATSAPP_LINK' ? 'Preparing link…' : whatsapp?.is_configured ? 'Relink WhatsApp' : 'Connect WhatsApp'}
+              </button>
+
+              {whatsapp?.is_configured && (
+                <>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handleTestPlatform('WHATSAPP')} disabled={isBusy}>
+                    <Send size={13} />
+                    {busyAction === 'WHATSAPP_TEST' ? 'Sending…' : 'Send test'}
+                  </button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => void handleDisconnectPlatform('WHATSAPP', 'WhatsApp')} disabled={isBusy}>
+                    <Trash2 size={13} />
+                    Disconnect
+                  </button>
+                </>
+              )}
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+                <a
+                  href={whatsappLink.deep_link_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-secondary btn-sm"
+                >
+                  <ExternalLink size={13} />
+                  1. Open WhatsApp
+                </a>
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => void handleVerifyWhatsApp()} disabled={isBusy}>
+                  <CheckCircle2 size={13} />
+                  {busyAction === 'WHATSAPP_VERIFY' ? 'Verifying…' : '2. Verify connection'}
+                </button>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setWhatsAppLink(null)} disabled={isBusy}>
+                  Cancel
+                </button>
+              </div>
+              <span style={{ fontSize: '0.74rem', color: 'var(--color-muted-foreground)' }}>
+                After sending the message in WhatsApp, return here and click <strong>Verify connection</strong>.
+              </span>
+            </div>
+          )}
+        </div>}
 
         {upcomingApps.length > 0 && (
           <div style={{ paddingTop: '0.7rem', borderTop: '1px solid var(--color-border)', display: 'flex', flexWrap: 'wrap', gap: '0.45rem', alignItems: 'center' }}>

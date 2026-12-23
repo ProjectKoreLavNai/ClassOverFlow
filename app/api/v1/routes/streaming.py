@@ -1,4 +1,7 @@
-from fastapi import APIRouter, Depends
+import json
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import PlainTextResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user
@@ -13,12 +16,19 @@ from app.schemas.streaming import (
     PlatformUpsertRequest,
     TelegramLinkResponse,
     TelegramVerifyRequest,
+    WhatsAppLinkResponse,
+    WhatsAppVerifyRequest,
 )
 from app.services.request_rate_limiter import RequestRateLimiter
 from app.services.streaming.service import (
     NotificationDispatcher,
     StreamingService,
     get_notification_dispatcher,
+)
+from app.services.streaming.whatsapp_webhook import (
+    is_valid_signature,
+    is_valid_subscription,
+    record_link_codes,
 )
 
 streaming_router = APIRouter(prefix="/api/v1/streaming", tags=["External Streaming"])
@@ -49,6 +59,44 @@ async def verify_telegram_link(
     dispatcher: NotificationDispatcher = Depends(get_notification_dispatcher),
 ):
     return {"data": await StreamingService.verify_telegram_link(payload, user, dispatcher, session)}
+
+
+@streaming_router.post("/platforms/WHATSAPP/link", response_model=dict[str, WhatsAppLinkResponse])
+async def create_whatsapp_link(
+    user: dict = Depends(get_current_user),
+    dispatcher: NotificationDispatcher = Depends(get_notification_dispatcher),
+):
+    return {"data": await StreamingService.create_whatsapp_link(user, dispatcher)}
+
+
+@streaming_router.post("/platforms/WHATSAPP/verify", response_model=dict[str, PlatformStatusResponse])
+async def verify_whatsapp_link(
+    payload: WhatsAppVerifyRequest,
+    user: dict = Depends(get_current_user),
+    session: AsyncSession | None = Depends(get_db_with_user_context),
+):
+    return {"data": await StreamingService.verify_whatsapp_link(payload, user, session)}
+
+
+# Meta calls these two directly, so they check Meta's secrets instead of a user login.
+@streaming_router.get("/webhooks/whatsapp", response_class=PlainTextResponse)
+async def subscribe_whatsapp_webhook(
+    mode: str = Query("", alias="hub.mode"),
+    verify_token: str = Query("", alias="hub.verify_token"),
+    challenge: str = Query("", alias="hub.challenge"),
+):
+    if not is_valid_subscription(mode, verify_token):
+        raise HTTPException(status_code=403, detail="Webhook verification failed")
+    return challenge
+
+
+@streaming_router.post("/webhooks/whatsapp")
+async def receive_whatsapp_webhook(request: Request):
+    body = await request.body()
+    if not is_valid_signature(body, request.headers.get("X-Hub-Signature-256", "")):
+        raise HTTPException(status_code=403, detail="Invalid webhook signature")
+    record_link_codes(json.loads(body))
+    return {"status": "ok"}
 
 
 @streaming_router.put("/platforms/{platform_name}", response_model=dict[str, PlatformStatusResponse])

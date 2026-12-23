@@ -82,7 +82,7 @@ async def login(
         request,
         action="login",
         email=str(payload.email),
-        email_max_requests=10,
+        email_max_requests=5,
         ip_max_requests=300,
     )
     token_data = await AuthService.login(payload, session)

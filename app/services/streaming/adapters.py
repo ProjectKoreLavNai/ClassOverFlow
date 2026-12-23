@@ -159,6 +159,90 @@ class TelegramBotAdapter(NotificationAdapter):
         return None
 
 
+class WhatsAppCloudAdapter(NotificationAdapter):
+    """Meta WhatsApp Cloud API adapter."""
+
+    platform_name = "WHATSAPP"
+    # Meta reports these rate limits with HTTP 400, so the status code alone is not enough.
+    _RATE_LIMIT_CODES = {4, 80007, 130429, 131056}
+
+    def __init__(self, timeout_seconds: float = 10.0):
+        self.timeout_seconds = timeout_seconds
+
+    @staticmethod
+    def _request_target(path: str = "") -> tuple[str, dict[str, str]]:
+        token = (settings.whatsapp_access_token or "").strip()
+        number_id = (settings.whatsapp_phone_number_id or "").strip()
+        if not token or not number_id:
+            raise ValueError("WhatsApp is not configured on the server.")
+        return (
+            f"https://graph.facebook.com/{settings.whatsapp_api_version}/{number_id}{path}",
+            {"Authorization": f"Bearer {token}"},
+        )
+
+    @staticmethod
+    def _error(response: httpx.Response) -> dict:
+        try:
+            error = response.json().get("error")
+        except (ValueError, AttributeError):
+            error = None
+        return error if isinstance(error, dict) else {}
+
+    async def send(self, destination: str, payload: dict) -> DeliveryResult:
+        try:
+            url, headers = self._request_target("/messages")
+        except ValueError as exc:
+            return DeliveryResult(success=False, error=str(exc), retryable=False)
+        try:
+            async with streaming_http.borrow() as client:
+                response = await client.post(
+                    url,
+                    headers=headers,
+                    json={**payload, "to": destination},
+                    timeout=self.timeout_seconds,
+                )
+        except httpx.HTTPError as exc:
+            # After any other failure Meta may already have the message; retrying could send it twice.
+            return DeliveryResult(
+                success=False,
+                error=f"WhatsApp HTTP error: {type(exc).__name__}",
+                retryable=isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)),
+            )
+        code = response.status_code
+        if 200 <= code < 300:
+            return DeliveryResult(success=True, status_code=code, retryable=False)
+        error = self._error(response)
+        return DeliveryResult(
+            success=False,
+            status_code=code,
+            error=error.get("message") or f"WhatsApp returned HTTP {code}",
+            retryable=code == 429 or code >= 500 or error.get("code") in self._RATE_LIMIT_CODES,
+        )
+
+    async def get_business_number(self) -> str:
+        """Return the sending number as digits, ready for a wa.me link."""
+        url, headers = self._request_target()
+        try:
+            async with streaming_http.borrow() as client:
+                response = await client.get(
+                    url,
+                    headers=headers,
+                    params={"fields": "display_phone_number"},
+                    timeout=self.timeout_seconds,
+                )
+        except httpx.HTTPError as exc:
+            raise ValueError("Could not reach WhatsApp. Try again shortly.") from exc
+        if response.status_code >= 400:
+            raise ValueError(
+                self._error(response).get("message")
+                or f"WhatsApp returned HTTP {response.status_code}"
+            )
+        number = "".join(filter(str.isdigit, response.json().get("display_phone_number") or ""))
+        if not number:
+            raise ValueError("WhatsApp did not return the sending phone number.")
+        return number
+
+
 class EmailAdapter(NotificationAdapter):
     """Sends one separate email to each address in a comma-separated destination."""
 
@@ -190,7 +274,7 @@ class EmailAdapter(NotificationAdapter):
 
 
 class UnsupportedPlatformAdapter(NotificationAdapter):
-    """Placeholder adapter for upcoming platforms (WhatsApp, Messenger)."""
+    """Placeholder adapter for upcoming platforms (Messenger)."""
 
     def __init__(self, platform_name: str):
         self.platform_name = platform_name.upper()
@@ -208,6 +292,6 @@ def build_default_adapters() -> dict[str, NotificationAdapter]:
         "DISCORD": DiscordWebhookAdapter(),
         "TELEGRAM": TelegramBotAdapter(),
         "EMAIL": EmailAdapter(),
-        "WHATSAPP": UnsupportedPlatformAdapter("WHATSAPP"),
+        "WHATSAPP": WhatsAppCloudAdapter(),
         "MESSENGER": UnsupportedPlatformAdapter("MESSENGER"),
     }

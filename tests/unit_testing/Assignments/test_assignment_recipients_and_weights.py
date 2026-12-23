@@ -258,6 +258,10 @@ def test_streaming_reaches_only_the_given_students(monkeypatch):
         def dispatch_many(self, targets, payloads, **kwargs):
             sent.extend(target.destination_url for target in targets)
 
+    store = streaming_module.InMemoryStore
+    students = {f"s{user_id}@example.edu": {"user_id": user_id} for user_id in (15, 16)}
+    monkeypatch.setattr(store, "users", students)
+    monkeypatch.setattr(store, "memberships", {(3, email) for email in students})
     platform = {"is_enabled": True}
     monkeypatch.setattr(
         streaming_module,

@@ -355,14 +355,24 @@ def test_live_database_schema_and_policies_are_read_only():
                 quiz_expiry_guard.scalar_one(),
             )
 
-    (
-        found_columns,
-        policies,
-        function_exists,
-        active_helper_exists,
-        visibility_definition,
-        quiz_expiry_definition,
-    ) = asyncio.run(inspect_metadata())
+    async def inspect_and_release():
+        try:
+            return await inspect_metadata()
+        finally:
+            # Pooled connections belong to this event loop; later tests use a new one.
+            await engine.dispose()
+
+    try:
+        (
+            found_columns,
+            policies,
+            function_exists,
+            active_helper_exists,
+            visibility_definition,
+            quiz_expiry_definition,
+        ) = asyncio.run(inspect_and_release())
+    except OSError as exc:
+        pytest.skip(f"Live database is unreachable: {type(exc).__name__}")
     found_column_names = {row[1] for row in found_columns}
     missing = {"is_active", "is_hidden"} - found_column_names
     if missing or not function_exists or not active_helper_exists:

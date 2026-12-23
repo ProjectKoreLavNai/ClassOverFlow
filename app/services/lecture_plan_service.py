@@ -11,6 +11,7 @@ from pypdf import PdfReader
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import restore_user_context
+from app.core.text_sanitizer import sanitize_academic_text
 from app.repositories.course_repository import CourseRepository
 from app.repositories.lecture_plan_repository import LecturePlanRepository
 from app.repositories.topic_repository import TopicRepository
@@ -38,25 +39,7 @@ class LecturePlanService:
 
     @staticmethod
     def _sanitize_academic_text(text: str, limit: int = 12000) -> str:
-        text = unicodedata.normalize("NFKC", text or "")
-        text = re.sub(
-            r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b",
-            "[REDACTED]",
-            text,
-            flags=re.IGNORECASE,
-        )
-        text = re.sub(r"(?:\+?\d[\d\-\s().]{7,}\d)", "[REDACTED]", text)
-        text = re.sub(
-            r"(?i)\b(?:student|teacher|instructor|author|creator|created\s+by|"
-            r"submitted\s+by|name|registration(?:\s+number)?|student\s*id|roll(?:\s+)?no\.?)"
-            r"\s*(?:[:\-]|\s)\s*[^\n,;]+",
-            "[REDACTED]",
-            text,
-        )
-        text = re.sub(r"\b(?:ID|ROLL|REG(?:ISTRATION)?)[-:\s]*[A-Z0-9/-]{3,}\b", "[REDACTED]", text, flags=re.IGNORECASE)
-        text = re.sub(r"[ \t]+", " ", text)
-        text = re.sub(r"\n{3,}", "\n\n", text)
-        return text.strip()[:limit]
+        return sanitize_academic_text(text, limit)
 
     @staticmethod
     def _extract_pdf_text(content: bytes) -> str:

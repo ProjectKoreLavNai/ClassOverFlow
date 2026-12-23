@@ -72,8 +72,8 @@ def sign_in(password="OldPassword1", email="s@example.edu"):
 
 def test_password_guessing_is_limited_per_account(account):
     body = {"email": "s@example.edu", "password": "wrong"}
-    codes = [call("POST", "/api/v1/auth/login", json=body).status_code for _ in range(11)]
-    assert codes == [401] * 10 + [429]
+    codes = [call("POST", "/api/v1/auth/login", json=body).status_code for _ in range(6)]
+    assert codes == [401] * 5 + [429]
     other = call("POST", "/api/v1/auth/login", json={**body, "email": "other@example.edu"})
     assert other.status_code == 401
 
@@ -178,8 +178,8 @@ def test_only_file_downloads_skip_gzip(path, compressed):
 @pytest.fixture
 def materials(monkeypatch):
     rows = {
-        1: {"material_id": 1, "course_id": 5, "status": "DRAFT", "title": "Notes"},
-        2: {"material_id": 2, "course_id": 5, "status": "PUBLISHED"},
+        1: {"material_id": 1, "course_id": 5, "posted_by": 1, "status": "DRAFT", "title": "Notes"},
+        2: {"material_id": 2, "course_id": 5, "posted_by": 1, "status": "PUBLISHED"},
     }
     file = {"file_id": 7, "file_name": "a.pdf", "storage_bucket": "private", "storage_url": "materials/5/x.pdf"}
 

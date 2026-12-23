@@ -604,6 +604,31 @@ def test_ls17_academic_text_length_is_limited():
     assert len(sanitized) == 30000
 
 
+def test_ls17b_academic_text_redacts_personal_and_secret_like_values():
+    source = (
+        "Name: Ada Lovelace\n"
+        "Email: ada@example.edu\n"
+        "Phone: +8801712345678\n"
+        "Address: 12 Example Road\n"
+        "Password: SuperSecret123\n"
+        "API key: abcdef123456\n"
+        "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signature\n"
+        "Website: https://example.edu/private\n"
+        "National ID: A-12345678"
+    )
+
+    sanitized = ClassMaterialService._sanitize_academic_text(source)
+
+    assert "Ada Lovelace" not in sanitized
+    assert "ada@example.edu" not in sanitized
+    assert "+8801712345678" not in sanitized
+    assert "12 Example Road" not in sanitized
+    assert "SuperSecret123" not in sanitized
+    assert "abcdef123456" not in sanitized
+    assert "example.edu/private" not in sanitized
+    assert "A-12345678" not in sanitized
+
+
 def test_ls18_personal_information_is_removed_from_ai_input():
     private_values = (
         "Alice Example",

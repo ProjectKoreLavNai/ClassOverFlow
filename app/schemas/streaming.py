@@ -38,6 +38,20 @@ class TelegramVerifyRequest(BaseModel):
     verification_token: str = Field(..., min_length=10, max_length=4096)
 
 
+class WhatsAppLinkResponse(BaseModel):
+    platform_name: Literal["WHATSAPP"] = "WHATSAPP"
+    deep_link_url: str
+    verification_token: str
+    expires_in_seconds: int
+    detail: str
+
+
+class WhatsAppVerifyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    verification_token: str = Field(..., min_length=10)
+
+
 class PlatformStatusResponse(BaseModel):
     platform_name: PlatformName
     label: str

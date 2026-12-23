@@ -1944,6 +1944,21 @@ class ApiClient {
     return res.data;
   }
 
+  public async createWhatsAppLink(): Promise<WhatsAppLinkResponse> {
+    const res = await this.request<{ data: WhatsAppLinkResponse }>('/api/v1/streaming/platforms/WHATSAPP/link', {
+      method: 'POST',
+    });
+    return res.data;
+  }
+
+  public async verifyWhatsAppLink(verificationToken: string): Promise<StreamingPlatformStatus> {
+    const res = await this.request<{ data: StreamingPlatformStatus }>('/api/v1/streaming/platforms/WHATSAPP/verify', {
+      method: 'POST',
+      body: JSON.stringify({ verification_token: verificationToken }),
+    });
+    return res.data;
+  }
+
   public async listCourseStreamingPreferences(courseId: number): Promise<CourseStreamingPreference[]> {
     const res = await this.request<{ data: CourseStreamingPreference[] }>(`/api/v1/courses/${courseId}/streaming-preferences`);
     return res.data;
@@ -2307,6 +2322,14 @@ export interface TelegramLinkResponse {
   bot_username: string;
   deep_link_url: string;
   link_code: string;
+  verification_token: string;
+  expires_in_seconds: number;
+  detail: string;
+}
+
+export interface WhatsAppLinkResponse {
+  platform_name: 'WHATSAPP';
+  deep_link_url: string;
   verification_token: string;
   expires_in_seconds: number;
   detail: string;
