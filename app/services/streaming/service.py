@@ -5,6 +5,7 @@ import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
 from fastapi import HTTPException, status
 from sqlalchemy import text
@@ -27,6 +28,8 @@ from app.schemas.streaming import (
     PlatformUpsertRequest,
     TelegramLinkResponse,
     TelegramVerifyRequest,
+    WhatsAppLinkResponse,
+    WhatsAppVerifyRequest,
 )
 from app.services.course_service import CourseService
 from app.services.streaming.adapters import NotificationAdapter, build_default_adapters
@@ -40,6 +43,7 @@ from app.services.streaming.security import (
     validate_platform_destination,
     verify_telegram_link_token,
 )
+from app.services.streaming.whatsapp_webhook import find_number_for_code
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +51,13 @@ PLATFORM_CATALOG: list[dict] = [
     {"platform_name": "DISCORD", "label": "Discord", "supported": True, "coming_soon": False},
     {"platform_name": "TELEGRAM", "label": "Telegram", "supported": True, "coming_soon": False},
     {"platform_name": "EMAIL", "label": "Email", "supported": True, "coming_soon": False},
-    {"platform_name": "WHATSAPP", "label": "WhatsApp", "supported": False, "coming_soon": True},
+    # Stays "coming soon" until every WhatsApp credential is set in .env.
+    {
+        "platform_name": "WHATSAPP",
+        "label": "WhatsApp",
+        "supported": settings.whatsapp_configured,
+        "coming_soon": not settings.whatsapp_configured,
+    },
     {"platform_name": "MESSENGER", "label": "Messenger", "supported": False, "coming_soon": True},
 ]
 _PLATFORM_META = {item["platform_name"]: item for item in PLATFORM_CATALOG}
@@ -337,9 +347,17 @@ class StreamingService:
         payload: PlatformUpsertRequest,
         user: dict,
         session: AsyncSession | None = None,
+        *,
+        ownership_verified: bool = False,
     ) -> PlatformStatusResponse:
         student_id = StreamingService._require_student_or_cr(user)
         upper = StreamingService._validate_platform_name(platform_name, require_active=True)
+        if upper == "WHATSAPP" and payload.destination_id is not None and not ownership_verified:
+            # Otherwise a student could sign someone else's phone up for alerts.
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Use Connect WhatsApp to link your number.",
+            )
 
         existing = (
             await StreamingRepository(session).get_user_platform(student_id, upper)
@@ -483,6 +501,51 @@ class StreamingService:
         welcome_payload = get_payload_factory("TELEGRAM").build_payload(welcome_event)
         await adapter.send(chat_id, welcome_payload)
         return status_resp
+
+    @staticmethod
+    async def create_whatsapp_link(
+        user: dict,
+        dispatcher: NotificationDispatcher,
+    ) -> WhatsAppLinkResponse:
+        student_id = StreamingService._require_student_or_cr(user)
+        StreamingService._validate_platform_name("WHATSAPP", require_active=True)
+        try:
+            number = await dispatcher.adapters["WHATSAPP"].get_business_number()
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+        link_code, verification_token = create_telegram_link_challenge(student_id)
+        message = quote(f"Link my ClassOverFlow account: {link_code}")
+        return WhatsAppLinkResponse(
+            deep_link_url=f"https://wa.me/{number}?text={message}",
+            verification_token=verification_token,
+            expires_in_seconds=max(60, settings.telegram_link_ttl_seconds),
+            detail="Open WhatsApp, send the prepared message, then click Verify connection.",
+        )
+
+    @staticmethod
+    async def verify_whatsapp_link(
+        payload: WhatsAppVerifyRequest,
+        user: dict,
+        session: AsyncSession | None = None,
+    ) -> PlatformStatusResponse:
+        student_id = StreamingService._require_student_or_cr(user)
+        link_code = verify_telegram_link_token(student_id, payload.verification_token, "WhatsApp")
+        number = find_number_for_code(link_code)
+        if number is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=(
+                    "We haven't received your WhatsApp message yet. Send the prepared message, "
+                    "wait a few seconds, and click Verify connection again."
+                ),
+            )
+        return await StreamingService.upsert_platform(
+            "WHATSAPP",
+            PlatformUpsertRequest(destination_id=number, is_enabled=True),
+            user,
+            session,
+            ownership_verified=True,
+        )
 
     @staticmethod
     async def test_platform(
@@ -734,7 +797,7 @@ class StreamingService:
         else:
             detail = (
                 f"Posted to the {course_code} Stream. "
-                "No enrolled students currently have Discord, Telegram or email alerts enabled "
+                "No enrolled students currently have stream alerts enabled "
                 f"for {course_code}."
             )
 

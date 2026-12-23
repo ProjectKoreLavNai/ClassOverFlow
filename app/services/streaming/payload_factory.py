@@ -5,6 +5,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from app.config import settings
+
 
 @dataclass(frozen=True)
 class StreamingEvent:
@@ -246,6 +248,56 @@ class EmailPayloadFactory(NotificationPayloadFactory):
         }
 
 
+class WhatsAppPayloadFactory(NotificationPayloadFactory):
+    """Builds approved-template messages, the only kind WhatsApp allows outside a 24-hour chat.
+
+    A custom template must have exactly two body variables: {{1}} course and {{2}} update.
+    Meta's sample ``hello_world`` template has none, so it only proves that delivery works.
+    """
+
+    _LABELS = {
+        "ASSIGNMENT_PUBLISHED": "New assignment",
+        "QUIZ_PUBLISHED": "New quiz",
+        "POLL_CREATED": "New poll",
+        "DEADLINE_ALERT": "Deadline reminder",
+        "SCHEDULE_UPDATE": "Schedule update",
+        "TEST_PING": "Connection test",
+    }
+
+    @staticmethod
+    def _variable(value: str, limit: int) -> str:
+        # WhatsApp rejects variables that are empty or contain newlines, tabs or long space runs.
+        cleaned = " ".join(value.split()) or "-"
+        return cleaned if len(cleaned) <= limit else cleaned[: limit - 3] + "..."
+
+    def build_payload(self, event: StreamingEvent) -> dict:
+        template: dict = {
+            "name": settings.whatsapp_template_name,
+            "language": {"code": settings.whatsapp_template_language},
+        }
+        if settings.whatsapp_template_name != "hello_world":
+            update = f"{self._LABELS.get(event.event_type, 'New announcement')}: {event.title}"
+            if event.deadline is not None:
+                deadline_utc = (
+                    event.deadline.replace(tzinfo=timezone.utc)
+                    if event.deadline.tzinfo is None
+                    else event.deadline.astimezone(timezone.utc)
+                )
+                update += f" (due {deadline_utc.strftime('%b %d, %Y at %H:%M UTC')})"
+            if (event.content or "").strip() and event.event_type != "QUIZ_PUBLISHED":
+                update += f" - {event.content}"
+            template["components"] = [
+                {
+                    "type": "body",
+                    "parameters": [
+                        {"type": "text", "text": self._variable(event.course_code, 60)},
+                        {"type": "text", "text": self._variable(update, 600)},
+                    ],
+                }
+            ]
+        return {"messaging_product": "whatsapp", "type": "template", "template": template}
+
+
 def get_payload_factory(platform_name: str) -> NotificationPayloadFactory:
     upper = platform_name.upper()
     if upper == "DISCORD":
@@ -254,4 +306,6 @@ def get_payload_factory(platform_name: str) -> NotificationPayloadFactory:
         return TelegramPayloadFactory()
     if upper == "EMAIL":
         return EmailPayloadFactory()
+    if upper == "WHATSAPP":
+        return WhatsAppPayloadFactory()
     raise ValueError(f"No payload factory registered for platform {upper}")

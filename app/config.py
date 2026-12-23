@@ -48,6 +48,13 @@ class Settings(BaseSettings):
     telegram_bot_token: str | None = None
     telegram_bot_username: str | None = None
     telegram_link_ttl_seconds: int = 600
+    whatsapp_access_token: str | None = None
+    whatsapp_phone_number_id: str | None = None
+    whatsapp_app_secret: str | None = None
+    whatsapp_verify_token: str | None = None
+    whatsapp_template_name: str = "hello_world"
+    whatsapp_template_language: str = "en_US"
+    whatsapp_api_version: str = "v23.0"
     ai_api_key: str | None = None
     ai_base_url: str = "https://api.openai.com/v1/chat/completions"
     ai_model: str = "gpt-4o-mini"
@@ -96,6 +103,19 @@ class Settings(BaseSettings):
         if self.db_pool_max_size < self.db_pool_min_size:
             raise ValueError("DB_POOL_MAX_SIZE must be greater than or equal to DB_POOL_MIN_SIZE")
         return self
+
+    @property
+    def whatsapp_configured(self) -> bool:
+        """Sending needs the token and number; linking needs the webhook secrets."""
+        return all(
+            (value or "").strip()
+            for value in (
+                self.whatsapp_access_token,
+                self.whatsapp_phone_number_id,
+                self.whatsapp_app_secret,
+                self.whatsapp_verify_token,
+            )
+        )
 
     model_config = SettingsConfigDict(
         env_file=_PROJECT_ENV_FILE,
