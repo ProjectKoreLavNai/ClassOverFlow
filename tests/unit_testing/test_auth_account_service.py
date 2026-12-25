@@ -14,7 +14,14 @@ from app.core.security import (
     verify_password,
 )
 from app.repositories.in_memory_store import InMemoryStore
-from app.schemas.auth import UserLogin, UserRegister
+from app.schemas.auth import (
+    AdminUserUpdate,
+    EmailOtpRequest,
+    RefreshRequest,
+    UserLogin,
+    UserRegister,
+    UserUpdate,
+)
 from app.services.auth_service import AuthService
 
 
@@ -35,10 +42,123 @@ def registration_payload(**overrides):
         "username": "testuser",
         "email": "testuser@example.edu",
         "password": PASSWORD,
-        "role": "student",
         "phone": "01712345678",
     }
     return UserRegister(**{**values, **overrides})
+
+
+def test_aua_u1_registration_accepts_roles_and_defaults_to_student():
+    assert registration_payload().role == "student"
+    assert registration_payload(role="student").role == "student"
+    assert registration_payload(role="teacher").role == "teacher"
+
+
+def test_aua_u2_registration_accepts_name_and_username_length_boundaries():
+    assert registration_payload(full_name="A").full_name == "A"
+    assert registration_payload(full_name="A" * 100).full_name == "A" * 100
+    assert registration_payload(username="abc").username == "abc"
+    assert registration_payload(username="u" * 50).username == "u" * 50
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"email": "not-an-email"},
+        {"full_name": None},
+        {"full_name": ""},
+        {"full_name": "A" * 101},
+        {"username": "ab"},
+        {"username": "u" * 51},
+    ],
+)
+def test_aua_u2_registration_rejects_invalid_email_name_and_username(overrides):
+    with pytest.raises(ValueError):
+        registration_payload(**overrides)
+
+
+def test_aua_u2_registration_rejects_whitespace_only_full_name():
+    with pytest.raises(ValueError):
+        registration_payload(full_name="   ")
+
+
+@pytest.mark.parametrize(
+    "password",
+    ["Aa1", "PASSWORD1", "password1", "Passwordx"],
+)
+def test_aua_u3_registration_rejects_weak_passwords(password):
+    with pytest.raises(ValueError):
+        registration_payload(password=password)
+
+
+def test_aua_u3_registration_accepts_minimum_length_password():
+    assert registration_payload(password="Aa1bcdef").password == "Aa1bcdef"
+
+
+def test_aua_u4_registration_enforces_password_utf8_byte_boundary():
+    seventy_two_bytes = "Aa1" + "é" * 34 + "b"
+    seventy_three_bytes = seventy_two_bytes + "c"
+
+    assert len(seventy_two_bytes.encode("utf-8")) == 72
+    assert registration_payload(password=seventy_two_bytes).password == seventy_two_bytes
+    with pytest.raises(ValueError):
+        registration_payload(password=seventy_three_bytes)
+
+
+@pytest.mark.parametrize("role", ["admin", "other"])
+def test_aua_u5_registration_rejects_unsupported_roles(role):
+    with pytest.raises(ValueError):
+        registration_payload(role=role)
+
+
+def test_aua_u7_login_validates_email_and_password_bounds():
+    assert UserLogin(email="student@example.edu", password="x")
+    assert UserLogin(email="student@example.edu", password="x" * 72)
+
+    for email, password in (
+        ("not-an-email", "x"),
+        ("student@example.edu", ""),
+        ("student@example.edu", "x" * 73),
+        ("student@example.edu", "é" * 37),
+    ):
+        with pytest.raises(ValueError):
+            UserLogin(email=email, password=password)
+
+
+def test_aua_u8_refresh_token_and_otp_format_boundaries():
+    assert RefreshRequest(refresh_token="token")
+    assert EmailOtpRequest(email="student@example.edu", otp="123456")
+
+    for token in ("",):
+        with pytest.raises(ValueError):
+            RefreshRequest(refresh_token=token)
+    for otp in ("12345", "1234567", "12345a"):
+        with pytest.raises(ValueError):
+            EmailOtpRequest(email="student@example.edu", otp=otp)
+
+
+def test_aua_u9_profile_update_validation_and_phone_length_boundary():
+    assert UserUpdate(full_name="Updated Name", username="updateduser")
+    assert UserUpdate(phone="p" * 20).phone == "p" * 20
+
+    for payload in (
+        {"unexpected": "value"},
+        {"full_name": None},
+        {"username": None},
+        {"username": "ab"},
+        {"full_name": "A" * 101},
+        {"phone": "p" * 21},
+    ):
+        with pytest.raises(ValueError):
+            UserUpdate(**payload)
+
+
+def test_aua_u10_admin_user_update_only_accepts_verification_changes():
+    assert AdminUserUpdate(is_verified=True).is_verified is True
+    assert AdminUserUpdate(is_verified=False).is_verified is False
+
+    for payload in ({}, {"role": "teacher"}, {"is_verified": True, "role": "admin"}):
+        with pytest.raises(ValueError):
+            AdminUserUpdate(**payload)
 
 
 @pytest.mark.parametrize(
