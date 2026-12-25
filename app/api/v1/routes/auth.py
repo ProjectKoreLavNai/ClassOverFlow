@@ -172,8 +172,15 @@ async def verify_email(
 @router.post("/refresh")
 async def refresh(
     payload: RefreshRequest,
+    request: Request,
     session: AsyncSession | None = Depends(get_db),
 ):
+    await RequestRateLimiter.enforce(
+        action="token_refresh_ip",
+        principal=request.client.host if request.client else "unknown",
+        max_requests=60,
+        window_seconds=60,
+    )
     return {"data": await AuthService.refresh(payload.refresh_token, session)}
 
 

@@ -96,7 +96,12 @@ def _create_token(
 
 def decode_access_token(token: str, *, expected_type: str = "access") -> dict[str, Any]:
     try:
-        payload = jwt.decode(token, settings.jwt_secret_key, algorithms=[settings.jwt_algorithm])
+        payload = jwt.decode(
+            token,
+            settings.jwt_secret_key,
+            algorithms=[settings.jwt_algorithm],
+            options={"require": ["exp", "iat", "sub", "jti", "type"]},
+        )
         if payload.get("type") != expected_type or payload.get("jti") in InMemoryStore.revoked_tokens:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or revoked token")
         return payload
