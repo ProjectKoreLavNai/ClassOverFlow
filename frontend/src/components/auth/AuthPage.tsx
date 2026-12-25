@@ -7,6 +7,7 @@ import { getPersonTint } from '../../utils/courseTheme';
 import { ForgotPasswordForm } from './ForgotPasswordForm';
 import { DEMO_ACCOUNTS, DEMO_ENABLED, DEMO_PASSWORD } from '../../config/demoAccounts';
 import { useRetryCountdown } from '../../utils/useRetryCountdown';
+import { GlideGroup } from '../ui/GlideGroup';
 
 const FEATURES = [
   ['Course stream', 'Announcements that can also reach students on Discord, Telegram and email.'],
@@ -217,14 +218,14 @@ export const AuthPage: React.FC = () => {
                 <span>Back to sign in</span>
               </button>
             ) : (
-              <div className="segmented" role="group" aria-label="Sign in or register">
+              <GlideGroup className="segmented" role="group" aria-label="Sign in or register">
                 <button type="button" aria-pressed={mode === 'signin'} onClick={() => { setMode('signin'); setFeedback(null); }}>
                   Sign in
                 </button>
                 <button type="button" aria-pressed={mode === 'register'} onClick={() => { setMode('register'); setFeedback(null); }}>
                   Register
                 </button>
-              </div>
+              </GlideGroup>
             )}
           </div>
 
@@ -304,7 +305,7 @@ export const AuthPage: React.FC = () => {
                       const isSelected = selectedDemoRole === item.role;
                       return (
                         <button
-                          key={item.role}
+                          key={item.email}
                           type="button"
                           className="demo-account"
                           aria-pressed={isSelected}
@@ -315,8 +316,8 @@ export const AuthPage: React.FC = () => {
                             {item.name.split(' ').map((p) => p[0]).join('').slice(0, 2)}
                           </span>
                           <span style={{ minWidth: 0 }}>
-                            <span className="row-title" style={{ fontSize: '0.74rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>
-                            <span className="row-meta" style={{ marginTop: 0, fontSize: '0.66rem' }}>{item.tag}</span>
+                            <span className="row-title" style={{ fontSize: '0.75rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>
+                            <span className="row-meta" style={{ marginTop: 0, fontSize: '0.75rem' }}>{item.tag}</span>
                           </span>
                         </button>
                       );
@@ -513,7 +514,7 @@ export const AuthPage: React.FC = () => {
             </dl>
           </div>
 
-          <p className="muted" style={{ fontFamily: 'var(--font-display)', fontSize: '0.72rem', marginTop: '24px' }}>
+          <p className="muted" style={{ fontFamily: 'var(--font-display)', fontSize: '0.75rem', marginTop: '24px' }}>
             Semester 3-1 · Computer Science & Engineering
           </p>
         </aside>

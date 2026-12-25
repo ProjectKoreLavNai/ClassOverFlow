@@ -4,6 +4,7 @@ import { useAuth } from '../../context/AuthContext';
 import { SecurityBouncerProxy } from '../../patterns/proxy';
 import api, { type BackendCourse, type BackendPoll } from '../../services/api';
 import { PollCard } from '../classroom/PollCard';
+import { ProgressButton } from '../ui/ProgressButton';
 
 type NoticeType = 'DEADLINE_ALERT' | 'SCHEDULE_UPDATE';
 
@@ -316,14 +317,16 @@ export const CRDeskView: React.FC = () => {
               </label>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-                <button
+                <ProgressButton
                   type="submit"
                   className="btn btn-primary"
-                  disabled={loadingCourses || isSending || !selectedCourseId || !broadcastMsg.trim()}
+                  busy={isSending}
+                  busyLabel="Broadcasting…"
+                  disabled={loadingCourses || !selectedCourseId || !broadcastMsg.trim()}
                 >
                   <Send size={15} aria-hidden="true" />
-                  <span>{isSending ? 'Broadcasting…' : 'Post to Stream & Broadcast'}</span>
-                </button>
+                  <span>Post to Stream &amp; Broadcast</span>
+                </ProgressButton>
               </div>
 
               <div aria-live="polite">

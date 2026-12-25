@@ -11,6 +11,7 @@ import { formatBytes } from '../../utils/assignmentFormat';
 import { FilePreview } from './FilePreview';
 import { AttachmentPicker } from './AttachmentPicker';
 import { downloadFileUrl, saveDownload } from '../../utils/fileDownload';
+import { HoldButton } from '../ui/HoldButton';
 
 const INITIAL_VISIBLE_COMMENTS = 3;
 
@@ -110,7 +111,6 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
   };
 
   const handleDeleteAnnouncement = async () => {
-    if (!window.confirm(`Delete the announcement "${item.title}" and all its comments?`)) return;
     setAnnouncementBusy(true);
     setAnnouncementActionError(null);
     try {
@@ -335,16 +335,17 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
               <Pencil size={13} aria-hidden="true" />
               <span>Edit</span>
             </button>
-            <button
-              type="button"
+            <HoldButton
               className="btn btn-ghost btn-sm"
-              onClick={() => void handleDeleteAnnouncement()}
+              action="delete this announcement"
+              consequence="All its comments are deleted too."
+              onConfirm={() => void handleDeleteAnnouncement()}
               aria-label={`Delete announcement: ${item.title}`}
               disabled={announcementBusy}
             >
               <Trash2 size={13} aria-hidden="true" />
               <span>Delete</span>
-            </button>
+            </HoldButton>
           </div>
         )}
       </div>

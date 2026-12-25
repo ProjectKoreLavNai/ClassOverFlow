@@ -26,6 +26,8 @@ import { FilePreview } from './FilePreview';
 import { QuizPanel } from './QuizPanel';
 import { MaterialsPanel } from './MaterialsPanel';
 import { saveDownload } from '../../utils/fileDownload';
+import { HoldButton } from '../ui/HoldButton';
+import { ProgressButton } from '../ui/ProgressButton';
 
 const ASSIGNMENTS_PAGE_SIZE = 8;
 const ROSTER_PAGE_SIZE = 15;
@@ -288,6 +290,8 @@ export const ClassworkTab: React.FC<Props> = ({
   const [newNoDeadline, setNewNoDeadline] = useState(false);
   const [newTotalMarks, setNewTotalMarks] = useState('100');
   const [newFiles, setNewFiles] = useState<File[]>([]);
+  const [creatingAs, setCreatingAs] = useState<'DRAFT' | 'PUBLISHED'>('PUBLISHED');
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [newStudentIds, setNewStudentIds] = useState<number[] | null>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
 
@@ -438,6 +442,7 @@ export const ClassworkTab: React.FC<Props> = ({
       return;
     }
     setBusyId(CREATE_KEY);
+    setCreatingAs(status);
     clear(CREATE_KEY);
     let created: BackendAssignment;
     try {
@@ -460,11 +465,9 @@ export const ClassworkTab: React.FC<Props> = ({
     }
 
     const filesToUpload = newFiles;
-    resetComposer();
-    setIsComposerOpen(false);
     if (filesToUpload.length) {
       try {
-        await api.uploadAssignmentAttachments(created.assignment_id, filesToUpload);
+        await api.uploadAssignmentAttachments(created.assignment_id, filesToUpload, setUploadProgress);
         say(
           CREATE_KEY,
           `${status === 'DRAFT' ? 'Draft saved' : 'Published'} with ${filesToUpload.length} attached ${filesToUpload.length === 1 ? 'file' : 'files'}.`,
@@ -480,6 +483,11 @@ export const ClassworkTab: React.FC<Props> = ({
     } else {
       say(CREATE_KEY, status === 'DRAFT' ? 'Draft saved.' : 'Published.', 'positive');
     }
+    // Closed only now, so the button can show the upload. It closes after a failed upload
+    // too: the assignment exists, and publishing again would create a second one.
+    setUploadProgress(null);
+    resetComposer();
+    setIsComposerOpen(false);
     await onRefresh();
     setBusyId(null);
   };
@@ -558,11 +566,6 @@ export const ClassworkTab: React.FC<Props> = ({
 
   const handleDeleteAssignment = async (assignment: BackendAssignment) => {
     const assignmentId = assignment.assignment_id;
-    if (!window.confirm(
-      `Permanently delete "${assignment.title}"? All student submissions and attached files will also be deleted.`,
-    )) {
-      return;
-    }
     setBusyId(assignmentId);
     try {
       await api.deleteAssignment(assignmentId);
@@ -1086,6 +1089,7 @@ export const ClassworkTab: React.FC<Props> = ({
               <button
                 type="button"
                 className="btn btn-secondary"
+                disabled={busyId === CREATE_KEY}
                 onClick={() => {
                   resetComposer();
                   clear(CREATE_KEY);
@@ -1094,19 +1098,27 @@ export const ClassworkTab: React.FC<Props> = ({
               >
                 Discard
               </button>
-              <button
+              <ProgressButton
                 type="button"
                 className="btn btn-secondary"
+                busy={busyId === CREATE_KEY && creatingAs === 'DRAFT'}
+                busyLabel={uploadProgress === null ? 'Saving…' : 'Uploading…'}
+                progress={uploadProgress}
                 disabled={busyId === CREATE_KEY}
                 onClick={() => void handleCreate('DRAFT')}
               >
-                {busyId === CREATE_KEY ? 'Saving…' : 'Save as draft'}
-              </button>
-              <button className="btn btn-primary" type="submit" disabled={busyId === CREATE_KEY}>
-                {busyId === CREATE_KEY
-                  ? (newFiles.length ? 'Saving and uploading…' : 'Publishing…')
-                  : 'Publish assignment'}
-              </button>
+                Save as draft
+              </ProgressButton>
+              <ProgressButton
+                className="btn btn-primary"
+                type="submit"
+                busy={busyId === CREATE_KEY && creatingAs === 'PUBLISHED'}
+                busyLabel={uploadProgress === null ? 'Publishing…' : 'Uploading…'}
+                progress={uploadProgress}
+                disabled={busyId === CREATE_KEY}
+              >
+                Publish assignment
+              </ProgressButton>
             </div>
           </div>
         </form>
@@ -1284,15 +1296,16 @@ export const ClassworkTab: React.FC<Props> = ({
                           <Pencil size={14} aria-hidden="true" />
                           Edit
                         </button>
-                        <button
+                        <HoldButton
                           className="btn btn-destructive btn-sm"
-                          type="button"
-                          onClick={() => void handleDeleteAssignment(item)}
+                          action="delete this assignment"
+                          consequence="All student submissions and attached files are deleted too."
+                          onConfirm={() => void handleDeleteAssignment(item)}
                           disabled={busyId === id}
                         >
                           <Trash2 size={14} aria-hidden="true" />
                           Delete
-                        </button>
+                        </HoldButton>
                       </div>
                     )}
                   </header>

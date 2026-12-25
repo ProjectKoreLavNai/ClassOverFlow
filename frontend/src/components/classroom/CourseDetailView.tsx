@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState, useTransition } from 'react';
 import {
-  Archive, ArchiveRestore, ArrowLeft, Copy, Check, LogOut, MoreVertical,
+  Archive, ArchiveRestore, ArrowLeft, Copy, Check, LogOut,
   CheckCircle2, Circle, Plus,
   UserPlus, Lock, Sliders, Search,
 } from 'lucide-react';
@@ -36,6 +36,10 @@ import { PollCard } from './PollCard';
 import { ListRowsSkeleton } from '../ui/Skeleton';
 import { CourseEmailDomainSettings } from './CourseEmailDomainSettings';
 import { SavedLectureDraftsPanel } from './SavedLectureDraftsPanel';
+import { GlideGroup } from '../ui/GlideGroup';
+import { OptionsMenu } from '../ui/OptionsMenu';
+import { SkeletonHandoff } from '../ui/SkeletonHandoff';
+import { ProgressButton } from '../ui/ProgressButton';
 
 // Lazy-load heavy tabs and modals so opening a course only evaluates the active Stream tab.
 const ClassworkTab = lazy(() => import('./ClassworkTab').then((m) => ({ default: m.ClassworkTab })));
@@ -191,6 +195,7 @@ export const CourseDetailView: React.FC<Props> = ({
   const [publishError, setPublishError] = useState<string | null>(null);
   const [postFiles, setPostFiles] = useState<File[]>([]);
   const [pendingAnnouncementId, setPendingAnnouncementId] = useState<number | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [postPreview, setPostPreview] = useState<{ fileName: string; blob: Blob } | null>(null);
 
   // Class code & syllabus state
@@ -608,7 +613,7 @@ export const CourseDetailView: React.FC<Props> = ({
         handleAnnouncementCreated(created);
       }
       if (postFiles.length > 0) {
-        const attachments = await api.uploadAnnouncementAttachments(announcementId, postFiles);
+        const attachments = await api.uploadAnnouncementAttachments(announcementId, postFiles, setUploadProgress);
         handleAnnouncementUpdated({
           announcement_id: announcementId,
           title: postTitle.trim() || 'Course Stream Memo',
@@ -635,6 +640,7 @@ export const CourseDetailView: React.FC<Props> = ({
           : message,
       );
     } finally {
+      setUploadProgress(null);
       setIsPublishing(false);
     }
   };
@@ -872,23 +878,15 @@ export const CourseDetailView: React.FC<Props> = ({
               <>
                 <span className="pill"><Check size={12} aria-hidden="true" /> Enrolled · {course.term}</span>
                 {!isArchived && (
-                  <details className="course-options">
-                    <summary className="btn btn-ghost btn-sm btn-icon" aria-label="Course options" title="Course options">
-                      <MoreVertical size={18} aria-hidden="true" />
-                    </summary>
-                    <div className="course-options-menu">
+                  <OptionsMenu label="Course options">
                       <button
                         type="button"
-                        onClick={(event) => {
-                          event.currentTarget.closest('details')?.removeAttribute('open');
-                          void onLeaveCourse(course);
-                        }}
+                        onClick={() => void onLeaveCourse(course)}
                       >
                         <LogOut size={16} aria-hidden="true" />
                         <span>Leave course</span>
                       </button>
-                    </div>
-                  </details>
+                  </OptionsMenu>
                 )}
               </>
             ) : isLearner ? (
@@ -898,18 +896,11 @@ export const CourseDetailView: React.FC<Props> = ({
               </button>
             ) : null}
             {isCourseTeacher && course.courseId && (
-              <details className="course-options">
-                <summary className="btn btn-ghost btn-sm btn-icon" aria-label="Course options" title="Course options">
-                  <MoreVertical size={18} aria-hidden="true" />
-                </summary>
-                <div className="course-options-menu">
+              <OptionsMenu label="Course options">
                   {isArchived ? (
                     <button
                       type="button"
-                      onClick={(event) => {
-                        event.currentTarget.closest('details')?.removeAttribute('open');
-                        void onUnarchiveCourse(course);
-                      }}
+                      onClick={() => void onUnarchiveCourse(course)}
                     >
                       <ArchiveRestore size={16} aria-hidden="true" />
                       <span>Restore course</span>
@@ -917,8 +908,7 @@ export const CourseDetailView: React.FC<Props> = ({
                   ) : (
                     <button
                       type="button"
-                      onClick={(event) => {
-                        event.currentTarget.closest('details')?.removeAttribute('open');
+                      onClick={() => {
                         if (window.confirm(`Archive “${cleanTitle}”? Students will keep access to its materials, but the course will become read-only.`)) {
                           void onArchiveCourse(course);
                         }
@@ -928,8 +918,7 @@ export const CourseDetailView: React.FC<Props> = ({
                       <span>Archive course</span>
                     </button>
                   )}
-                </div>
-              </details>
+              </OptionsMenu>
             )}
           </div>
         </div>
@@ -991,7 +980,7 @@ export const CourseDetailView: React.FC<Props> = ({
       )}
 
       {/* Course tabs */}
-      <div className="tabs tabs-compact" role="tablist" aria-label="Course sections">
+      <GlideGroup variant="underline" className="tabs tabs-compact" role="tablist" aria-label="Course sections">
         {COURSE_TABS.map((tab) => (
           <button
             key={tab.id}
@@ -1006,7 +995,7 @@ export const CourseDetailView: React.FC<Props> = ({
             {tab.label}
           </button>
         ))}
-      </div>
+      </GlideGroup>
 
       <div id="course-panel" role="tabpanel" aria-labelledby={`tab-${activeTab}`}>
 
@@ -1110,11 +1099,15 @@ export const CourseDetailView: React.FC<Props> = ({
                         <button type="button" className="btn btn-ghost" onClick={() => setIsComposerExpanded(false)} disabled={isPublishing}>
                           Cancel
                         </button>
-                        <button type="submit" className="btn btn-primary" disabled={isPublishing}>
-                          {isPublishing
-                            ? pendingAnnouncementId !== null ? 'Uploading…' : 'Posting…'
-                            : pendingAnnouncementId !== null ? 'Retry attachment upload' : 'Post announcement'}
-                        </button>
+                        <ProgressButton
+                          type="submit"
+                          className="btn btn-primary"
+                          busy={isPublishing}
+                          busyLabel={pendingAnnouncementId !== null ? 'Uploading…' : 'Posting…'}
+                          progress={uploadProgress}
+                        >
+                          {pendingAnnouncementId !== null && !isPublishing ? 'Retry attachment upload' : 'Post announcement'}
+                        </ProgressButton>
                       </div>
                     </form>
                   )}
@@ -1139,9 +1132,11 @@ export const CourseDetailView: React.FC<Props> = ({
                 </div>
               )}
 
-              {isLoadingAnnouncements && announcements.length === 0 ? (
-                <ListRowsSkeleton rows={3} />
-              ) : (
+              <SkeletonHandoff
+                loading={isLoadingAnnouncements && announcements.length === 0}
+                skeleton={<ListRowsSkeleton rows={3} />}
+                className="stack stack-compact"
+              >
                 <>
                   {announcements.length === 0 && !announcementsError && (
                     <p className="panel muted">
@@ -1178,7 +1173,7 @@ export const CourseDetailView: React.FC<Props> = ({
                     </div>
                   )}
                 </>
-              )}
+              </SkeletonHandoff>
             </div>
           </div>
         )}
@@ -1513,7 +1508,7 @@ export const CourseDetailView: React.FC<Props> = ({
                                 </td>
                                 <td className="num">
                                   {canEditCourseGrades ? (
-                                    <div className="segmented" role="group" aria-label={`Attendance for ${student.full_name} on ${attendanceDate}`}>
+                                    <GlideGroup className="segmented" role="group" aria-label={`Attendance for ${student.full_name} on ${attendanceDate}`}>
                                       <button
                                         type="button"
                                         aria-pressed={(attendanceStatuses[student.student_id] || 'ABSENT') === 'PRESENT'}
@@ -1534,7 +1529,7 @@ export const CourseDetailView: React.FC<Props> = ({
                                       >
                                         Absent
                                       </button>
-                                    </div>
+                                    </GlideGroup>
                                   ) : recordedForDate === 'PRESENT' ? (
                                     <span className="status-chip chip-verified">Present</span>
                                   ) : recordedForDate === 'ABSENT' ? (
@@ -1885,65 +1880,70 @@ export const CourseDetailView: React.FC<Props> = ({
                 </div>
               )}
 
-              {isLoadingMembers && enrolledMembers.length === 0 ? (
-                <div style={{ paddingTop: '8px' }}>
-                  <ListRowsSkeleton rows={4} />
-                </div>
-              ) : filteredPeople.length > 0 ? (
-                <>
-                  <ul className="rows rows-compact">
-                    {filteredPeople.slice(0, peopleVisibleCount).map((stud) => {
-                      const isCurrentUser = session?.email.toLowerCase() === stud.email.toLowerCase();
-                      const isCR = Boolean(stud.isCourseCr);
-                      return (
-                        <li key={stud.email} className="row">
-                          <div className="post-author">
-                            <span className="avatar" style={{ backgroundColor: getPersonTint(stud.name) }} aria-hidden="true">
-                              {stud.avatar || getInitials(stud.name)}
-                            </span>
-                            <div style={{ minWidth: 0 }}>
-                              <span className="row-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                {stud.name}
-                                {isCR && <span className="pill">CR</span>}
-                                {isCurrentUser && <span className="pill">You</span>}
+              <SkeletonHandoff
+                loading={isLoadingMembers && enrolledMembers.length === 0}
+                skeleton={(
+                  <div style={{ paddingTop: '8px' }}>
+                    <ListRowsSkeleton rows={4} />
+                  </div>
+                )}
+              >
+                {filteredPeople.length > 0 ? (
+                  <>
+                    <ul className="rows rows-compact">
+                      {filteredPeople.slice(0, peopleVisibleCount).map((stud) => {
+                        const isCurrentUser = session?.email.toLowerCase() === stud.email.toLowerCase();
+                        const isCR = Boolean(stud.isCourseCr);
+                        return (
+                          <li key={stud.email} className="row">
+                            <div className="post-author">
+                              <span className="avatar" style={{ backgroundColor: getPersonTint(stud.name) }} aria-hidden="true">
+                                {stud.avatar || getInitials(stud.name)}
                               </span>
-                              <span className="row-meta">{stud.roll || '–'} · {stud.email}</span>
+                              <div style={{ minWidth: 0 }}>
+                                <span className="row-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                  {stud.name}
+                                  {isCR && <span className="pill">CR</span>}
+                                  {isCurrentUser && <span className="pill">You</span>}
+                                </span>
+                                <span className="row-meta">{stud.roll || '–'} · {stud.email}</span>
+                              </div>
                             </div>
-                          </div>
 
-                          {canManageCourse && (
-                            <button
-                              type="button"
-                              className={isCR ? 'btn btn-secondary btn-sm' : 'btn btn-secondary btn-sm'}
-                              disabled={crUpdateStudentId !== null}
-                              onClick={() => void handleCourseRepresentativeChange(isCR ? null : Number(stud.id))}
-                            >
-                              {crUpdateStudentId === Number(stud.id) || crUpdateStudentId === -1
-                                ? 'Saving…'
-                                : isCR ? 'Remove CR' : 'Appoint CR'}
-                            </button>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                  {filteredPeople.length > peopleVisibleCount && (
-                    <div className="pagination-bar" style={{ justifyContent: 'center', marginTop: '12px' }}>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => setPeopleVisibleCount((c) => c + STUDENTS_PAGE_SIZE)}
-                      >
-                        Show more students ({filteredPeople.length - peopleVisibleCount} remaining)
-                      </button>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <p className="rail-empty">
-                  {peopleSearch ? 'No students match your search.' : 'No students have joined yet. Share the class code to let them in.'}
-                </p>
-              )}
+                            {canManageCourse && (
+                              <button
+                                type="button"
+                                className={isCR ? 'btn btn-secondary btn-sm' : 'btn btn-secondary btn-sm'}
+                                disabled={crUpdateStudentId !== null}
+                                onClick={() => void handleCourseRepresentativeChange(isCR ? null : Number(stud.id))}
+                              >
+                                {crUpdateStudentId === Number(stud.id) || crUpdateStudentId === -1
+                                  ? 'Saving…'
+                                  : isCR ? 'Remove CR' : 'Appoint CR'}
+                              </button>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    {filteredPeople.length > peopleVisibleCount && (
+                      <div className="pagination-bar" style={{ justifyContent: 'center', marginTop: '12px' }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => setPeopleVisibleCount((c) => c + STUDENTS_PAGE_SIZE)}
+                        >
+                          Show more students ({filteredPeople.length - peopleVisibleCount} remaining)
+                        </button>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <p className="rail-empty">
+                    {peopleSearch ? 'No students match your search.' : 'No students have joined yet. Share the class code to let them in.'}
+                  </p>
+                )}
+              </SkeletonHandoff>
             </section>
           </div>
         )}

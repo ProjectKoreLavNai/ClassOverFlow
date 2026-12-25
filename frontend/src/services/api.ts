@@ -617,6 +617,42 @@ interface CacheEntry {
   expiresAt: number;
 }
 
+/** Reports the share of an upload that has been sent, from 0 to 1. */
+export type UploadProgress = (sent: number) => void;
+
+/** `fetch` cannot report upload progress, so uploads that show it go through XMLHttpRequest. */
+const sendWithProgress = (
+  url: string,
+  method: string,
+  headers: Headers,
+  body: XMLHttpRequestBodyInit | null,
+  onProgress: UploadProgress,
+): Promise<Response> => new Promise((resolve, reject) => {
+  const xhr = new XMLHttpRequest();
+  xhr.open(method, url);
+  headers.forEach((value, name) => xhr.setRequestHeader(name, value));
+  xhr.responseType = 'text';
+  xhr.upload.onprogress = (event) => {
+    if (event.lengthComputable && event.total > 0) onProgress(event.loaded / event.total);
+  };
+  xhr.onload = () => {
+    const responseHeaders = new Headers();
+    // Read only when it matters: browsers log a warning if CORS does not expose it.
+    const retryAfter = xhr.status === 429 ? xhr.getResponseHeader('Retry-After') : null;
+    if (retryAfter) responseHeaders.set('Retry-After', retryAfter);
+    // A Response with one of these statuses may not carry a body.
+    const isBodyless = [204, 205, 304].includes(xhr.status);
+    resolve(new Response(isBodyless ? null : xhr.responseText, {
+      status: xhr.status,
+      statusText: xhr.statusText,
+      headers: responseHeaders,
+    }));
+  };
+  xhr.onerror = () => reject(new TypeError('Network connection to backend failed'));
+  xhr.onabort = () => reject(new TypeError('Upload was cancelled'));
+  xhr.send(body);
+});
+
 class ApiClient {
   private token: string | null = null;
   private refreshToken: string | null = null;
@@ -711,9 +747,9 @@ class ApiClient {
 
   public async request<T>(
     endpoint: string,
-    options: RequestInit & { cacheTtlMs?: number; bypassCache?: boolean } = {}
+    options: RequestInit & { cacheTtlMs?: number; bypassCache?: boolean; onUploadProgress?: UploadProgress } = {}
   ): Promise<T> {
-    const { cacheTtlMs, bypassCache, ...fetchOptions } = options;
+    const { cacheTtlMs, bypassCache, onUploadProgress, ...fetchOptions } = options;
     const method = (fetchOptions.method || 'GET').toUpperCase();
     const isCacheableGet =
       method === 'GET'
@@ -750,10 +786,12 @@ class ApiClient {
       }
 
       try {
-        const response = await fetch(url, {
-          ...fetchOptions,
-          headers,
-        });
+        const response = onUploadProgress
+          ? await sendWithProgress(url, method, headers, fetchOptions.body as XMLHttpRequestBodyInit, onUploadProgress)
+          : await fetch(url, {
+            ...fetchOptions,
+            headers,
+          });
 
         if (response.status === 401 && currentToken && canRenew && !isRetry) {
           if (await this.renewSession(currentToken)) return execute(true);
@@ -1270,12 +1308,16 @@ class ApiClient {
     await this.request(`/api/v1/materials/${materialId}`, { method: 'DELETE' });
   }
 
-  public async uploadMaterialFiles(materialId: number, files: File[]): Promise<BackendMaterialFile[]> {
+  public async uploadMaterialFiles(
+    materialId: number,
+    files: File[],
+    onUploadProgress?: UploadProgress
+  ): Promise<BackendMaterialFile[]> {
     const form = new FormData();
     files.forEach((file) => form.append('files', file));
     const res = await this.request<{ data: BackendMaterialFile[] }>(
       `/api/v1/materials/${materialId}/files`,
-      { method: 'POST', body: form }
+      { method: 'POST', body: form, onUploadProgress }
     );
     return res.data;
   }
@@ -1538,26 +1580,28 @@ class ApiClient {
 
   public async uploadAssignmentSubmission(
     assignmentId: number,
-    files: File[]
+    files: File[],
+    onUploadProgress?: UploadProgress
   ): Promise<Record<string, unknown>> {
     const form = new FormData();
     files.forEach((file) => form.append('files', file));
     const res = await this.request<{ data: Record<string, unknown> }>(
       `/api/v1/assignments/${assignmentId}/submissions`,
-      { method: 'POST', body: form }
+      { method: 'POST', body: form, onUploadProgress }
     );
     return res.data;
   }
 
   public async uploadAssignmentAttachments(
     assignmentId: number,
-    files: File[]
+    files: File[],
+    onUploadProgress?: UploadProgress
   ): Promise<BackendAssignmentFile[]> {
     const form = new FormData();
     files.forEach((file) => form.append('files', file));
     const res = await this.request<{ data: BackendAssignmentFile[] }>(
       `/api/v1/assignments/${assignmentId}/attachments`,
-      { method: 'POST', body: form }
+      { method: 'POST', body: form, onUploadProgress }
     );
     return res.data;
   }
@@ -1832,13 +1876,14 @@ class ApiClient {
 
   public async uploadAnnouncementAttachments(
     announcementId: number,
-    files: File[]
+    files: File[],
+    onUploadProgress?: UploadProgress
   ): Promise<BackendAnnouncementAttachment[]> {
     const form = new FormData();
     files.forEach((file) => form.append('files', file));
     const res = await this.request<{ data: BackendAnnouncementAttachment[] }>(
       `/api/v1/announcements/${announcementId}/attachments`,
-      { method: 'POST', body: form }
+      { method: 'POST', body: form, onUploadProgress }
     );
     return res.data;
   }

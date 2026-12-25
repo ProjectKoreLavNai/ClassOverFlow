@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import api from '../../services/api';
 import type { MarksDistributionItem } from '../../utils/marksDistribution';
 import { AssignToField } from './AssignToField';
+import { ProgressButton } from '../ui/ProgressButton';
 
 interface Props {
   courseId: number;
@@ -118,13 +119,15 @@ export const EmailResultsModal: React.FC<Props> = ({
           </fieldset>
           <div className="modal-actions">
             <button type="button" className="btn btn-secondary btn-sm" onClick={onClose} disabled={isSending}>Cancel</button>
-            <button
+            <ProgressButton
               type="submit"
               className="btn btn-primary btn-sm"
-              disabled={isSending || recipientCount === 0 || categories?.length === 0}
+              busy={isSending}
+              busyLabel="Sending…"
+              disabled={recipientCount === 0 || categories?.length === 0}
             >
-              {isSending ? 'Sending…' : `Send to ${students(recipientCount)}`}
-            </button>
+              Send to {students(recipientCount)}
+            </ProgressButton>
           </div>
         </form>
       </div>

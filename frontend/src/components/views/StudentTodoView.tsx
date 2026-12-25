@@ -4,6 +4,8 @@ import { getCourseTheme } from '../../utils/courseTheme';
 import { useAuth } from '../../context/AuthContext';
 import api, { type CourseworkTarget, type UpcomingTodoAssignment } from '../../services/api';
 import { ListRowsSkeleton } from '../ui/Skeleton';
+import { GlideGroup } from '../ui/GlideGroup';
+import { SkeletonHandoff } from '../ui/SkeletonHandoff';
 
 const JoinCourseModal = lazy(() =>
   import('../classroom/JoinCourseModal').then((m) => ({ default: m.JoinCourseModal }))
@@ -162,7 +164,7 @@ export const StudentTodoView: React.FC<Props> = ({ onOpenCourse }) => {
         </button>
       </div>
 
-      <div className="segmented" role="group" aria-label="Filter coursework" style={{ marginBottom: '16px' }}>
+      <GlideGroup className="segmented" role="group" aria-label="Filter coursework" style={{ marginBottom: '16px' }}>
         {([
           ['assigned', 'Assigned'],
           ['missing', 'Missing'],
@@ -172,78 +174,81 @@ export const StudentTodoView: React.FC<Props> = ({ onOpenCourse }) => {
             {label} <span className="num muted">{counts[id]}</span>
           </button>
         ))}
-      </div>
+      </GlideGroup>
 
-      {isLoading && tasks.length === 0 ? (
-        <ListRowsSkeleton rows={5} />
-      ) : visible.length === 0 ? (
-        <p className="panel muted">{loadError || emptyText[filter]}</p>
-      ) : (
-        <>
-          <ul className="todo-list">
-            {visible.map((task) => (
-              <li key={task.id} className="todo-card perf-card">
-                <span className="todo-icon" aria-hidden="true">
-                  <FileText size={20} strokeWidth={1.75} />
-                </span>
-
-                <div className="todo-main">
-                  <span className="todo-course" style={{ color: getCourseTheme({ code: task.courseCode }).textAccent }}>
-                    {task.courseCode}: {task.course}
+      <SkeletonHandoff
+        loading={isLoading && tasks.length === 0}
+        skeleton={<ListRowsSkeleton rows={5} />}
+      >
+        {visible.length === 0 ? (
+          <p className="panel muted">{loadError || emptyText[filter]}</p>
+        ) : (
+          <>
+            <ul className="todo-list">
+              {visible.map((task) => (
+                <li key={task.id} className="todo-card perf-card">
+                  <span className="todo-icon" aria-hidden="true">
+                    <FileText size={20} strokeWidth={1.75} />
                   </span>
-                  <h2 className="todo-title">{task.title}</h2>
-                  <span className="todo-meta">
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                      <Calendar size={14} aria-hidden="true" />
-                      {task.deadline}
+
+                  <div className="todo-main">
+                    <span className="todo-course" style={{ color: getCourseTheme({ code: task.courseCode }).textAccent }}>
+                      {task.courseCode}: {task.course}
                     </span>
-                    <span aria-hidden="true">·</span>
-                    <span>{task.points}</span>
-                  </span>
-                </div>
+                    <h2 className="todo-title">{task.title}</h2>
+                    <span className="todo-meta">
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                        <Calendar size={14} aria-hidden="true" />
+                        {task.deadline}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{task.points}</span>
+                    </span>
+                  </div>
 
-                <div className="todo-actions">
-                  {task.itemType === 'QUIZ' ? (
-                    <button className="btn btn-secondary" disabled={task.itemId === null} onClick={() => openTask(task)}>
-                      <CheckCircle2 size={16} aria-hidden="true" />
-                      <span>View quiz</span>
-                    </button>
-                  ) : task.status === 'assigned' ? (
-                    <>
+                  <div className="todo-actions">
+                    {task.itemType === 'QUIZ' ? (
                       <button className="btn btn-secondary" disabled={task.itemId === null} onClick={() => openTask(task)}>
                         <CheckCircle2 size={16} aria-hidden="true" />
-                        <span>Submit work</span>
+                        <span>View quiz</span>
                       </button>
+                    ) : task.status === 'assigned' ? (
+                      <>
+                        <button className="btn btn-secondary" disabled={task.itemId === null} onClick={() => openTask(task)}>
+                          <CheckCircle2 size={16} aria-hidden="true" />
+                          <span>Submit work</span>
+                        </button>
+                        <button className="btn btn-secondary" disabled={task.itemId === null} onClick={() => openTask(task)}>
+                          <FileText size={16} aria-hidden="true" />
+                          <span>View assignment</span>
+                        </button>
+                      </>
+                    ) : (
                       <button className="btn btn-secondary" disabled={task.itemId === null} onClick={() => openTask(task)}>
-                        <FileText size={16} aria-hidden="true" />
-                        <span>View assignment</span>
+                        <CheckCircle2 size={16} aria-hidden="true" />
+                        <span>{task.status === 'done' ? 'View work' : 'View assignment'}</span>
                       </button>
-                    </>
-                  ) : (
-                    <button className="btn btn-secondary" disabled={task.itemId === null} onClick={() => openTask(task)}>
-                      <CheckCircle2 size={16} aria-hidden="true" />
-                      <span>{task.status === 'done' ? 'View work' : 'View assignment'}</span>
-                    </button>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
 
-          {hasMore && (
-            <div className="pagination-bar" style={{ justifyContent: 'center', marginTop: '16px' }}>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                disabled={isLoadingMore}
-                onClick={() => void loadTasks(tasks.length, true, false)}
-              >
-                {isLoadingMore ? 'Loading more coursework…' : 'Load more coursework'}
-              </button>
-            </div>
-          )}
-        </>
-      )}
+            {hasMore && (
+              <div className="pagination-bar" style={{ justifyContent: 'center', marginTop: '16px' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={isLoadingMore}
+                  onClick={() => void loadTasks(tasks.length, true, false)}
+                >
+                  {isLoadingMore ? 'Loading more coursework…' : 'Load more coursework'}
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </SkeletonHandoff>
 
       {isJoinOpen && (
         <Suspense fallback={null}>

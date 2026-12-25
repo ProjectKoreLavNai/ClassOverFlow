@@ -232,7 +232,7 @@ export const MarksDistributionModal: React.FC<Props> = ({
                         right: '7px',
                         top: '50%',
                         transform: 'translateY(-50%)',
-                        fontSize: '0.72rem',
+                        fontSize: '0.75rem',
                         color: 'var(--muted)',
                         pointerEvents: 'none',
                       }}

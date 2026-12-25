@@ -17,6 +17,8 @@ import {
 } from '../../utils/assignmentFormat';
 import { FilePreview } from './FilePreview';
 import { downloadFileUrl } from '../../utils/fileDownload';
+import { HoldButton } from '../ui/HoldButton';
+import { ProgressButton } from '../ui/ProgressButton';
 
 function safeExternalUrl(url: string | null | undefined): string | null {
   if (!url) return null;
@@ -79,6 +81,8 @@ export const MaterialsPanel: React.FC<Props> = ({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [savingAs, setSavingAs] = useState<'DRAFT' | 'PUBLISHED' | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState<MaterialForm>(EMPTY_FORM);
@@ -189,6 +193,7 @@ export const MaterialsPanel: React.FC<Props> = ({
 
   const save = async (publish: boolean) => {
     if (!courseId || !form.title.trim()) return;
+    setSavingAs(publish ? 'PUBLISHED' : 'DRAFT');
     setBusyId(editingId ?? 0);
     setError(null);
     setNotice(null);
@@ -201,7 +206,8 @@ export const MaterialsPanel: React.FC<Props> = ({
         await api.updateMaterial(materialId, payload());
       }
       if (stagedFiles.length > 0) {
-        await api.uploadMaterialFiles(materialId, stagedFiles);
+        await api.uploadMaterialFiles(materialId, stagedFiles, setUploadProgress);
+        setUploadProgress(null);
       }
       if (publish) {
         await api.publishMaterial(materialId);
@@ -213,6 +219,8 @@ export const MaterialsPanel: React.FC<Props> = ({
     } catch (requestError) {
       setError(errorText(requestError, 'Unable to save the material'));
     } finally {
+      setSavingAs(null);
+      setUploadProgress(null);
       setBusyId(null);
     }
   };
@@ -233,7 +241,6 @@ export const MaterialsPanel: React.FC<Props> = ({
   };
 
   const discard = async (material: BackendMaterial) => {
-    if (!window.confirm(`Discard the draft "${material.title}"?`)) return;
     setBusyId(material.material_id);
     setError(null);
     try {
@@ -458,17 +465,27 @@ export const MaterialsPanel: React.FC<Props> = ({
           </div>
           <div className="modal-actions">
             <button type="button" className="btn btn-ghost" onClick={resetComposer}>Cancel</button>
-            <button type="submit" className="btn btn-secondary" disabled={busyId !== null || !form.title.trim()}>
-              {busyId !== null ? 'Saving…' : 'Save draft'}
-            </button>
-            <button
+            <ProgressButton
+              type="submit"
+              className="btn btn-secondary"
+              busy={savingAs === 'DRAFT'}
+              busyLabel={uploadProgress === null ? 'Saving…' : 'Uploading…'}
+              progress={uploadProgress}
+              disabled={busyId !== null || !form.title.trim()}
+            >
+              Save draft
+            </ProgressButton>
+            <ProgressButton
               type="button"
               className="btn btn-primary"
+              busy={savingAs === 'PUBLISHED'}
+              busyLabel={uploadProgress === null ? 'Publishing…' : 'Uploading…'}
+              progress={uploadProgress}
               disabled={busyId !== null || !form.title.trim()}
               onClick={() => void save(true)}
             >
               Publish
-            </button>
+            </ProgressButton>
           </div>
         </form>
       )}
@@ -628,9 +645,15 @@ export const MaterialsPanel: React.FC<Props> = ({
                   </button>
                   {selectedMaterial.status === 'DRAFT' && (
                     <>
-                      <button type="button" className="btn btn-ghost btn-sm" disabled={busyId === selectedMaterial.material_id} onClick={() => void discard(selectedMaterial)}>
+                      <HoldButton
+                        className="btn btn-ghost btn-sm"
+                        action="discard this draft"
+                        consequence="Its attached files are deleted too."
+                        disabled={busyId === selectedMaterial.material_id}
+                        onConfirm={() => void discard(selectedMaterial)}
+                      >
                         <Trash2 size={14} aria-hidden="true" /> Discard draft
-                      </button>
+                      </HoldButton>
                       <button type="button" className="btn btn-primary btn-sm" disabled={busyId === selectedMaterial.material_id} onClick={() => void publish(selectedMaterial.material_id)}>
                         Publish
                       </button>

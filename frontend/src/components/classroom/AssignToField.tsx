@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
 import api, { type BackendCourseMember } from '../../services/api';
+import { GlideGroup } from '../ui/GlideGroup';
 
 interface Props {
   courseId: number;
@@ -58,7 +59,7 @@ export const AssignToField: React.FC<Props> = ({ courseId, label = 'Assign to', 
       }}
     >
       <span className="field-label" id={labelId}>{label}</span>
-      <div className="segmented" style={{ alignSelf: 'flex-start' }}>
+      <GlideGroup className="segmented" style={{ alignSelf: 'flex-start' }}>
         <button type="button" aria-pressed={!isSelecting} disabled={disabled} onClick={() => onChange(null)}>
           Everyone
         </button>
@@ -70,7 +71,7 @@ export const AssignToField: React.FC<Props> = ({ courseId, label = 'Assign to', 
         >
           Selected students
         </button>
-      </div>
+      </GlideGroup>
 
       {isSelecting && (error ? (
         <span className="field-error" role="alert">

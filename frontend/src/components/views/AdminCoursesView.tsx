@@ -10,6 +10,8 @@ import {
   type AdminAccountFilter,
   useAdminOverview,
 } from '../admin/adminMetrics';
+import { HoldButton } from '../ui/HoldButton';
+import { SkeletonHandoff } from '../ui/SkeletonHandoff';
 
 const COURSES_PAGE_SIZE = 15;
 
@@ -45,7 +47,6 @@ export const AdminCoursesView: React.FC<Props> = ({ onNavigateAccounts }) => {
   }, []);
 
   const decommissionCourse = async (course: BackendCourse) => {
-    if (!window.confirm(`Permanently decommission ${course.course_code}: ${course.course_name}?`)) return;
     try {
       await api.deleteCourse(course.course_id);
       setCourses((current) => current.filter((entry) => entry.course_id !== course.course_id));
@@ -129,9 +130,10 @@ export const AdminCoursesView: React.FC<Props> = ({ onNavigateAccounts }) => {
             </div>
           )}
 
-          {isLoading && courses.length === 0 ? (
-            <ListRowsSkeleton rows={5} />
-          ) : (
+          <SkeletonHandoff
+            loading={isLoading && courses.length === 0}
+            skeleton={<ListRowsSkeleton rows={5} />}
+          >
             <div className="table-wrap">
               <table className="table table-compact table-stack" style={{ minWidth: '790px' }}>
                 <thead>
@@ -199,13 +201,15 @@ export const AdminCoursesView: React.FC<Props> = ({ onNavigateAccounts }) => {
                         </td>
 
                         <td style={{ textAlign: 'right' }}>
-                          <button
+                          <HoldButton
                             className="btn btn-destructive btn-sm"
-                            onClick={() => void decommissionCourse(course)}
+                            action={`decommission ${course.course_code}`}
+                            consequence="The course is removed permanently."
+                            onConfirm={() => void decommissionCourse(course)}
                           >
                             <Trash2 size={14} aria-hidden="true" />
                             <span>Decommission</span>
-                          </button>
+                          </HoldButton>
                         </td>
                       </tr>
                     );
@@ -220,7 +224,7 @@ export const AdminCoursesView: React.FC<Props> = ({ onNavigateAccounts }) => {
                 </tbody>
               </table>
             </div>
-          )}
+          </SkeletonHandoff>
 
           {totalPages > 1 && (
             <div className="pagination-bar admin-pagination">

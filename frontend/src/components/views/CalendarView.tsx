@@ -17,6 +17,8 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import api, { type CalendarEvent, type CalendarNote, type CalendarWeek } from '../../services/api';
 import { getCourseTheme } from '../../utils/courseTheme';
+import { HoldButton } from '../ui/HoldButton';
+import { SkeletonHandoff } from '../ui/SkeletonHandoff';
 
 interface Props {
   onOpenEvent: (event: CalendarEvent) => void;
@@ -230,7 +232,6 @@ export const CalendarView: React.FC<Props> = ({ onOpenEvent }) => {
   };
 
   const deleteNote = async (noteId: number) => {
-    if (!window.confirm('Delete this personal calendar note?')) return;
     setNoteError(null);
     try {
       await api.deleteCalendarNote(noteId);
@@ -331,16 +332,19 @@ export const CalendarView: React.FC<Props> = ({ onOpenEvent }) => {
 
         {noteError && <p className="calendar-error-text" role="alert">{noteError}</p>}
 
-        {isLoading && !week ? (
-          <div className="calendar-loading" aria-busy="true" aria-label="Loading calendar">
-            {weekDays.map((day) => (
-              <div className="calendar-day-skeleton" key={day.key}>
-                <span className="skeleton skeleton-text" />
-                <span className="skeleton skeleton-text" />
-              </div>
-            ))}
-          </div>
-        ) : (
+        <SkeletonHandoff
+          loading={isLoading && !week}
+          skeleton={(
+            <div className="calendar-loading" aria-busy="true" aria-label="Loading calendar">
+              {weekDays.map((day) => (
+                <div className="calendar-day-skeleton" key={day.key}>
+                  <span className="skeleton skeleton-text" />
+                  <span className="skeleton skeleton-text" />
+                </div>
+              ))}
+            </div>
+          )}
+        >
           <div className="calendar-week-grid">
             {weekDays.map(({ date, key, label }) => {
               const dayEvents = eventsByDay.get(key) ?? [];
@@ -424,14 +428,14 @@ export const CalendarView: React.FC<Props> = ({ onOpenEvent }) => {
                           >
                             <Pencil size={14} aria-hidden="true" />
                           </button>
-                          <button
-                            type="button"
+                          <HoldButton
                             className="calendar-icon-button is-danger"
-                            onClick={() => void deleteNote(note.note_id)}
+                            action="delete this note"
+                            onConfirm={() => void deleteNote(note.note_id)}
                             aria-label={`Delete note: ${note.title}`}
                           >
                             <Trash2 size={14} aria-hidden="true" />
-                          </button>
+                          </HoldButton>
                         </div>
                       </article>
                     ))}
@@ -494,7 +498,7 @@ export const CalendarView: React.FC<Props> = ({ onOpenEvent }) => {
               );
             })}
           </div>
-        )}
+        </SkeletonHandoff>
         <p className="calendar-refresh-note">Updates automatically every minute while this page is open.</p>
       </section>
     </div>

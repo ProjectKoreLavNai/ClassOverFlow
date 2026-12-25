@@ -94,7 +94,7 @@ export const TopBar: React.FC<Props> = React.memo(({ onNavigateHome, onOpenPoll,
               title={`${unvotedPollsCount} class ${unvotedPollsCount === 1 ? 'poll' : 'polls'} awaiting your vote`}
             >
               <BarChart3 size={15} aria-hidden="true" />
-              <span>Polls</span>
+              <span className="polls-label">Polls</span>
               <span className="poll-badge num">{unvotedPollsCount}</span>
             </button>
           )}

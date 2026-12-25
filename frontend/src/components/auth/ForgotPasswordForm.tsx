@@ -164,7 +164,7 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
         <form onSubmit={handleVerifyEmail} noValidate style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           {DEMO_ENABLED && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <span className="field-label" style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>
+              <span className="field-label" style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
                 Demo accounts
               </span>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
@@ -182,7 +182,7 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
                     }}
                   >
                     <span>{demo.name.split(' ')[0]}</span>
-                    <span style={{ opacity: 0.65, fontSize: '0.68rem' }}>({demo.tag})</span>
+                    <span style={{ opacity: 0.65, fontSize: '0.75rem' }}>({demo.tag})</span>
                   </button>
                 ))}
               </div>
@@ -220,7 +220,7 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
               </div>
             </div>
             {emailError && (
-              <span id="forgot-email-error" className="field-hint" style={{ color: 'var(--negative)', fontSize: '0.74rem' }} role="alert">
+              <span id="forgot-email-error" className="field-hint" style={{ color: 'var(--negative)', fontSize: '0.75rem' }} role="alert">
                 {emailError}
               </span>
             )}

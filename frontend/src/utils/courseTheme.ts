@@ -6,7 +6,7 @@ export interface CourseTheme {
 
 // The original sage / clay / forest / slate course colours. Each banner holds white text at 4.5:1 or better.
 const PALETTE: Record<string, CourseTheme> = {
-  sage:   { banner: '#6C7B66', accent: '#6C7B66', textAccent: '#4D5C48' },
+  sage:   { banner: '#65745F', accent: '#65745F', textAccent: '#4D5C48' },
   clay:   { banner: '#9C6755', accent: '#9C6755', textAccent: '#855241' },
   forest: { banner: '#2C382F', accent: '#2C382F', textAccent: '#1A241D' },
   slate:  { banner: '#42556A', accent: '#42556A', textAccent: '#263845' },

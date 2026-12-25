@@ -195,11 +195,11 @@ export const StreamingConnectionsCard: React.FC = () => {
   return (
     <div style={{ marginBottom: '1.5rem' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '0.65rem' }}>
-        <h4 style={{ fontSize: '1.05rem', fontFamily: 'var(--font-heading)', margin: 0, display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+        <h3 style={{ fontSize: '1.05rem', fontFamily: 'var(--font-heading)', margin: 0, display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
           <BellRing size={16} color="var(--color-accent-text)" />
           Connected Streaming Apps
-        </h4>
-        <span style={{ fontSize: '0.74rem', fontFamily: 'var(--font-display)', color: 'var(--color-muted-foreground)' }}>
+        </h3>
+        <span style={{ fontSize: '0.75rem', fontFamily: 'var(--font-display)', color: 'var(--color-muted-foreground)' }}>
           {connectedCount > 0 ? `${connectedCount} connected` : 'Not configured'}
         </span>
       </div>
@@ -226,12 +226,12 @@ export const StreamingConnectionsCard: React.FC = () => {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
             <strong style={{ fontSize: '0.9rem', color: 'var(--color-foreground)' }}>Discord</strong>
             {discord?.is_configured ? (
-              <span className="status-chip chip-verified" style={{ fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+              <span className="status-chip chip-verified" style={{ fontSize: '0.75rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
                 <CheckCircle2 size={12} />
                 Connected
               </span>
             ) : (
-              <span className="status-chip" style={{ fontSize: '0.72rem' }}>Not connected</span>
+              <span className="status-chip" style={{ fontSize: '0.75rem' }}>Not connected</span>
             )}
           </div>
 
@@ -249,7 +249,7 @@ export const StreamingConnectionsCard: React.FC = () => {
             <>
               <form onSubmit={(e) => void handleSendDiscordCode(e, { channel: discordChannel })} style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', marginBottom: '0.95rem' }}>
                 <label htmlFor="discord-channel" style={{ fontSize: '0.8rem', fontWeight: 600 }}>Server channel</label>
-                <span id="discord-channel-help" style={{ fontSize: '0.74rem', color: 'var(--color-muted-foreground)' }}>
+                <span id="discord-channel-help" style={{ fontSize: '0.75rem', color: 'var(--color-muted-foreground)' }}>
                   Add the bot to your server (once per server). Then right-click the channel, choose <strong>Copy Link</strong> and paste it here.
                 </span>
                 <input
@@ -276,7 +276,7 @@ export const StreamingConnectionsCard: React.FC = () => {
               </form>
               <form onSubmit={(e) => void handleSendDiscordCode(e, { user_id: discordUserId })} style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', marginBottom: '0.95rem' }}>
                 <label htmlFor="discord-user-id" style={{ fontSize: '0.8rem', fontWeight: 600 }}>Personal messages (optional)</label>
-                <span id="discord-user-id-help" style={{ fontSize: '0.74rem', color: 'var(--color-muted-foreground)' }}>
+                <span id="discord-user-id-help" style={{ fontSize: '0.75rem', color: 'var(--color-muted-foreground)' }}>
                   You must be in a server that has the bot, because Discord only lets bots message people they share a server with. In Discord, turn on Settings → Advanced → Developer Mode, then right-click your name and choose <strong>Copy User ID</strong>.
                 </span>
                 <input
@@ -342,12 +342,12 @@ export const StreamingConnectionsCard: React.FC = () => {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
             <strong style={{ fontSize: '0.9rem', color: 'var(--color-foreground)' }}>Telegram</strong>
             {telegram?.is_configured ? (
-              <span className="status-chip chip-verified" style={{ fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+              <span className="status-chip chip-verified" style={{ fontSize: '0.75rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
                 <CheckCircle2 size={12} />
                 Connected
               </span>
             ) : (
-              <span className="status-chip" style={{ fontSize: '0.72rem' }}>Not connected</span>
+              <span className="status-chip" style={{ fontSize: '0.75rem' }}>Not connected</span>
             )}
           </div>
 
@@ -401,7 +401,7 @@ export const StreamingConnectionsCard: React.FC = () => {
                   Cancel
                 </button>
               </div>
-              <span style={{ fontSize: '0.74rem', color: 'var(--color-muted-foreground)' }}>
+              <span style={{ fontSize: '0.75rem', color: 'var(--color-muted-foreground)' }}>
                 After tapping <strong>Start</strong> in Telegram, return here and click <strong>Verify connection</strong>.
               </span>
             </div>
@@ -413,12 +413,12 @@ export const StreamingConnectionsCard: React.FC = () => {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
             <strong style={{ fontSize: '0.9rem', color: 'var(--color-foreground)' }}>WhatsApp</strong>
             {whatsapp?.is_configured ? (
-              <span className="status-chip chip-verified" style={{ fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+              <span className="status-chip chip-verified" style={{ fontSize: '0.75rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
                 <CheckCircle2 size={12} />
                 Connected
               </span>
             ) : (
-              <span className="status-chip" style={{ fontSize: '0.72rem' }}>Not connected</span>
+              <span className="status-chip" style={{ fontSize: '0.75rem' }}>Not connected</span>
             )}
           </div>
 
@@ -472,7 +472,7 @@ export const StreamingConnectionsCard: React.FC = () => {
                   Cancel
                 </button>
               </div>
-              <span style={{ fontSize: '0.74rem', color: 'var(--color-muted-foreground)' }}>
+              <span style={{ fontSize: '0.75rem', color: 'var(--color-muted-foreground)' }}>
                 After sending the message in WhatsApp, return here and click <strong>Verify connection</strong>.
               </span>
             </div>

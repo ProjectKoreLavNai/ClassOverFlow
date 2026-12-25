@@ -236,7 +236,7 @@ export const JoinCourseModal: React.FC<Props> = ({ isOpen, onClose, onJoined, in
               style={{
                 display: 'block',
                 fontFamily: 'var(--font-display)',
-                fontSize: '0.74rem',
+                fontSize: '0.75rem',
                 fontWeight: 600,
                 color: 'var(--text)',
                 marginBottom: '0.45rem'
@@ -377,7 +377,7 @@ export const JoinCourseModal: React.FC<Props> = ({ isOpen, onClose, onJoined, in
             <span
               style={{
                 display: 'block',
-                fontSize: '0.74rem',
+                fontSize: '0.75rem',
                 fontFamily: 'var(--font-display)',
                 color: 'var(--color-muted-foreground)',
                 marginBottom: '0.45rem'

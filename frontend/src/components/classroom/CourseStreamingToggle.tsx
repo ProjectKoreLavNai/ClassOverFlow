@@ -34,6 +34,11 @@ export const CourseStreamingToggle: React.FC<Props> = ({ courseId }) => {
     setSavingPlatform(pref.platform_name);
     setError(null);
     setFeedback(null);
+    const show = (isEnabled: boolean) => setPrefs((prev) => prev.map((item) => (
+      item.platform_name === pref.platform_name ? { ...item, is_enabled: isEnabled } : item
+    )));
+    // Move the switch at once; the server's answer confirms it or puts it back.
+    show(!pref.is_enabled);
     try {
       const updated = await api.updateCourseStreamingPreference(courseId, {
         platform_name: pref.platform_name,
@@ -46,6 +51,7 @@ export const CourseStreamingToggle: React.FC<Props> = ({ courseId }) => {
           : `${updated.label} streaming paused for this course.`
       );
     } catch (err) {
+      show(pref.is_enabled);
       setError(err instanceof Error ? err.message : 'Unable to update streaming preference');
     } finally {
       setSavingPlatform(null);
@@ -81,6 +87,9 @@ export const CourseStreamingToggle: React.FC<Props> = ({ courseId }) => {
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
                 <input
                   type="checkbox"
+                  role="switch"
+                  className="switch"
+                  aria-busy={savingPlatform === pref.platform_name}
                   checked={pref.is_enabled}
                   disabled={savingPlatform === pref.platform_name || (!pref.is_connected && !pref.is_enabled)}
                   onChange={() => void handleToggle(pref)}
@@ -88,7 +97,7 @@ export const CourseStreamingToggle: React.FC<Props> = ({ courseId }) => {
                 <span>{pref.label}</span>
               </span>
               {!pref.is_connected && (
-                <span className="status-chip" style={{ fontSize: '0.68rem' }}>Not linked</span>
+                <span className="status-chip" style={{ fontSize: '0.75rem' }}>Not linked</span>
               )}
             </label>
           ))}

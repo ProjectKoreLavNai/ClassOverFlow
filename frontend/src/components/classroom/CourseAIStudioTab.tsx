@@ -11,6 +11,7 @@ import api, {
   type BackendLecturePlanOutlineFile,
   type BackendTopic,
 } from '../../services/api';
+import { ProgressButton } from '../ui/ProgressButton';
 
 interface Props {
   course: CourseBlueprint;
@@ -257,9 +258,9 @@ export const CourseAIStudioTab: React.FC<Props> = ({
           </div>
 
           <div className="lecture-plan-actions">
-            <button className="btn btn-primary btn-sm" disabled={isGeneratingPlan} onClick={handleGeneratePlan}>
-              {isGeneratingPlan ? 'Drafting…' : generatedPlan ? 'Regenerate plan' : 'Draft lecture plan'}
-            </button>
+            <ProgressButton className="btn btn-primary btn-sm" busy={isGeneratingPlan} busyLabel="Drafting…" onClick={handleGeneratePlan}>
+              {generatedPlan ? 'Regenerate plan' : 'Draft lecture plan'}
+            </ProgressButton>
             {generatedPlan && (
               <button className="btn btn-secondary btn-sm" disabled={isSavingPlan} onClick={() => void handleSavePlan()}>
                 <FilePlus2 size={14} aria-hidden="true" />

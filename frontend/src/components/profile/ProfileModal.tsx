@@ -193,7 +193,7 @@ export const ProfileModal: React.FC<Props> = ({ isOpen, onClose }) => {
               <h2 style={{ fontSize: '1.5rem', fontFamily: 'var(--font-heading)', color: 'var(--color-foreground)', margin: 0 }}>
                 {session.name}
               </h2>
-              <span className="status-chip chip-verified" style={{ fontSize: '0.72rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+              <span className="status-chip chip-verified" style={{ fontSize: '0.75rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
                 <ShieldCheck size={12} />
                 Verified .edu
               </span>
@@ -288,10 +288,10 @@ export const ProfileModal: React.FC<Props> = ({ isOpen, onClose }) => {
         {/* Authorized Features Section */}
         <div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '0.75rem' }}>
-            <h4 style={{ fontSize: '1.05rem', fontFamily: 'var(--font-heading)', margin: 0 }}>
+            <h3 style={{ fontSize: '1.05rem', fontFamily: 'var(--font-heading)', margin: 0 }}>
               Permissions
-            </h4>
-            <span style={{ fontSize: '0.74rem', fontFamily: 'var(--font-display)', color: 'var(--color-muted-foreground)' }}>
+            </h3>
+            <span style={{ fontSize: '0.75rem', fontFamily: 'var(--font-display)', color: 'var(--color-muted-foreground)' }}>
               {authorizedFeatures.length} enabled
             </span>
           </div>
@@ -333,7 +333,7 @@ export const ProfileModal: React.FC<Props> = ({ isOpen, onClose }) => {
                       <strong style={{ fontSize: '0.88rem', color: 'var(--color-foreground)' }}>
                         {feat.title}
                       </strong>
-                      <span className="status-chip chip-verified" style={{ fontSize: '0.72rem' }}>
+                      <span className="status-chip chip-verified" style={{ fontSize: '0.75rem' }}>
                         <span style={{ width: '5px', height: '5px', borderRadius: '50%', backgroundColor: 'var(--color-success)', display: 'inline-block' }} />
                         Active
                       </span>

@@ -12,6 +12,9 @@ import {
   type AdminAccountFilter,
   type AdminRoleFilter,
 } from './adminMetrics';
+import { GlideGroup } from '../ui/GlideGroup';
+import { HoldButton } from '../ui/HoldButton';
+import { SkeletonHandoff } from '../ui/SkeletonHandoff';
 
 const ROLE_LABELS: Record<AcademicRole, string> = {
   student: 'Student',
@@ -183,17 +186,15 @@ export const AdminUserManagement: React.FC<Props> = ({ filter, onFilterChange })
       showToast('Administrators cannot delete their own account.');
       return;
     }
-    if (window.confirm(`Are you sure you want to permanently delete account for ${user.fullName} (${user.email})?`)) {
-      try {
-        await api.deleteAdminUser(Number(user.id));
-        setUsers((current) => current.filter((entry) => entry.id !== user.id));
-        setTotalUsers((count) => Math.max(0, count - 1));
-        if (!user.isVerified) setPendingCount((count) => Math.max(0, count - 1));
-        emitAdminDataChanged();
-        showToast(`Account for ${user.fullName} deleted.`);
-      } catch (error) {
-        showToast(error instanceof Error ? error.message : 'Unable to delete account');
-      }
+    try {
+      await api.deleteAdminUser(Number(user.id));
+      setUsers((current) => current.filter((entry) => entry.id !== user.id));
+      setTotalUsers((count) => Math.max(0, count - 1));
+      if (!user.isVerified) setPendingCount((count) => Math.max(0, count - 1));
+      emitAdminDataChanged();
+      showToast(`Account for ${user.fullName} deleted.`);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Unable to delete account');
     }
   };
 
@@ -225,7 +226,7 @@ export const AdminUserManagement: React.FC<Props> = ({ filter, onFilterChange })
             />
           </label>
 
-          <div className="segmented" role="group" aria-label="Filter accounts by role">
+          <GlideGroup className="segmented" role="group" aria-label="Filter accounts by role">
             {([
               ['', 'All'],
               ['student', 'Students'],
@@ -241,7 +242,7 @@ export const AdminUserManagement: React.FC<Props> = ({ filter, onFilterChange })
                 {label}
               </button>
             ))}
-          </div>
+          </GlideGroup>
 
           <button
             type="button"
@@ -265,9 +266,10 @@ export const AdminUserManagement: React.FC<Props> = ({ filter, onFilterChange })
         </span>
       </div>
 
-      {isLoading && users.length === 0 ? (
-        <ListRowsSkeleton rows={6} />
-      ) : (
+      <SkeletonHandoff
+        loading={isLoading && users.length === 0}
+        skeleton={<ListRowsSkeleton rows={6} />}
+      >
         <div className="table-wrap" style={{ opacity: isLoading ? 0.65 : 1, transition: 'opacity 0.15s ease' }}>
           <table className="table table-compact table-stack" style={{ minWidth: '720px' }}>
             <thead>
@@ -336,16 +338,17 @@ export const AdminUserManagement: React.FC<Props> = ({ filter, onFilterChange })
                         </button>
                       )}
 
-                      <button
+                      <HoldButton
                         className="btn btn-ghost btn-sm btn-icon"
                         style={{ color: 'var(--negative)' }}
-                        onClick={() => void handleDelete(user)}
-                        aria-label={`Delete account for ${user.fullName}`}
-                        title={isAdminAccount ? 'Admin accounts cannot be deleted' : 'Delete account'}
+                        action={`delete the account of ${user.fullName}`}
+                        consequence="This cannot be undone."
+                        onConfirm={() => void handleDelete(user)}
+                        aria-label={isAdminAccount ? 'Admin accounts cannot be deleted' : `Delete account for ${user.fullName}`}
                         disabled={isAdminAccount}
                       >
                         <UserX size={15} aria-hidden="true" />
-                      </button>
+                      </HoldButton>
                     </div>
                   </td>
                 </tr>
@@ -363,7 +366,7 @@ export const AdminUserManagement: React.FC<Props> = ({ filter, onFilterChange })
             </tbody>
           </table>
         </div>
-      )}
+      </SkeletonHandoff>
 
       {(page > 0 || hasMore) && (
         <div className="pagination-bar admin-pagination">

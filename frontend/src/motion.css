@@ -1,0 +1,339 @@
+/* ==========================================================================
+   Interaction motion. Every movement here answers something the user did or
+   reports work in progress. The reduced-motion rule in index.css shortens all
+   of it; the exceptions, where movement is the information, are at the end.
+   ========================================================================== */
+
+:root {
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Pill glide: GlideGroup ---------------------------------------------------- */
+.glide {
+  --glide-radius: var(--radius-control);
+  position: relative;
+  isolation: isolate;
+}
+
+.glide-marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: -1;
+  background: var(--surface);
+  opacity: 0;
+  pointer-events: none;
+  transition: clip-path 0.24s var(--ease-out);
+}
+
+.glide-underline {
+  --glide-radius: 2px 2px 0 0;
+}
+
+.glide-underline .glide-marker {
+  z-index: 1;
+  background: var(--text);
+}
+
+.teacher-segment.glide {
+  --glide-radius: 0px;
+}
+
+.teacher-segment .glide-marker {
+  background: var(--active);
+}
+
+.glide > button {
+  transition: color 0.15s ease;
+}
+
+/* The marker draws the selection, so the buttons must not draw it as well. */
+.glide > button[aria-pressed='true'],
+.glide > button[aria-pressed='true']:hover {
+  background: transparent;
+}
+
+.glide.tabs > .tab[aria-selected='true']::after {
+  content: none;
+}
+
+/* Hold to confirm: HoldButton ----------------------------------------------- */
+.hold-button {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+
+.hold-button::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: #f6bcb9;
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.18s var(--ease-out);
+}
+
+.hold-button[data-holding] {
+  color: var(--pill-negative-ink) !important;
+}
+
+.hold-button[data-holding]::before {
+  transform: scaleX(1);
+  transition: transform var(--hold-ms) linear;
+}
+
+.hold-hint {
+  position: fixed;
+  inset: auto;
+  max-width: min(280px, calc(100vw - 16px));
+  margin: 0;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--primary);
+  color: #ffffff;
+  font-family: var(--font-display);
+  font-size: 0.8rem;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+  pointer-events: none;
+}
+
+.hold-hint > * {
+  display: block;
+}
+
+/* Button to progress: ProgressButton ---------------------------------------- */
+.progress-button {
+  position: relative;
+  display: inline-grid;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.progress-button-label {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: opacity 0.16s ease, transform 0.24s var(--ease-out);
+}
+
+.progress-button-label[aria-hidden='true'] {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+.progress-button[data-progress]:disabled {
+  opacity: 1;
+  cursor: progress;
+}
+
+.progress-button.btn-primary[data-progress] {
+  background: #5c5c5c;
+}
+
+.progress-button-fill {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--active);
+  transform-origin: left;
+  transition: transform 0.2s linear;
+}
+
+.btn-primary .progress-button-fill {
+  background: var(--primary);
+}
+
+.progress-button[data-progress='unknown'] .progress-button-fill {
+  width: 45%;
+  animation: progressSweep 1.3s ease-in-out infinite;
+}
+
+@keyframes progressSweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(225%); }
+}
+
+/* Skeleton handoff: SkeletonHandoff ----------------------------------------- */
+.handoff {
+  position: relative;
+  min-width: 0;
+}
+
+.handoff[data-handoff] > .handoff-content {
+  animation: handoffIn 0.26s ease-out;
+}
+
+.handoff-skeleton {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  animation: handoffOut 0.26s ease-out forwards;
+}
+
+@keyframes handoffIn {
+  from { opacity: 0; }
+}
+
+@keyframes handoffOut {
+  to { opacity: 0; }
+}
+
+/* Origin-aware menu: OptionsMenu -------------------------------------------- */
+.course-options-menu {
+  transform-origin: top right;
+}
+
+.course-options-menu[data-align='start'] {
+  right: auto;
+  left: 0;
+  transform-origin: top left;
+}
+
+.course-options-menu[data-side='top'] {
+  top: auto;
+  bottom: calc(100% + 6px);
+  transform-origin: bottom right;
+}
+
+.course-options-menu[data-side='top'][data-align='start'] {
+  transform-origin: bottom left;
+}
+
+.course-options[open] > .course-options-menu {
+  animation: menuIn 0.16s var(--ease-out);
+}
+
+@keyframes menuIn {
+  from { opacity: 0; transform: scale(0.92); }
+}
+
+/* Toggle squash: a checkbox that applies at once ----------------------------- */
+/* Has to outrank the 16px box that `.check input` gives checkboxes. */
+.check input.switch {
+  width: 36px;
+  height: 20px;
+}
+
+.switch {
+  appearance: none;
+  position: relative;
+  flex: none;
+  border-radius: 999px;
+  background: #857c6d;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+
+.switch::before {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: #ffffff;
+  transform-origin: left;
+  transition: translate 0.26s var(--ease-out), scale 0.2s var(--ease-out);
+}
+
+.switch:checked {
+  background: var(--primary);
+}
+
+.switch:checked::before {
+  translate: 16px 0;
+  transform-origin: right;
+}
+
+.switch:active:not(:disabled)::before {
+  scale: 1.35 0.86;
+}
+
+.switch:disabled {
+  cursor: not-allowed;
+}
+
+.switch:disabled:not([aria-busy='true']) {
+  opacity: 0.45;
+}
+
+/* Search expand: collapses to its icon until focused or filled ---------------
+   The field keeps its space and is revealed by clip-path, so nothing reflows. */
+@media (min-width: 641px) {
+  .search-expand {
+    container-type: inline-size;
+    clip-path: inset(0 0 0 calc(100% - 32px) round var(--radius-control));
+    cursor: pointer;
+    transition: clip-path 0.26s var(--ease-out);
+  }
+
+  .search-expand .search-icon {
+    translate: calc(100cqw - 33px) 0;
+    color: var(--text);
+    transition: translate 0.26s var(--ease-out);
+  }
+
+  .search-expand .input:not(:focus):placeholder-shown {
+    border-color: transparent;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .search-expand .input:not(:focus)::placeholder {
+    color: transparent;
+  }
+
+  .search-expand:hover .input:not(:focus):placeholder-shown {
+    background: var(--active);
+  }
+
+  .search-expand:focus-within,
+  .search-expand:has(.input:not(:placeholder-shown)) {
+    clip-path: inset(-4px round 9px);
+  }
+
+  .search-expand:focus-within .search-icon,
+  .search-expand:has(.input:not(:placeholder-shown)) .search-icon {
+    translate: 0 0;
+    color: var(--muted);
+  }
+}
+
+/* Magnetic: the one action on an empty screen -------------------------------- */
+.magnetic {
+  display: inline-block;
+  margin: -14px;
+  padding: 14px;
+}
+
+.magnetic-pull {
+  display: inline-block;
+  transition: transform 0.28s var(--ease-out);
+}
+
+/* Reduced motion: these report progress, so they step instead of vanishing --- */
+@media (prefers-reduced-motion: reduce) {
+  .hold-button[data-holding]::before {
+    transition: transform var(--hold-ms) steps(4) !important;
+  }
+
+  .progress-button[data-progress='unknown'] .progress-button-fill {
+    width: 100%;
+    animation: none;
+    opacity: 0.6;
+  }
+}

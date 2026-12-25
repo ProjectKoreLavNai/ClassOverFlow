@@ -15,6 +15,7 @@ import {
   type AdminAccountFilter,
   useAdminOverview,
 } from '../admin/adminMetrics';
+import { SkeletonHandoff } from '../ui/SkeletonHandoff';
 
 const PAGE_SIZE = 25;
 
@@ -250,7 +251,7 @@ export const AdminAuditLogsView: React.FC<Props> = ({
         <div className="row" style={{ gap: '8px' }}>
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn btn-secondary btn-sm"
             onClick={() => void fetchLogs(true)}
             disabled={isLoading}
           >
@@ -259,7 +260,7 @@ export const AdminAuditLogsView: React.FC<Props> = ({
           </button>
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn btn-secondary btn-sm"
             onClick={handleExportCsv}
             disabled={logs.length === 0}
           >
@@ -296,7 +297,7 @@ export const AdminAuditLogsView: React.FC<Props> = ({
               </label>
 
               <select
-                className="select"
+                className="select audit-action-select"
                 aria-label="Filter by action type"
                 value={actionType}
                 onChange={(e) => {
@@ -368,171 +369,176 @@ export const AdminAuditLogsView: React.FC<Props> = ({
           </div>
 
           {loadError && (
-            <div className="alert alert-error" role="alert" style={{ marginTop: '12px' }}>
+            <div className="notice notice-negative" role="alert" style={{ marginTop: '12px' }}>
               <ShieldAlert size={16} aria-hidden="true" />
               <span>{loadError}</span>
             </div>
           )}
 
-          {isLoading ? (
-            <div style={{ paddingTop: '8px' }}>
-              <ListRowsSkeleton rows={8} />
-            </div>
-          ) : logs.length === 0 ? (
-            <div className="empty-state" style={{ padding: '36px 16px' }}>
-              <p className="empty-title">No audit events found</p>
-              <p className="empty-sub">
-                {hasActiveFilters
-                  ? 'Try adjusting your action filter, date range, or search query.'
-                  : 'Database security triggers automatically log account verifications, role/CR changes, gradebook edits, and course deletions.'}
-              </p>
-            </div>
-          ) : (
-            <div className="table-wrap">
-              <table className="table table-compact">
-                <thead>
-                  <tr>
-                    <th style={{ width: '32px' }} aria-label="Details" />
-                    <th>Timestamp</th>
-                    <th>Actor</th>
-                    <th>Action</th>
-                    <th>Target</th>
-                    <th>Summary</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {logs.map((entry) => {
-                    const meta = ACTION_META[entry.action_type] ?? {
-                      label: entry.action_type,
-                      tone: 'neutral' as const,
-                    };
-                    const ts = formatTimestamp(entry.created_at);
-                    const summary = summarizeChanges(entry);
-                    const isExpanded = expandedIds.has(entry.audit_id);
-                    const totalFieldCount = new Set([
-                      ...Object.keys(entry.old_values ?? {}),
-                      ...Object.keys(entry.new_values ?? {}),
-                    ]).size;
+          <SkeletonHandoff
+            loading={isLoading}
+            skeleton={(
+              <div style={{ paddingTop: '8px' }}>
+                <ListRowsSkeleton rows={8} />
+              </div>
+            )}
+          >
+            {logs.length === 0 ? (
+              <div className="empty-state" style={{ padding: '36px 16px' }}>
+                <p className="empty-title">No audit events found</p>
+                <p className="empty-sub">
+                  {hasActiveFilters
+                    ? 'Try adjusting your action filter, date range, or search query.'
+                    : 'Database security triggers automatically log account verifications, role/CR changes, gradebook edits, and course deletions.'}
+                </p>
+              </div>
+            ) : (
+              <div className="table-wrap">
+                <table className="table table-compact">
+                  <thead>
+                    <tr>
+                      <th style={{ width: '32px' }} aria-label="Details" />
+                      <th>Timestamp</th>
+                      <th>Actor</th>
+                      <th>Action</th>
+                      <th>Target</th>
+                      <th>Summary</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {logs.map((entry) => {
+                      const meta = ACTION_META[entry.action_type] ?? {
+                        label: entry.action_type,
+                        tone: 'neutral' as const,
+                      };
+                      const ts = formatTimestamp(entry.created_at);
+                      const summary = summarizeChanges(entry);
+                      const isExpanded = expandedIds.has(entry.audit_id);
+                      const totalFieldCount = new Set([
+                        ...Object.keys(entry.old_values ?? {}),
+                        ...Object.keys(entry.new_values ?? {}),
+                      ]).size;
 
-                    return (
-                      <React.Fragment key={entry.audit_id}>
-                        <tr
-                          className={isExpanded ? 'audit-row-expanded' : undefined}
-                          onClick={() => toggleExpanded(entry.audit_id)}
-                          style={{ cursor: 'pointer' }}
-                        >
-                          <td>
-                            <button
-                              type="button"
-                              className="icon-btn"
-                              aria-label={isExpanded ? 'Collapse details' : 'Expand details'}
-                              aria-expanded={isExpanded}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleExpanded(entry.audit_id);
-                              }}
-                            >
-                              {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                            </button>
-                          </td>
-                          <td className="num" style={{ whiteSpace: 'nowrap' }}>
-                            <div>{ts.date}</div>
-                            {ts.time && <div className="muted" style={{ fontSize: '0.75rem' }}>{ts.time}</div>}
-                          </td>
-                          <td>
-                            {entry.actor_name || entry.actor_email ? (
-                              <div>
-                                <div style={{ fontWeight: 500 }}>
-                                  {entry.actor_name || entry.actor_email}
+                      return (
+                        <React.Fragment key={entry.audit_id}>
+                          <tr
+                            className={isExpanded ? 'audit-row-expanded' : undefined}
+                            onClick={() => toggleExpanded(entry.audit_id)}
+                            style={{ cursor: 'pointer' }}
+                          >
+                            <td>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm btn-icon"
+                                aria-label={isExpanded ? 'Collapse details' : 'Expand details'}
+                                aria-expanded={isExpanded}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleExpanded(entry.audit_id);
+                                }}
+                              >
+                                {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                              </button>
+                            </td>
+                            <td className="num" style={{ whiteSpace: 'nowrap' }}>
+                              <div>{ts.date}</div>
+                              {ts.time && <div className="muted" style={{ fontSize: '0.75rem' }}>{ts.time}</div>}
+                            </td>
+                            <td>
+                              {entry.actor_name || entry.actor_email ? (
+                                <div>
+                                  <div style={{ fontWeight: 500 }}>
+                                    {entry.actor_name || entry.actor_email}
+                                  </div>
+                                  <div className="muted" style={{ fontSize: '0.75rem' }}>
+                                    {entry.actor_email ?? `User #${entry.actor_user_id}`}
+                                    {entry.actor_role ? ` · ${entry.actor_role}` : ''}
+                                  </div>
                                 </div>
-                                <div className="muted" style={{ fontSize: '0.75rem' }}>
-                                  {entry.actor_email ?? `User #${entry.actor_user_id}`}
-                                  {entry.actor_role ? ` · ${entry.actor_role}` : ''}
-                                </div>
-                              </div>
-                            ) : (
-                              <span className="muted">
-                                {entry.actor_user_id ? `User #${entry.actor_user_id}` : 'System / trigger'}
+                              ) : (
+                                <span className="muted">
+                                  {entry.actor_user_id ? `User #${entry.actor_user_id}` : 'System / trigger'}
+                                </span>
+                              )}
+                            </td>
+                            <td style={{ whiteSpace: 'nowrap' }}>
+                              <span className={`pill audit-pill-${meta.tone}`}>{meta.label}</span>
+                            </td>
+                            <td className="num" style={{ whiteSpace: 'nowrap' }}>
+                              <span className="audit-target">
+                                {entry.target_table} #{entry.target_record_id}
                               </span>
-                            )}
-                          </td>
-                          <td style={{ whiteSpace: 'nowrap' }}>
-                            <span className={`pill audit-pill-${meta.tone}`}>{meta.label}</span>
-                          </td>
-                          <td className="num" style={{ whiteSpace: 'nowrap' }}>
-                            <span className="audit-target">
-                              {entry.target_table} #{entry.target_record_id}
-                            </span>
-                          </td>
-                          <td>
-                            {summary.length === 0 ? (
-                              <span className="muted">—</span>
-                            ) : (
-                              <div className="audit-diff-list">
-                                {summary.map((line) => (
-                                  <span key={line.key} className="audit-diff-chip">
-                                    <span className="audit-diff-key">{line.key}:</span>{' '}
-                                    {line.before === HIDDEN_VALUE || line.after === HIDDEN_VALUE ? (
-                                      <span className="muted">hidden</span>
-                                    ) : line.before !== undefined && line.after !== undefined ? (
-                                      <>
-                                        <span className="audit-diff-old">{line.before}</span>
-                                        <span className="muted"> → </span>
+                            </td>
+                            <td>
+                              {summary.length === 0 ? (
+                                <span className="muted">—</span>
+                              ) : (
+                                <div className="audit-diff-list">
+                                  {summary.map((line) => (
+                                    <span key={line.key} className="audit-diff-chip">
+                                      <span className="audit-diff-key">{line.key}:</span>{' '}
+                                      {line.before === HIDDEN_VALUE || line.after === HIDDEN_VALUE ? (
+                                        <span className="muted">hidden</span>
+                                      ) : line.before !== undefined && line.after !== undefined ? (
+                                        <>
+                                          <span className="audit-diff-old">{line.before}</span>
+                                          <span className="muted"> → </span>
+                                          <span className="audit-diff-new">{line.after}</span>
+                                        </>
+                                      ) : line.after !== undefined ? (
                                         <span className="audit-diff-new">{line.after}</span>
-                                      </>
-                                    ) : line.after !== undefined ? (
-                                      <span className="audit-diff-new">{line.after}</span>
-                                    ) : (
-                                      <span className="audit-diff-old">{line.before}</span>
-                                    )}
-                                  </span>
-                                ))}
-                                {totalFieldCount > summary.length && (
-                                  <span className="muted" style={{ fontSize: '0.75rem' }}>
-                                    +{totalFieldCount - summary.length} more
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                          </td>
-                        </tr>
-                        {isExpanded && (
-                          <tr className="audit-detail-row">
-                            <td colSpan={6}>
-                              <div className="audit-json-grid">
-                                <div>
-                                  <div className="audit-json-label">Previous values (old_values)</div>
-                                  <pre className="audit-json-pre">
-                                    {entry.old_values ? JSON.stringify(entry.old_values, null, 2) : 'null'}
-                                  </pre>
+                                      ) : (
+                                        <span className="audit-diff-old">{line.before}</span>
+                                      )}
+                                    </span>
+                                  ))}
+                                  {totalFieldCount > summary.length && (
+                                    <span className="muted" style={{ fontSize: '0.75rem' }}>
+                                      +{totalFieldCount - summary.length} more
+                                    </span>
+                                  )}
                                 </div>
-                                <div>
-                                  <div className="audit-json-label">Updated values (new_values)</div>
-                                  <pre className="audit-json-pre">
-                                    {entry.new_values ? JSON.stringify(entry.new_values, null, 2) : 'null'}
-                                  </pre>
-                                </div>
-                              </div>
+                              )}
                             </td>
                           </tr>
-                        )}
-                      </React.Fragment>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
+                          {isExpanded && (
+                            <tr className="audit-detail-row">
+                              <td colSpan={6}>
+                                <div className="audit-json-grid">
+                                  <div>
+                                    <div className="audit-json-label">Previous values (old_values)</div>
+                                    <pre className="audit-json-pre">
+                                      {entry.old_values ? JSON.stringify(entry.old_values, null, 2) : 'null'}
+                                    </pre>
+                                  </div>
+                                  <div>
+                                    <div className="audit-json-label">Updated values (new_values)</div>
+                                    <pre className="audit-json-pre">
+                                      {entry.new_values ? JSON.stringify(entry.new_values, null, 2) : 'null'}
+                                    </pre>
+                                  </div>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </SkeletonHandoff>
 
           {(page > 0 || hasMore) && (
-            <div className="row-between admin-pagination">
+            <div className="pagination-bar admin-pagination">
               <span className="muted num" style={{ fontSize: '0.82rem' }}>
                 Page {page + 1} · Showing {startIndex}–{endIndex} of {total}
               </span>
               <div className="row" style={{ gap: '8px' }}>
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className="btn btn-secondary btn-sm"
                   disabled={page === 0 || isLoading}
                   onClick={() => setPage((p) => Math.max(0, p - 1))}
                 >
@@ -540,7 +546,7 @@ export const AdminAuditLogsView: React.FC<Props> = ({
                 </button>
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className="btn btn-secondary btn-sm"
                   disabled={!hasMore || isLoading}
                   onClick={() => setPage((p) => p + 1)}
                 >

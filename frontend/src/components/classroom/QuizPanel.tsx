@@ -29,6 +29,9 @@ import {
 } from '../../utils/quizTime';
 import { getInitials, getPersonTint } from '../../utils/courseTheme';
 import { StudentQuizAttempt } from './StudentQuizAttempt';
+import { GlideGroup } from '../ui/GlideGroup';
+import { HoldButton } from '../ui/HoldButton';
+import { ProgressButton } from '../ui/ProgressButton';
 
 interface Props {
   courseId?: number;
@@ -96,6 +99,7 @@ export const QuizPanel: React.FC<Props> = ({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(false);
 
   // Create quiz composer (collapsible)
   const [isComposerOpen, setIsComposerOpen] = useState(false);
@@ -395,7 +399,6 @@ export const QuizPanel: React.FC<Props> = ({
   };
 
   const deleteDraftQuiz = async (quiz: BackendQuiz) => {
-    if (!window.confirm(`Delete the draft quiz "${quiz.title}" and its generated questions?`)) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -416,6 +419,7 @@ export const QuizPanel: React.FC<Props> = ({
       return;
     }
     setBusy(true);
+    setIsGenerating(true);
     setError(null);
     setNotice(null);
     try {
@@ -434,6 +438,7 @@ export const QuizPanel: React.FC<Props> = ({
         setError(errorMessage(generationError));
       }
     } finally {
+      setIsGenerating(false);
       setBusy(false);
     }
   };
@@ -955,16 +960,16 @@ export const QuizPanel: React.FC<Props> = ({
                     {isSelected ? 'Close' : quiz.status === 'DRAFT' ? 'Generate & review' : 'Results & key'}
                   </button>
                   {quiz.status === 'DRAFT' && (
-                    <button
+                    <HoldButton
                       className="btn btn-ghost btn-sm btn-icon"
-                      type="button"
                       disabled={busy}
                       aria-label={`Delete draft ${quiz.title}`}
-                      title="Delete draft"
-                      onClick={() => void deleteDraftQuiz(quiz)}
+                      action="delete this draft quiz"
+                      consequence="Its generated questions are deleted too."
+                      onConfirm={() => void deleteDraftQuiz(quiz)}
                     >
                       <Trash2 size={14} aria-hidden="true" />
-                    </button>
+                    </HoldButton>
                   )}
                 </div>
               </div>
@@ -1142,15 +1147,17 @@ export const QuizPanel: React.FC<Props> = ({
 
                 <div className="quiz-action-bar">
                   <div className="quiz-action-group">
-                    <button
+                    <ProgressButton
                       type="button"
                       className={`btn btn-sm ${canPublishDraft ? 'btn-secondary' : 'btn-primary'}`}
+                      busy={isGenerating}
+                      busyLabel="Generating…"
                       disabled={busy || syllabusTopicsLoading || remainingCount === 0 || !selectedGenerationTopic}
                       onClick={() => void runGeneration()}
                     >
                       <Sparkles size={14} aria-hidden="true" />
-                      <span>{busy ? 'Generating…' : visibleGenerations.length ? 'Generate more' : 'Generate MCQs'}</span>
-                    </button>
+                      <span>{visibleGenerations.length ? 'Generate more' : 'Generate MCQs'}</span>
+                    </ProgressButton>
 
                     <span className="quiz-progress-meta num">
                       <span className="quiz-progress-bar" aria-hidden="true">
@@ -1167,7 +1174,7 @@ export const QuizPanel: React.FC<Props> = ({
                     onClick={() => void publishToClasswork()}
                   >
                     <Send size={14} aria-hidden="true" />
-                    <span>{busy && canPublishDraft ? 'Publishing…' : 'Publish to classwork'}</span>
+                    <span>{busy && canPublishDraft && !isGenerating ? 'Publishing…' : 'Publish to classwork'}</span>
                   </button>
                 </div>
 
@@ -1326,7 +1333,7 @@ export const QuizPanel: React.FC<Props> = ({
           {/* PUBLISHED / CLOSED WORKSPACE */}
           {activeQuiz.status !== 'DRAFT' && (
             <div className="stack">
-              <div className="segmented" role="group" aria-label="Quiz view">
+              <GlideGroup className="segmented" role="group" aria-label="Quiz view">
                 <button
                   type="button"
                   aria-pressed={publishedTab === 'results'}
@@ -1341,7 +1348,7 @@ export const QuizPanel: React.FC<Props> = ({
                 >
                   Answer script <span className="num muted">{finalizedQuestions.length}</span>
                 </button>
-              </div>
+              </GlideGroup>
 
               {publishedTab === 'results' ? (
                 results.length === 0 ? (

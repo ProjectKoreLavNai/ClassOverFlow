@@ -98,7 +98,7 @@ export const AIStudioView: React.FC = () => {
               </p>
 
               <div style={{ marginBottom: '1.25rem' }}>
-                <label style={{ display: 'block', fontFamily: 'var(--font-display)', fontSize: '0.74rem', fontWeight: 600, marginBottom: '0.4rem' }}>
+                <label style={{ display: 'block', fontFamily: 'var(--font-display)', fontSize: '0.75rem', fontWeight: 600, marginBottom: '0.4rem' }}>
                   Lecture Academic Topic:
                 </label>
                 <input
@@ -155,7 +155,7 @@ export const AIStudioView: React.FC = () => {
         <div style={{ display: 'grid', gridTemplateColumns: 'minmax(280px, 360px) 1fr', gap: '2rem' }}>
           <div>
             <div style={{ marginBottom: '1rem' }}>
-              <label style={{ display: 'block', fontFamily: 'var(--font-display)', fontSize: '0.74rem', fontWeight: 600, marginBottom: '0.4rem' }}>
+              <label style={{ display: 'block', fontFamily: 'var(--font-display)', fontSize: '0.75rem', fontWeight: 600, marginBottom: '0.4rem' }}>
                 Course Slide Deck / Topic:
               </label>
               <select

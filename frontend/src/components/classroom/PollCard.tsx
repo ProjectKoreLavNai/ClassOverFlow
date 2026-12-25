@@ -120,7 +120,7 @@ export const PollCard: React.FC<Props> = ({
                   <span className="poll-result-label">
                     <span>{option.label}</span>
                     {isMine && (
-                      <span className="pill pill-positive" style={{ height: '18px', fontSize: '0.68rem' }}>
+                      <span className="pill pill-positive" style={{ height: '18px', fontSize: '0.75rem' }}>
                         Your vote
                       </span>
                     )}
