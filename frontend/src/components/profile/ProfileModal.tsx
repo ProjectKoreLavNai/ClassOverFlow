@@ -148,18 +148,9 @@ export const ProfileModal: React.FC<Props> = ({ isOpen, onClose }) => {
       >
         {/* Close Button */}
         <button
+          type="button"
+          className="btn btn-ghost btn-icon modal-close"
           onClick={onClose}
-          style={{
-            position: 'absolute',
-            top: '1.25rem',
-            right: '1.25rem',
-            background: 'transparent',
-            border: 'none',
-            cursor: 'pointer',
-            color: 'var(--color-muted-foreground)',
-            padding: '4px',
-            borderRadius: '6px'
-          }}
           aria-label="Close profile dialog"
           title="Close profile interface"
         >
@@ -381,7 +372,7 @@ export const ProfileModal: React.FC<Props> = ({ isOpen, onClose }) => {
                 Edit profile
               </button>
               <button className="btn btn-secondary btn-sm" onClick={onClose}>
-                Close Profile
+                Close
               </button>
             </>
           )}

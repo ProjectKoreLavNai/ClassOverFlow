@@ -314,7 +314,7 @@ export const MaterialsPanel: React.FC<Props> = ({
         {canManage && !readOnly && !composerOpen && (
           <button
             type="button"
-            className="btn btn-primary btn-sm"
+            className="btn btn-secondary btn-sm"
             onClick={() => {
               setForm(EMPTY_FORM);
               setComposerOpen(true);
@@ -323,7 +323,7 @@ export const MaterialsPanel: React.FC<Props> = ({
             }}
           >
             <Plus size={15} aria-hidden="true" />
-            New material
+            Add material
           </button>
         )}
       </div>

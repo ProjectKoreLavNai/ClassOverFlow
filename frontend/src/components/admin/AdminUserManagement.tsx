@@ -221,7 +221,7 @@ export const AdminUserManagement: React.FC<Props> = ({ filter, onFilterChange })
               spellCheck={false}
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search name, username or email…"
+              placeholder="Search users…"
               aria-label="Search accounts"
             />
           </label>

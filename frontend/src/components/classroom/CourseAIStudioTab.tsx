@@ -264,7 +264,7 @@ export const CourseAIStudioTab: React.FC<Props> = ({
             {generatedPlan && (
               <button className="btn btn-secondary btn-sm" disabled={isSavingPlan} onClick={() => void handleSavePlan()}>
                 <FilePlus2 size={14} aria-hidden="true" />
-                {isSavingPlan ? 'Saving…' : savedPlanId ? 'Update saved draft' : 'Save draft'}
+                {isSavingPlan ? 'Saving…' : savedPlanId ? 'Update draft' : 'Save draft'}
               </button>
             )}
           </div>
@@ -283,7 +283,7 @@ export const CourseAIStudioTab: React.FC<Props> = ({
                 <textarea className="textarea" rows={4} value={generatedPlan.learning_objectives.join('\n')} onChange={(event) => setGeneratedPlan({ ...generatedPlan, learning_objectives: event.target.value.split('\n').filter(Boolean) })} />
               </label>
               <button className="btn btn-ghost btn-sm" disabled={isGeneratingPlan} onClick={() => void handleRegeneratePlanSection('learning_objectives')}>
-                Regenerate learning objectives
+                Regenerate objectives
               </button>
               <label className="field">
                 <span className="field-label">Key concepts</span>

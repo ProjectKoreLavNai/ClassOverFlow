@@ -810,11 +810,11 @@ export const CourseDetailView: React.FC<Props> = ({
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             <button className="btn btn-primary" onClick={() => setIsJoinOpen(true)}>
               <UserPlus size={15} aria-hidden="true" />
-              <span>Join with code</span>
+              <span>Join course</span>
             </button>
             <button className="btn btn-secondary" onClick={onBack}>
               <ArrowLeft size={15} aria-hidden="true" />
-              <span>Back to my classrooms</span>
+              <span>Back to classrooms</span>
             </button>
           </div>
           {isJoinOpen && (
@@ -862,10 +862,10 @@ export const CourseDetailView: React.FC<Props> = ({
                 <button
                   onClick={() => void handleCopyCode()}
                   className="btn btn-secondary btn-sm"
-                  aria-label={course.cohortCode ? `Copy class code ${course.cohortCode}` : 'Copy class code'}
+                  aria-label={course.cohortCode ? `Copy code ${course.cohortCode}` : 'Copy code'}
                 >
                   {copiedCode ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-                  <span>Class code</span>
+                  <span>Copy code</span>
                   {course.cohortCode && <span className="course-code-token num" translate="no">{course.cohortCode}</span>}
                 </button>
                 {classCodeFeedback && (
@@ -1106,7 +1106,7 @@ export const CourseDetailView: React.FC<Props> = ({
                           busyLabel={pendingAnnouncementId !== null ? 'Uploading…' : 'Posting…'}
                           progress={uploadProgress}
                         >
-                          {pendingAnnouncementId !== null && !isPublishing ? 'Retry attachment upload' : 'Post announcement'}
+                          {pendingAnnouncementId !== null && !isPublishing ? 'Retry upload' : 'Post announcement'}
                         </ProgressButton>
                       </div>
                     </form>
@@ -1168,7 +1168,7 @@ export const CourseDetailView: React.FC<Props> = ({
                         disabled={isLoadingMoreAnnouncements}
                         onClick={() => void loadAnnouncementsPage(announcements.length, true, false)}
                       >
-                        {isLoadingMoreAnnouncements ? 'Loading older announcements…' : 'Load older announcements'}
+                        {isLoadingMoreAnnouncements ? 'Loading…' : 'Load older'}
                       </button>
                     </div>
                   )}
@@ -1353,7 +1353,7 @@ export const CourseDetailView: React.FC<Props> = ({
                             setAttendanceFeedback(null);
                           }}
                           aria-label="Select class number"
-                          style={{ width: 'auto', minHeight: '32px', height: '32px', padding: '0 10px' }}
+                          style={{ width: 'auto', padding: '0 12px' }}
                         >
                           {chronologicalSessions.map((sess, idx) => (
                             <option key={sess.session_id} value={sess.session_date}>
@@ -1383,7 +1383,7 @@ export const CourseDetailView: React.FC<Props> = ({
                               setAttendanceFeedback(null);
                             }}
                             aria-label="Attendance session date"
-                            style={{ width: 'auto', minHeight: '32px', height: '32px', padding: '0 10px' }}
+                            style={{ width: 'auto', padding: '0 12px' }}
                           />
                           <button
                             type="button"
@@ -1415,7 +1415,7 @@ export const CourseDetailView: React.FC<Props> = ({
                           readOnly
                           disabled
                           aria-label="Selected class date"
-                          style={{ width: 'auto', minHeight: '32px', height: '32px', padding: '0 10px' }}
+                          style={{ width: 'auto', padding: '0 12px' }}
                         />
                       ) : null}
                     </div>
@@ -1597,7 +1597,7 @@ export const CourseDetailView: React.FC<Props> = ({
               </div>
               <div className="page-actions">
                 <button className="btn btn-secondary btn-sm" onClick={() => setShowAIInsights(!showAIInsights)} aria-expanded={showAIInsights}>
-                  {showAIInsights ? 'Hide AI summary' : 'AI summary'}
+                  {showAIInsights ? 'Hide AI summary' : 'Show AI summary'}
                 </button>
                 {canEditCourseGrades && (
                   <>
@@ -1608,11 +1608,11 @@ export const CourseDetailView: React.FC<Props> = ({
                       style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
                     >
                       <Sliders size={14} aria-hidden="true" />
-                      Distribution
+                      Edit distribution
                     </button>
                     {canManageCourse && (
                       <button className="btn btn-secondary btn-sm" onClick={() => setIsWeightsModalOpen(true)}>
-                        Assignment weights
+                        Set weights
                       </button>
                     )}
                     {canManageCourse && (
@@ -1913,7 +1913,7 @@ export const CourseDetailView: React.FC<Props> = ({
                             {canManageCourse && (
                               <button
                                 type="button"
-                                className={isCR ? 'btn btn-secondary btn-sm' : 'btn btn-secondary btn-sm'}
+                                className="btn btn-secondary btn-sm"
                                 disabled={crUpdateStudentId !== null}
                                 onClick={() => void handleCourseRepresentativeChange(isCR ? null : Number(stud.id))}
                               >
@@ -1933,7 +1933,7 @@ export const CourseDetailView: React.FC<Props> = ({
                           className="btn btn-secondary btn-sm"
                           onClick={() => setPeopleVisibleCount((c) => c + STUDENTS_PAGE_SIZE)}
                         >
-                          Show more students ({filteredPeople.length - peopleVisibleCount} remaining)
+                          Show more ({filteredPeople.length - peopleVisibleCount} left)
                         </button>
                       </div>
                     )}

@@ -270,7 +270,7 @@ export const StreamingConnectionsCard: React.FC = () => {
                   )}
                   <button type="submit" className="btn btn-primary btn-sm" disabled={isBusy || !discordChannel}>
                     <Send size={13} />
-                    {busyAction === 'DISCORD_CHANNEL' ? 'Sending code…' : 'Send code to channel'}
+                    {busyAction === 'DISCORD_CHANNEL' ? 'Sending code…' : 'Send code'}
                   </button>
                 </div>
               </form>
@@ -294,7 +294,7 @@ export const StreamingConnectionsCard: React.FC = () => {
                 <div>
                   <button type="submit" className="btn btn-primary btn-sm" disabled={isBusy || !discordUserId}>
                     <Send size={13} />
-                    {busyAction === 'DISCORD_LINK' ? 'Sending code…' : 'Send me a code'}
+                    {busyAction === 'DISCORD_LINK' ? 'Sending code…' : 'Send code'}
                   </button>
                 </div>
               </form>

@@ -448,7 +448,7 @@ export const StudentQuizAttempt: React.FC<Props> = ({
                         title={notStarted ? 'The quiz opens at its scheduled time' : undefined}
                       >
                         {storedAttempt
-                          ? 'View attempt result'
+                          ? 'View result'
                           : quiz.results_released
                             ? 'Quiz ended'
                             : notStarted

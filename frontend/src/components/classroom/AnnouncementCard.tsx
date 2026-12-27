@@ -502,7 +502,6 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
                 <button
                   type="button"
                   className="link-button"
-                  style={{ fontSize: '0.78rem', fontFamily: 'var(--font-display)' }}
                   onClick={() => setShowAllComments(true)}
                 >
                   Show {hiddenCommentCount} earlier
@@ -512,7 +511,6 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
                 <button
                   type="button"
                   className="link-button"
-                  style={{ fontSize: '0.78rem', fontFamily: 'var(--font-display)' }}
                   onClick={() => setShowAllComments(false)}
                 >
                   Show fewer

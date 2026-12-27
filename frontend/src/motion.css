@@ -276,13 +276,13 @@
 @media (min-width: 641px) {
   .search-expand {
     container-type: inline-size;
-    clip-path: inset(0 0 0 calc(100% - 32px) round var(--radius-control));
+    clip-path: inset(0 0 0 calc(100% - var(--control-height)) round var(--radius-control));
     cursor: pointer;
     transition: clip-path 0.26s var(--ease-out);
   }
 
   .search-expand .search-icon {
-    translate: calc(100cqw - 33px) 0;
+    translate: calc(100cqw - 39px) 0;
     color: var(--text);
     transition: translate 0.26s var(--ease-out);
   }

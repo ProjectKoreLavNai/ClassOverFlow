@@ -163,12 +163,12 @@ export const TopBar: React.FC<Props> = React.memo(({ onNavigateHome, onOpenPoll,
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
               <LogOut size={20} style={{ color: 'var(--negative)', flexShrink: 0 }} aria-hidden="true" />
               <h2 id="logout-confirm-title" className="modal-title" style={{ margin: 0 }}>
-                Are you sure you want to log out?
+                Sign out of ClassOverflow?
               </h2>
             </div>
 
             <p id="logout-confirm-desc" className="modal-desc" style={{ marginBottom: '20px' }}>
-              You will be signed out of your current session.
+              You can sign back in at any time.
             </p>
 
             <div className="modal-actions">
@@ -186,7 +186,7 @@ export const TopBar: React.FC<Props> = React.memo(({ onNavigateHome, onOpenPoll,
                 onClick={() => void logout()}
                 disabled={isLoggingOut}
               >
-                {isLoggingOut ? 'Logging out…' : 'Log out'}
+                {isLoggingOut ? 'Signing out…' : 'Sign out'}
               </button>
             </div>
           </div>

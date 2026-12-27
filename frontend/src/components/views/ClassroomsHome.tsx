@@ -495,7 +495,7 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode, ca
                                 <button
                                   type="button"
                                   className="course-code-copy"
-                                  aria-label={`Copy class code ${course.cohortCode} for ${cleanTitle}`}
+                                  aria-label={`Copy code ${course.cohortCode} for ${cleanTitle}`}
                                   title={`Copy class code: ${course.cohortCode}`}
                                   onClick={(e) => {
                                     e.stopPropagation();
@@ -503,7 +503,7 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode, ca
                                   }}
                                 >
                                   {isCopied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-                                  <span>{isCopied ? 'Copied' : 'Code'}</span>
+                                  <span>{isCopied ? 'Copied' : 'Copy code'}</span>
                                 </button>
                               )}
                             </div>
@@ -569,7 +569,7 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode, ca
                       className="btn btn-secondary btn-sm"
                       onClick={() => setVisibleCount((count) => count + COURSES_PAGE_SIZE)}
                     >
-                      Show more courses ({filteredTeacherCourses.length - visibleCount} remaining)
+                      Show more ({filteredTeacherCourses.length - visibleCount} left)
                     </button>
                   </div>
                 )}
@@ -744,7 +744,7 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode, ca
                 <Magnetic>
                   <button type="button" className="btn btn-primary btn-sm" onClick={handleJoinCourseClick}>
                     <UserPlus size={15} aria-hidden="true" />
-                    <span>Join with a class code</span>
+                    <span>Join course</span>
                   </button>
                 </Magnetic>
               )}
@@ -910,7 +910,7 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode, ca
                     className="btn btn-secondary btn-sm"
                     onClick={() => setVisibleCount((count) => count + COURSES_PAGE_SIZE)}
                   >
-                    Show more courses ({filteredStudentCourses.length - visibleCount} remaining)
+                    Show more ({filteredStudentCourses.length - visibleCount} left)
                   </button>
                 </div>
               )}

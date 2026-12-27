@@ -37,17 +37,19 @@
   --gap: 16px;
   --pad: 32px;
   --card-pad: 20px;
-  --control-height: 36px;
-  --top-bar: 52px;
+  --control-height: 44px;     /* minimum touch target for every control */
+  --top-bar: 56px;
   --sidebar-width: 240px;
 
-  /* Type: the original ClassOverflow faces and sizes */
-  --font-heading: 'Lora', Georgia, serif;
-  --font-body: 'Source Serif 4', Garamond, serif;
-  --font-display: 'Source Sans 3', 'Helvetica Neue', Arial, sans-serif;
+  /* Type: Noto Serif carries the content (bold for headings and figures);
+     Inter carries everything you press, plus small labels. */
+  --font-heading: 'Noto Serif', Georgia, serif;
+  --font-body: 'Noto Serif', Georgia, serif;
+  --font-display: 'Inter', system-ui, 'Helvetica Neue', Arial, sans-serif;
+  --fw-heading: 700;
   --font: var(--font-body);
   --font-mono: monospace;
-  --fs-title: 2.4rem;
+  --fs-title: 2rem;
   --fs-section: 1.35rem;
   --fs-kpi: 1.6rem;
   --fs-body: 16px;
@@ -103,7 +105,7 @@ body {
 
 h1, h2, h3, h4, h5, h6 {
   font-family: var(--font-heading);
-  font-weight: 600;
+  font-weight: var(--fw-heading);
   color: var(--text);
   line-height: 1.25;
   text-wrap: balance;
@@ -166,10 +168,11 @@ input, select, textarea {
   align-items: center;
   justify-content: center;
   gap: 8px;
+  min-width: var(--control-height);
   height: var(--control-height);
-  padding: 0 14px;
+  padding: 0 18px;
   font-family: var(--font-display);
-  font-size: 0.85rem;
+  font-size: 0.9375rem;
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -228,27 +231,31 @@ input, select, textarea {
   background: var(--pill-negative-bg);
 }
 
+/* Quieter, not shorter: compact buttons keep the full touch target. */
 .btn-sm {
-  height: 32px;
-  padding: 0 10px;
-  font-size: 0.78rem;
+  padding: 0 14px;
+  font-size: 0.875rem;
 }
 
 .btn-icon {
+  flex: none;
   width: var(--control-height);
   padding: 0;
 }
 
-.btn-sm.btn-icon {
-  width: 32px;
-}
-
 .link-button {
+  display: inline-flex;
+  align-items: center;
+  min-width: var(--control-height);
+  min-height: var(--control-height);
   background: none;
   border: none;
   padding: 0;
   color: var(--text);
+  font-family: var(--font-display);
+  font-size: 0.875rem;
   font-weight: 500;
+  text-align: left;
   text-decoration: underline;
   text-decoration-color: var(--control);
   text-underline-offset: 3px;
@@ -327,7 +334,7 @@ input, select, textarea {
 
 .panel-title {
   font-size: var(--fs-section);
-  font-weight: 600;
+  font-weight: var(--fw-heading);
   font-family: var(--font-heading);
 }
 
@@ -373,11 +380,12 @@ input, select, textarea {
   gap: 10px;
   background: none;
   border: none;
+  min-height: var(--control-height);
   padding: 4px 6px 4px 0;
   border-radius: var(--radius-control);
   cursor: pointer;
   font-size: 1.25rem;
-  font-weight: 700;
+  font-weight: var(--fw-heading);
   letter-spacing: 0;
   color: var(--text);
   font-family: var(--font-heading);
@@ -403,7 +411,7 @@ input, select, textarea {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 40px;
+  height: var(--control-height);
   padding: 0 10px 0 4px;
   background: transparent;
   border: none;
@@ -419,7 +427,7 @@ input, select, textarea {
 .account-name {
   display: block;
   font-size: 0.92rem;
-  font-weight: 600;
+  font-weight: var(--fw-heading);
   line-height: 1.2;
   font-family: var(--font-heading);
 }
@@ -470,13 +478,13 @@ input, select, textarea {
   align-items: center;
   gap: 10px;
   width: 100%;
-  height: 34px;
+  height: var(--control-height);
   padding: 0 10px;
   border: none;
   border-radius: var(--radius-control);
   background: transparent;
   color: #3d3d3d;
-  font-size: 1rem;
+  font-size: 0.9375rem;
   font-weight: 500;
   text-align: left;
   cursor: pointer;
@@ -527,7 +535,7 @@ input, select, textarea {
   color: #ffffff;
   font-family: var(--font-heading);
   font-size: 0.9rem;
-  font-weight: 700;
+  font-weight: var(--fw-heading);
 }
 
 .nav-course-text {
@@ -575,7 +583,7 @@ input, select, textarea {
 
 .page-title {
   font-size: var(--fs-title);
-  font-weight: 600;
+  font-weight: var(--fw-heading);
   letter-spacing: 0;
   line-height: 1.2;
   font-family: var(--font-heading);
@@ -636,6 +644,7 @@ input, select, textarea {
   width: 100%;
   align-items: center;
   gap: 10px;
+  min-height: var(--control-height);
   padding: 10px 12px;
   border: 0;
   border-radius: var(--radius-control);
@@ -653,7 +662,7 @@ input, select, textarea {
 
 .section-title {
   font-size: 2rem;
-  font-weight: 600;
+  font-weight: var(--fw-heading);
   margin-bottom: 12px;
   font-family: var(--font-heading);
 }
@@ -690,7 +699,7 @@ input, select, textarea {
 .select,
 .textarea {
   width: 100%;
-  min-height: 38px;
+  min-height: var(--control-height);
   padding: 8px 12px;
   background: var(--surface);
   border: 1px solid var(--control);
@@ -729,14 +738,14 @@ input, select, textarea {
 }
 
 .input-wrap .input {
-  padding-right: 40px;
+  padding-right: 48px;
 }
 
 .input-adorn {
   position: absolute;
-  right: 4px;
-  width: 32px;
-  height: 32px;
+  right: 0;
+  width: var(--control-height);
+  height: var(--control-height);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -802,13 +811,12 @@ input, select, textarea {
   background: none;
   border: none;
   color: #4b5563;
-  font-size: 1.15rem;
+  font-size: 1rem;
   font-weight: 600;
-  letter-spacing: 0.01em;
   cursor: pointer;
   white-space: nowrap;
   transition: color 0.15s ease;
-  font-family: var(--font-heading);
+  font-family: var(--font-display);
 }
 
 .tab:hover {
@@ -817,8 +825,6 @@ input, select, textarea {
 
 .tab[aria-selected='true'] {
   color: var(--text);
-  font-weight: 700;
-  font-size: 1.15rem;
 }
 
 .tab[aria-selected='true']::after {
@@ -834,20 +840,21 @@ input, select, textarea {
 
 .segmented {
   display: inline-flex;
-  padding: 3px;
+  padding: 2px;
   gap: 2px;
   background: var(--raised);
   border-radius: 8px;
 }
 
 .segmented button {
-  height: 30px;
+  min-width: var(--control-height);
+  height: var(--control-height);
   padding: 0 12px;
   border: none;
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--muted);
-  font-size: 0.78rem;
+  font-size: 0.875rem;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
@@ -1109,7 +1116,7 @@ input, select, textarea {
 .todo-title {
   margin-top: 2px;
   font-size: 1.15rem;
-  font-weight: 600;
+  font-weight: var(--fw-heading);
   line-height: 1.35;
   font-family: var(--font-heading);
 }
@@ -1201,7 +1208,7 @@ input, select, textarea {
 .course-title {
   margin-top: 6px;
   font-size: 1.42rem;
-  font-weight: 700;
+  font-weight: var(--fw-heading);
   letter-spacing: 0;
   line-height: 1.25;
   font-family: var(--font-heading);
@@ -1242,7 +1249,7 @@ input, select, textarea {
 
 .coverage-title {
   font-size: 1.15rem;
-  font-weight: 700;
+  font-weight: var(--fw-heading);
   font-family: var(--font-heading);
 }
 
@@ -1270,7 +1277,7 @@ input, select, textarea {
   align-items: center;
   justify-content: center;
   font-size: 0.9rem;
-  font-weight: 700;
+  font-weight: var(--fw-heading);
   font-family: var(--font-heading);
   font-variant-numeric: normal;
 }
@@ -1353,7 +1360,7 @@ input, select, textarea {
 .stat-value {
   margin-top: 4px;
   font-size: var(--fs-kpi);
-  font-weight: 700;
+  font-weight: var(--fw-heading);
   line-height: 1.15;
   letter-spacing: 0;
   font-family: var(--font-heading);
@@ -1418,6 +1425,7 @@ input, select, textarea {
   width: 100%;
   align-items: center;
   gap: 10px;
+  min-height: var(--control-height);
   padding: 10px 4px 12px;
   border: 0;
   border-bottom: 1px solid var(--border);
@@ -1433,9 +1441,9 @@ input, select, textarea {
 }
 
 .assignment-group-title {
-  font-family: var(--font-display);
+  font-family: var(--font-heading);
   font-size: 1.12rem;
-  font-weight: 600;
+  font-weight: var(--fw-heading);
 }
 
 .assignment-group-count {
@@ -1496,6 +1504,7 @@ input, select, textarea {
 .material-preview-copy,
 .announcement-preview-copy {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   flex: 1;
   gap: 3px;
   min-width: 0;
@@ -1511,6 +1520,7 @@ input, select, textarea {
 .assignment-preview-title strong,
 .material-preview-copy strong,
 .announcement-preview-copy strong {
+  max-width: 100%;
   overflow: hidden;
   font-weight: 600;
   text-overflow: ellipsis;
@@ -1537,7 +1547,7 @@ input, select, textarea {
 }
 
 .assignment-detail-modal > .assignment {
-  padding: 20px 4px 4px;
+  padding: 32px 4px 4px;
   border: 0;
   background: transparent;
 }
@@ -1649,9 +1659,9 @@ input, select, textarea {
   border: 0;
   background: transparent;
   color: var(--text);
-  font-family: var(--font-display);
-  font-size: 1.22rem;
-  font-weight: 600;
+  font-family: var(--font-heading);
+  font-size: 1.12rem;
+  font-weight: var(--fw-heading);
   cursor: pointer;
 }
 
@@ -2003,7 +2013,7 @@ input, select, textarea {
   align-items: center;
   gap: 10px;
   min-width: 0;
-  min-height: 40px;
+  min-height: var(--control-height);
   padding: 0 6px 0 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
@@ -2631,13 +2641,13 @@ input, select, textarea {
 .calendar-week-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 8px;
+  gap: 6px;
 }
 
 .calendar-day {
   min-width: 0;
   min-height: 220px;
-  padding: 10px;
+  padding: 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
   background: var(--surface);
@@ -2652,7 +2662,7 @@ input, select, textarea {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 6px;
+  gap: 2px;
   min-height: 48px;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--rule);
@@ -2660,8 +2670,8 @@ input, select, textarea {
 
 .calendar-day-name {
   font-family: var(--font-heading);
-  font-size: 0.84rem;
-  font-weight: 650;
+  font-size: 0.8rem;
+  font-weight: var(--fw-heading);
   color: var(--text);
 }
 
@@ -2675,7 +2685,8 @@ input, select, textarea {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  padding: 4px 5px;
+  min-height: var(--control-height);
+  padding: 4px 2px;
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
@@ -2762,7 +2773,7 @@ input, select, textarea {
 }
 
 .calendar-event-status {
-  flex: none;
+  max-width: 100%;
   padding: 2px 5px;
   border-radius: var(--radius-chip);
   background: var(--raised);
@@ -2771,10 +2782,11 @@ input, select, textarea {
 .calendar-event-title,
 .calendar-note-title {
   margin-top: 2px;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  hyphens: auto;
   font-family: var(--font-heading);
-  font-size: 0.78rem;
-  font-weight: 650;
+  font-size: 0.75rem;
+  font-weight: var(--fw-heading);
   line-height: 1.3;
 }
 
@@ -2828,8 +2840,8 @@ input, select, textarea {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: var(--control-height);
+  height: var(--control-height);
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
@@ -2871,7 +2883,7 @@ input, select, textarea {
 
 .calendar-form-field .input {
   min-width: 0;
-  min-height: 34px;
+  min-height: var(--control-height);
   height: auto;
   padding: 6px 8px;
   font-size: 0.78rem;
@@ -3140,6 +3152,7 @@ input, select, textarea {
 
 .announcement-preview-comments {
   width: 100%;
+  min-height: var(--control-height);
   padding: 10px 16px 10px 68px;
   border: 0;
   border-top: 1px solid var(--rule);
@@ -3151,14 +3164,14 @@ input, select, textarea {
 }
 
 .announcement-detail-modal > .perf-card {
-  padding: 12px 4px 4px;
+  padding: 32px 4px 4px;
   border: 0;
   background: transparent;
 }
 
 .post-title {
   font-size: 1.25rem;
-  font-weight: 600;
+  font-weight: var(--fw-heading);
   margin-bottom: 6px;
   font-family: var(--font-heading);
 }
@@ -3187,7 +3200,7 @@ input, select, textarea {
   align-items: center;
   gap: 12px;
   width: 100%;
-  min-height: 40px;
+  min-height: var(--control-height);
   background: none;
   border: none;
   color: var(--muted);
@@ -3251,7 +3264,8 @@ input, select, textarea {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 10px;
+  min-height: var(--control-height);
+  padding: 4px 14px;
   border-radius: var(--radius-pill);
   font-size: 0.75rem;
   background: var(--raised);
@@ -3345,16 +3359,16 @@ input, select, textarea {
 
 .modal-close {
   position: absolute;
-  top: 14px;
-  right: 14px;
+  top: 8px;
+  right: 8px;
   z-index: 1;
 }
 
 .modal-title {
   font-size: 1.5rem;
-  font-weight: 600;
+  font-weight: var(--fw-heading);
   margin-bottom: 4px;
-  padding-right: 32px;
+  padding-right: 36px;
   font-family: var(--font-heading);
 }
 
@@ -3445,7 +3459,7 @@ input, select, textarea {
   color: #ffffff;
   font-family: var(--font-heading);
   font-size: 0.9rem;
-  font-weight: 700;
+  font-weight: var(--fw-heading);
 }
 
 .nav-course-text {
@@ -3461,8 +3475,6 @@ input, select, textarea {
 }
 
 .nav-foot { display: block; }
-
-  .nav-item { height: 44px; font-size: 1rem; }
 
   .page { padding-top: 20px; }
   .page-title { font-size: 1.9rem; }
@@ -3551,8 +3563,7 @@ input, select, textarea {
 
 .search-field .input {
   padding-left: 34px;
-  min-height: 36px;
-  height: 36px;
+  height: var(--control-height);
 }
 
 .search-icon {
@@ -3935,7 +3946,7 @@ input, select, textarea {
   justify-content: space-between;
   gap: 10px;
   width: 100%;
-  min-height: 38px;
+  min-height: var(--control-height);
   padding: 8px 12px;
   border: 1px solid var(--control);
   border-radius: var(--radius-control);
@@ -4119,7 +4130,6 @@ input, select, textarea {
 }
 
 .nav-item-sub {
-  height: 32px;
   font-size: 0.9rem;
 }
 
@@ -4184,7 +4194,7 @@ input, select, textarea {
 .nav-snapshot-v {
   font-family: var(--font-heading);
   font-size: 0.96rem;
-  font-weight: 600;
+  font-weight: var(--fw-heading);
   color: var(--text);
   line-height: 1.2;
 }
@@ -4319,7 +4329,7 @@ input, select, textarea {
 .rail-title {
   font-family: var(--font-heading);
   font-size: 0.98rem;
-  font-weight: 600;
+  font-weight: var(--fw-heading);
   color: var(--text);
 }
 
@@ -4383,9 +4393,6 @@ input, select, textarea {
 
 .rail-verify-btn {
   flex: none;
-  height: 28px;
-  padding: 0 9px;
-  font-size: 0.75rem;
 }
 
 .share-bar {
@@ -4416,7 +4423,7 @@ input, select, textarea {
   justify-content: space-between;
   gap: 12px;
   width: 100%;
-  height: 32px;
+  height: var(--control-height);
   padding: 0 8px;
   border: none;
   border-radius: var(--radius-control);
@@ -4605,8 +4612,16 @@ input, select, textarea {
   flex: 1 1 320px;
 }
 
+.admin-toolbar .segmented button {
+  padding: 0 9px;
+}
+
+.admin-toolbar .admin-filter-toggle {
+  padding: 0 10px;
+}
+
 .admin-search {
-  flex: 1 1 220px;
+  flex: 1 1 150px;
   max-width: 300px;
 }
 
@@ -4629,7 +4644,6 @@ input, select, textarea {
 }
 
 .admin-filter-toggle {
-  height: 34px;
   gap: 5px;
   background: var(--surface);
   border: 1px solid var(--control);
@@ -4697,7 +4711,7 @@ input, select, textarea {
 
 .admin-audit-date {
   width: 138px;
-  height: 34px;
+  height: var(--control-height);
   font-size: 0.82rem;
 }
 
@@ -4884,7 +4898,7 @@ input, select, textarea {
   justify-content: space-between;
   gap: 8px;
   width: 100%;
-  height: 32px;
+  height: var(--control-height);
   padding: 0 10px;
   margin-bottom: 2px;
   border: none;
@@ -4923,7 +4937,7 @@ input, select, textarea {
 }
 
 .nav-course-compact {
-  min-height: 38px;
+  min-height: var(--control-height);
   padding: 4px 10px;
   gap: 9px;
 }
@@ -4998,14 +5012,14 @@ input, select, textarea {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 32px;
+  height: var(--control-height);
   padding: 0 12px;
   border: none;
   border-right: 1px solid var(--border);
   background: transparent;
   color: var(--muted);
   font-family: var(--font-display);
-  font-size: 0.82rem;
+  font-size: 0.875rem;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -5047,8 +5061,6 @@ input, select, textarea {
 }
 
 .teacher-search .input {
-  min-height: 32px;
-  height: 32px;
   font-size: 0.84rem;
 }
 
@@ -5060,21 +5072,29 @@ input, select, textarea {
 }
 
 .course-code-copy {
+  position: relative;
   flex: none;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 22px;
-  padding: 0 7px;
+  height: 32px;
+  padding: 0 10px;
   border: 1px solid rgba(255, 255, 255, 0.3);
   border-radius: var(--radius-chip);
   background: rgba(0, 0, 0, 0.2);
   color: #ffffff;
   font-family: var(--font-display);
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   cursor: pointer;
   transition: background-color 0.12s ease;
+}
+
+/* A 32px chip on the banner with a 44px touch area around it. */
+.course-code-copy::after {
+  content: '';
+  position: absolute;
+  inset: -7px -4px;
 }
 
 .course-code-copy:hover {
@@ -5106,6 +5126,7 @@ input, select, textarea {
   flex-direction: column;
   gap: 5px;
   width: 100%;
+  min-height: var(--control-height);
   padding: 4px 6px;
   margin: -4px -6px;
   border: none;
@@ -5172,10 +5193,8 @@ input, select, textarea {
 
 .course-back-btn {
   margin-left: -8px;
-  margin-bottom: 8px;
-  height: 28px;
+  margin-bottom: 4px;
   padding: 0 8px;
-  font-size: 0.78rem;
 }
 
 .course-header-compact {
@@ -5210,7 +5229,7 @@ input, select, textarea {
 
 .course-header-title {
   font-size: 1.45rem;
-  font-weight: 700;
+  font-weight: var(--fw-heading);
   line-height: 1.2;
   color: #ffffff;
   font-family: var(--font-heading);
@@ -5261,15 +5280,6 @@ input, select, textarea {
   flex: 1 1 0;
   height: 46px;
   padding: 0 12px;
-  font-family: var(--font-heading);
-  font-size: 1.04rem;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-}
-
-.tabs-compact .tab[aria-selected='true'] {
-  font-size: 1.04rem;
-  font-weight: 700;
 }
 
 .tabs-compact .tab[aria-selected='true']::after {
@@ -5293,7 +5303,7 @@ input, select, textarea {
 .rail-quick-links .btn {
   width: 100%;
   padding: 0 8px;
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
 }
 
 .rows-compact .row {
@@ -5303,7 +5313,7 @@ input, select, textarea {
 
 .section-title-compact {
   font-size: 1.2rem;
-  font-weight: 600;
+  font-weight: var(--fw-heading);
   line-height: 1.25;
   font-family: var(--font-heading);
   margin: 0;
@@ -5339,8 +5349,7 @@ input, select, textarea {
 .post-comment-input {
   flex: 1;
   min-width: 0;
-  min-height: 34px;
-  height: 34px;
+  height: var(--control-height);
   padding: 4px 10px;
   font-size: 0.86rem;
 }
@@ -5352,8 +5361,7 @@ input, select, textarea {
 
 .table-gradebook .grade-input {
   width: 78px;
-  min-height: 32px;
-  height: 32px;
+  height: var(--control-height);
   padding: 4px 8px;
   text-align: right;
   font-size: 0.86rem;
@@ -5361,7 +5369,7 @@ input, select, textarea {
 
 .people-layout {
   display: grid;
-  grid-template-columns: 300px minmax(0, 1fr);
+  grid-template-columns: 340px minmax(0, 1fr);
   gap: var(--gap);
   align-items: start;
 }
@@ -5456,8 +5464,22 @@ input, select, textarea {
 
   .tabs-compact .tab {
     flex: none;
-    height: 42px;
+    height: var(--control-height);
     padding: 0 8px;
-    font-size: 0.96rem;
   }
+}
+
+/* Phone top bar: the wordmark gives way to the 44px actions beside it */
+@media (max-width: 480px) {
+  .app-top { gap: 4px; }
+  .app-account { flex: none; gap: 0; }
+  .app-account .btn { padding: 0 10px; }
+  .account-button { padding: 0 6px; }
+  .app-brand { min-width: 0; gap: 6px; font-size: 1rem; }
+
+  .assignment-detail-modal .assignment-head { flex-direction: column; }
+}
+
+@media (max-width: 380px) {
+  .app-brand svg { display: none; }
 }

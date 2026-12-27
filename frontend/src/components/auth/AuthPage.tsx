@@ -273,12 +273,12 @@ export const AuthPage: React.FC = () => {
                   required
                 />
               </label>
-              <button type="submit" disabled={isSubmitting || retry.isWaiting} className="btn btn-primary" style={{ width: '100%', height: '40px' }}>
+              <button type="submit" disabled={isSubmitting || retry.isWaiting} className="btn btn-primary" style={{ width: '100%' }}>
                 <span>{retry.isWaiting ? waitLabel : isSubmitting ? 'Verifying…' : 'Verify email'}</span>
                 {!isSubmitting && !retry.isWaiting && <ArrowRight size={15} aria-hidden="true" />}
               </button>
               <button type="button" className="link-button" disabled={isSubmitting || retry.isWaiting} onClick={() => void handleResendVerification()}>
-                Resend verification code
+                Resend code
               </button>
             </form>
           ) : (
@@ -384,7 +384,6 @@ export const AuthPage: React.FC = () => {
                     <button
                       type="button"
                       className="link-button"
-                      style={{ fontFamily: 'var(--font-display)', fontSize: '0.78rem' }}
                       onClick={() => {
                         const email = signInEmail.trim().toLowerCase();
                         if (!email) {
@@ -402,7 +401,6 @@ export const AuthPage: React.FC = () => {
                     <button
                       type="button"
                       className="link-button"
-                      style={{ fontFamily: 'var(--font-display)', fontSize: '0.78rem' }}
                       onClick={() => {
                         setFeedback(null);
                         setMode('forgot');
@@ -412,7 +410,7 @@ export const AuthPage: React.FC = () => {
                     </button>
                   </div>
 
-                  <button type="submit" disabled={isSubmitting || retry.isWaiting} className="btn btn-primary" style={{ width: '100%', height: '40px' }}>
+                  <button type="submit" disabled={isSubmitting || retry.isWaiting} className="btn btn-primary" style={{ width: '100%' }}>
                     <span>{retry.isWaiting ? waitLabel : isSubmitting ? 'Signing in…' : 'Sign in'}</span>
                     {!isSubmitting && !retry.isWaiting && <ArrowRight size={15} aria-hidden="true" />}
                   </button>
@@ -487,7 +485,7 @@ export const AuthPage: React.FC = () => {
                     At least 8 characters, with upper-case, lower-case and a number
                   </p>
 
-                  <button type="submit" disabled={isSubmitting || retry.isWaiting} className="btn btn-primary" style={{ width: '100%', height: '40px' }}>
+                  <button type="submit" disabled={isSubmitting || retry.isWaiting} className="btn btn-primary" style={{ width: '100%' }}>
                     <span>{retry.isWaiting ? waitLabel : isSubmitting ? 'Creating account…' : 'Create account'}</span>
                     {!isSubmitting && !retry.isWaiting && <ArrowRight size={15} aria-hidden="true" />}
                   </button>
@@ -507,7 +505,7 @@ export const AuthPage: React.FC = () => {
             <dl style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               {(mode === 'forgot' ? RECOVERY_FEATURES : FEATURES).map(([term, desc]) => (
                 <div key={term}>
-                  <dt style={{ fontWeight: 500 }}>{term}</dt>
+                  <dt style={{ fontWeight: 700 }}>{term}</dt>
                   <dd className="muted" style={{ fontSize: '0.84rem', marginTop: '2px' }}>{desc}</dd>
                 </div>
               ))}

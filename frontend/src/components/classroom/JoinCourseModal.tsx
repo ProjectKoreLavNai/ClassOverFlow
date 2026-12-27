@@ -129,17 +129,8 @@ export const JoinCourseModal: React.FC<Props> = ({ isOpen, onClose, onJoined, in
         {/* Close Button */}
         <button
           onClick={onClose}
-          style={{
-            position: 'absolute',
-            top: '1.25rem',
-            right: '1.25rem',
-            background: 'none',
-            border: 'none',
-            cursor: 'pointer',
-            color: 'var(--color-muted-foreground)',
-            padding: '0.4rem',
-            borderRadius: '6px'
-          }}
+          type="button"
+          className="btn btn-ghost btn-icon modal-close"
           aria-label="Close dialog"
           title="Close dialog"
         >
@@ -396,9 +387,10 @@ export const JoinCourseModal: React.FC<Props> = ({ isOpen, onClose, onJoined, in
                     color: invitationId === sample.code ? '#FFFFFF' : 'var(--color-foreground)',
                     border: '1px solid var(--color-border)',
                     borderRadius: '6px',
-                    padding: '0.3rem 0.6rem',
-                    fontSize: '0.78rem',
-                    fontFamily: 'monospace',
+                    minHeight: 'var(--control-height)',
+                    padding: '0 0.9rem',
+                    fontSize: '0.875rem',
+                    fontFamily: 'var(--font-display)',
                     fontWeight: 600,
                     cursor: 'pointer',
                     transition: 'background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease'
@@ -417,7 +409,6 @@ export const JoinCourseModal: React.FC<Props> = ({ isOpen, onClose, onJoined, in
               type="button"
               className="btn btn-secondary"
               onClick={onClose}
-              style={{ padding: '0.65rem 1.25rem' }}
             >
               Cancel
             </button>
@@ -426,7 +417,6 @@ export const JoinCourseModal: React.FC<Props> = ({ isOpen, onClose, onJoined, in
               className="btn btn-primary"
               disabled={isJoining || retry.isWaiting}
               style={{
-                padding: '0.65rem 1.4rem',
                 display: 'flex',
                 alignItems: 'center',
                 gap: '0.45rem'

@@ -253,7 +253,7 @@ const SubmissionHistoryDialog: React.FC<SubmissionHistoryDialogProps> = ({
           </ol>
         )}
         <div className="modal-actions">
-          <button type="button" className="btn btn-primary" onClick={onClose}>Close</button>
+          <button type="button" className="btn btn-secondary" onClick={onClose}>Close</button>
         </div>
       </section>
     </div>
@@ -955,7 +955,7 @@ export const ClassworkTab: React.FC<Props> = ({
             }}
           >
             <Plus size={15} aria-hidden="true" />
-            New assignment
+            Create assignment
           </button>
         )}
       </div>
@@ -1692,7 +1692,7 @@ export const ClassworkTab: React.FC<Props> = ({
                                             item.total_marks,
                                           )}
                                         >
-                                          See history
+                                          View history
                                         </button>
                                       </div>
                                     )}
@@ -1849,7 +1849,7 @@ export const ClassworkTab: React.FC<Props> = ({
                                 [id]: rosterLimit + ROSTER_PAGE_SIZE,
                               }))}
                             >
-                              Show more students ({sortedRows.length - rosterLimit} remaining)
+                              Show more ({sortedRows.length - rosterLimit} left)
                             </button>
                           </div>
                         )}
@@ -1878,7 +1878,7 @@ export const ClassworkTab: React.FC<Props> = ({
             className="btn btn-secondary"
             onClick={() => setVisibleAssignmentsCount((count) => count + ASSIGNMENTS_PAGE_SIZE)}
           >
-            Show more assignments ({assignments.length - visibleAssignmentsCount} remaining)
+            Show more ({assignments.length - visibleAssignmentsCount} left)
           </button>
         </div>
       )}

@@ -756,7 +756,7 @@ export const QuizPanel: React.FC<Props> = ({
         {!isComposerOpen && (
           <button
             type="button"
-            className="btn btn-primary btn-sm"
+            className="btn btn-secondary btn-sm"
             onClick={() => {
               setIsComposerOpen(true);
               setError(null);
@@ -764,7 +764,7 @@ export const QuizPanel: React.FC<Props> = ({
             }}
           >
             <Plus size={15} aria-hidden="true" />
-            <span>New quiz</span>
+            <span>Create quiz</span>
           </button>
         )}
       </div>
@@ -872,10 +872,10 @@ export const QuizPanel: React.FC<Props> = ({
             <button
               type="button"
               className="link-button"
-              style={{ fontSize: '0.82rem', fontFamily: 'var(--font-display)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+              style={{ gap: '4px' }}
               onClick={() => setShowSchedule((current) => !current)}
             >
-              <span>{showSchedule ? 'Hide schedule window' : 'Set availability window (optional)'}</span>
+              <span>{showSchedule ? 'Hide schedule' : 'Set schedule (optional)'}</span>
               <ChevronDown
                 size={13}
                 aria-hidden="true"
@@ -949,7 +949,7 @@ export const QuizPanel: React.FC<Props> = ({
                 </div>
                 <div className="quiz-action-group">
                   <button
-                    className={`btn btn-sm ${isSelected ? 'btn-primary' : 'btn-secondary'}`}
+                    className="btn btn-secondary btn-sm"
                     type="button"
                     onClick={() => {
                       setNotice(null);
@@ -957,7 +957,7 @@ export const QuizPanel: React.FC<Props> = ({
                       setActiveQuizId(isSelected ? null : quiz.quiz_id);
                     }}
                   >
-                    {isSelected ? 'Close' : quiz.status === 'DRAFT' ? 'Generate & review' : 'Results & key'}
+                    {isSelected ? 'Close' : quiz.status === 'DRAFT' ? 'Open draft' : 'View results'}
                   </button>
                   {quiz.status === 'DRAFT' && (
                     <HoldButton
@@ -1174,7 +1174,7 @@ export const QuizPanel: React.FC<Props> = ({
                     onClick={() => void publishToClasswork()}
                   >
                     <Send size={14} aria-hidden="true" />
-                    <span>{busy && canPublishDraft && !isGenerating ? 'Publishing…' : 'Publish to classwork'}</span>
+                    <span>{busy && canPublishDraft && !isGenerating ? 'Publishing…' : 'Publish quiz'}</span>
                   </button>
                 </div>
 
@@ -1291,7 +1291,7 @@ export const QuizPanel: React.FC<Props> = ({
                   onClick={() => void publishToClasswork()}
                 >
                   <Send size={14} aria-hidden="true" />
-                  <span>{busy ? 'Publishing…' : 'Publish to classwork'}</span>
+                  <span>{busy ? 'Publishing…' : 'Publish quiz'}</span>
                 </button>
               </div>
               <div className="stack" style={{ gap: '10px' }}>
@@ -1383,11 +1383,10 @@ export const QuizPanel: React.FC<Props> = ({
                             <button
                               type="button"
                               className="link-button"
-                              style={{ fontSize: '0.8rem', fontFamily: 'var(--font-display)' }}
                               disabled={busy}
                               onClick={() => void viewTeacherAttempt(result)}
                             >
-                              {isExpanded ? 'Hide responses' : 'Inspect responses'}
+                              {isExpanded ? 'Hide responses' : 'View responses'}
                             </button>
                           </div>
                           {isExpanded && teacherAttemptReview?.answers && (

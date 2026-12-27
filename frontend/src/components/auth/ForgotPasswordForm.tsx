@@ -211,7 +211,7 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
                 placeholder="e.g. name@university.edu…"
                 aria-invalid={Boolean(emailError)}
                 aria-describedby={emailError ? 'forgot-email-error' : undefined}
-                style={{ paddingRight: '36px', borderColor: emailError ? 'var(--negative)' : undefined }}
+                style={{ borderColor: emailError ? 'var(--negative)' : undefined }}
                 disabled={isSubmitting}
                 required
               />
@@ -230,11 +230,11 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
             type="submit"
             disabled={isSubmitting || retry.isWaiting}
             className="btn btn-primary"
-            style={{ width: '100%', height: '40px', marginTop: '4px' }}
+            style={{ width: '100%', marginTop: '4px' }}
             aria-busy={isSubmitting}
           >
             {isSubmitting && <Loader2 size={15} className="spinner" aria-hidden="true" />}
-            <span>{submitLabel('Set a new password', 'Checking…')}</span>
+            <span>{submitLabel('Set new password', 'Checking…')}</span>
             {!isSubmitting && !retry.isWaiting && <ArrowRight size={15} aria-hidden="true" />}
           </button>
         </form>
@@ -265,10 +265,10 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
             onClick={() => void handleResendResetCode()}
           >
             {resendCooldown.isWaiting
-              ? `Resend reset code in ${resendCooldown.secondsLeft}s`
+              ? `Resend code in ${resendCooldown.secondsLeft}s`
               : retry.isWaiting
                 ? `Try again in ${retry.secondsLeft}s`
-                : 'Resend reset code'}
+                : 'Resend code'}
           </button>
           <div className="field">
             <label className="field-label" htmlFor="reset-new-password">New password</label>
@@ -339,7 +339,7 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
             type="submit"
             disabled={isSubmitting || retry.isWaiting}
             className="btn btn-primary"
-            style={{ width: '100%', height: '40px' }}
+            style={{ width: '100%' }}
             aria-busy={isSubmitting}
           >
             {isSubmitting && <Loader2 size={15} className="spinner" aria-hidden="true" />}
@@ -358,7 +358,7 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
           <button
             type="button"
             className="btn btn-primary"
-            style={{ width: '100%', height: '40px' }}
+            style={{ width: '100%' }}
             onClick={() => onBackToSignIn(cleanEmail, true)}
           >
             <span>Go to sign in</span>
