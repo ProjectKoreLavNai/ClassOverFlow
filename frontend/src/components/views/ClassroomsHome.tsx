@@ -548,7 +548,7 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode, ca
                             {course.studentsCount === 1 ? '1 student' : `${course.studentsCount} students`}
                           </span>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <span className="num" style={{ color: course.isActive ? 'var(--success, #2f7d32)' : 'var(--muted)' }}>
+                            <span className="num" style={{ color: course.isActive ? 'var(--positive)' : 'var(--muted)' }}>
                               {course.isActive ? 'Active' : 'Archived'}
                             </span>
                             <span className="course-foot-open" aria-hidden="true">
@@ -887,7 +887,7 @@ export const ClassroomsHome: React.FC<Props> = ({ selectedCode, onSelectCode, ca
                           ) : (
                             <span
                               className="num"
-                              style={{ color: course.isActive && !course.isHidden ? 'var(--success, #2f7d32)' : 'var(--muted)' }}
+                              style={{ color: course.isActive && !course.isHidden ? 'var(--positive)' : 'var(--muted)' }}
                             >
                               {!course.isActive ? 'Archived' : course.isHidden ? 'Hidden' : 'Active'}
                             </span>

@@ -21,7 +21,7 @@
   bottom: 0;
   left: 0;
   z-index: -1;
-  background: var(--surface);
+  background: var(--segment-selected);
   opacity: 0;
   pointer-events: none;
   transition: clip-path 0.24s var(--ease-out);
@@ -74,7 +74,7 @@
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: #f6bcb9;
+  background: var(--negative-fill);
   transform: scaleX(0);
   transform-origin: left;
   transition: transform 0.18s var(--ease-out);
@@ -98,7 +98,7 @@
   border: 0;
   border-radius: var(--radius-control);
   background: var(--primary);
-  color: #ffffff;
+  color: var(--on-primary);
   font-family: var(--font-display);
   font-size: 0.8rem;
   line-height: 1.4;
@@ -139,7 +139,7 @@
 }
 
 .progress-button.btn-primary[data-progress] {
-  background: #5c5c5c;
+  background: var(--primary-busy);
 }
 
 .progress-button-fill {
@@ -232,7 +232,7 @@
   position: relative;
   flex: none;
   border-radius: 999px;
-  background: #857c6d;
+  background: var(--switch-off);
   cursor: pointer;
   transition: background-color 0.2s ease;
 }
@@ -255,6 +255,7 @@
 }
 
 .switch:checked::before {
+  background: var(--on-primary);
   translate: 16px 0;
   transform-origin: right;
 }

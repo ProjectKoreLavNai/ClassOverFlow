@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Eye, EyeOff, ArrowRight, ArrowLeft } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import type { AcademicRole, FilterResult } from '../../types/auth';
+import { ThemeToggle } from '../ui/ThemeToggle';
 import { BrandMark } from '../layout/BrandMark';
 import { getPersonTint } from '../../utils/courseTheme';
 import { ForgotPasswordForm } from './ForgotPasswordForm';
@@ -189,16 +190,8 @@ export const AuthPage: React.FC<{ initialMode?: 'signin' | 'register' }> = ({ in
   const waitLabel = `Try again in ${retry.secondsLeft}s`;
 
   return (
-    <main
-      style={{
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '16px',
-        background: 'var(--ground)'
-      }}
-    >
+    <main className="auth-page">
+      <div className="auth-theme"><ThemeToggle /></div>
       <div className="auth-card">
         {/* Left column: the form */}
         <div style={{ padding: '32px', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '20px' }}>

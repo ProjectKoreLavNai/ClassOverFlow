@@ -139,7 +139,7 @@ html:has(.home) {
   min-height: var(--control-height);
   padding: 0 12px;
   border-radius: var(--radius-control);
-  color: #3d3d3d;
+  color: var(--ink-soft);
   font-family: var(--font-display);
   font-size: 0.875rem;
   font-weight: 500;
@@ -270,7 +270,7 @@ button.register-cell:hover {
 /* Red is used for one thing on this page: an absence. */
 .register-cell[aria-pressed='true'],
 .register-cell[data-absent] {
-  border-color: #f0c4c6;
+  border-color: var(--negative-border);
   background: var(--pill-negative-bg);
   color: var(--pill-negative-ink);
 }
@@ -372,7 +372,7 @@ button.register-cell[aria-pressed='true']:hover {
 .topics [data-taught] .topic-check {
   border-color: var(--data);
   background: var(--data);
-  color: #ffffff;
+  color: var(--on-data);
 }
 
 .topic-name {

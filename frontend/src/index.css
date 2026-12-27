@@ -65,7 +65,7 @@
   --color-border-strong: var(--control);
   --color-accent: var(--primary);
   --color-accent-text: var(--text);
-  --color-accent-foreground: #ffffff;
+  --color-accent-foreground: var(--on-primary);
   --color-accent-secondary: var(--negative);
   --color-success: var(--positive);
   --color-info: var(--text);
@@ -73,7 +73,120 @@
   --radius-default: var(--radius-chip);
   --radius-pill: 999px;
 
+  /* Ink that sits on a filled primary or data shape */
+  --on-primary: #ffffff;
+  --on-data: #ffffff;
+  --primary-hover: #2e2e2e;
+  --primary-busy: #5c5c5c;
+
+  /* Shades one component or two need; each has a dark value below */
+  --ink-soft: #3d3d3d;
+  --tab-ink: #4b5563;
+  --todo-ink: #5c4a2e;
+  --placeholder: #6b6b6b;
+  --border-hover: #c9c9c9;
+  --selected-surface: #fafafa;
+  --segment-selected: var(--surface);
+  --neutral-fill: #8a8a8a;
+  --switch-off: #857c6d;
+  --positive-border: #b7e1c1;
+  --negative-border: #f0c4c6;
+  --warning-border: #fde68a;
+  --negative-fill: #f6bcb9;
+  --danger-ink: #a53737;
+  --danger-wash: rgba(165, 55, 55, 0.1);
+  --pill-data-bg: #e3ecf9;     --pill-data-ink: #143f80;
+  --mark-data-bg: #e2ebfa;     --mark-data-ink: #315f9c;
+  --mark-positive-ink: #18763a;
+  --audit-warn-bg: #fef3c7;
+  --audit-info-bg: #e0f2fe;    --audit-info-ink: #075985;
+  --chart-ink: #2b2926;
+  --chart-muted: #7a7267;
+  --selection: #d6e2f5;
+  --focus-ring: rgba(29, 95, 191, 0.18);
+  --overlay: rgba(10, 10, 10, 0.4);
+  --shadow-modal: 0 16px 48px rgba(0, 0, 0, 0.18);
+  --shadow-menu: 0 10px 28px rgba(0, 0, 0, 0.14);
+
+  /* People and course colours are computed in utils/courseTheme.ts; these adapt them */
+  --avatar-bg: #ececec;
+  --avatar-ink: #2a2a2a;
+  --person-saturation: 40%;
+  --person-lightness: 90%;
+  --course-text-lift: 0%;
+  --course-mark-lift: 0%;
+
   color-scheme: light;
+}
+
+/* Dark: the same warm paper with the lights off. Raised things are lighter than what they sit on.
+   Only values change here; no component has a dark rule of its own. */
+:root[data-theme='dark'] {
+  --ground: #151311;
+  --surface: #1f1d1a;
+  --raised: #2a2723;
+  --active: #332f2a;
+  --border: #3a3530;
+  --rule: #2e2a26;
+  --control: #6b6257;
+  --track: #3a3530;
+
+  --text: #f3eee6;
+  --muted: #aba398;
+  --primary: #f0eae0;
+  --data: #7fabea;
+
+  --positive: #82c98c;
+  --negative: #f28b86;
+  --warning: #e3b05f;
+  --pill-positive-bg: #1c3a26; --pill-positive-ink: #b6e8c4;
+  --pill-negative-bg: #472220; --pill-negative-ink: #ffc7c2;
+  --pill-warning-bg: #3d2f14;  --pill-warning-ink: #f2d08c;
+  --pill-neutral-bg: #332f2a;  --pill-neutral-ink: #d8d1c6;
+
+  --color-surface-sunken: #191714;
+
+  --on-primary: #171512;
+  --on-data: #10151d;
+  --primary-hover: #d9d2c6;
+  --primary-busy: #a39b8f;
+
+  --ink-soft: #d0c9be;
+  --tab-ink: #aba398;
+  --todo-ink: #d9c4a0;
+  --placeholder: #948c81;
+  --border-hover: #575047;
+  --selected-surface: #2a2723;
+  --segment-selected: #45403a;
+  --neutral-fill: #948c81;
+  --switch-off: #6b6257;
+  --positive-border: #2f5c3d;
+  --negative-border: #6e3633;
+  --warning-border: #5f4a20;
+  --negative-fill: #6e3633;
+  --danger-ink: #f28b86;
+  --danger-wash: rgba(242, 139, 134, 0.14);
+  --pill-data-bg: #1d304c;     --pill-data-ink: #bdd5f8;
+  --mark-data-bg: #1d304c;     --mark-data-ink: #a5c5f3;
+  --mark-positive-ink: #82c98c;
+  --audit-warn-bg: #3d2f14;
+  --audit-info-bg: #14334a;    --audit-info-ink: #a9d8f5;
+  --chart-ink: #e0d9ce;
+  --chart-muted: #8f8679;
+  --selection: #2f4a72;
+  --focus-ring: rgba(127, 171, 234, 0.3);
+  --overlay: rgba(0, 0, 0, 0.62);
+  --shadow-modal: 0 16px 48px rgba(0, 0, 0, 0.55);
+  --shadow-menu: 0 10px 28px rgba(0, 0, 0, 0.5);
+
+  --avatar-bg: #3a3530;
+  --avatar-ink: #f3eee6;
+  --person-saturation: 24%;
+  --person-lightness: 28%;
+  --course-text-lift: 62%;
+  --course-mark-lift: 40%;
+
+  color-scheme: dark;
 }
 
 *, *::before, *::after {
@@ -126,7 +239,7 @@ input, select, textarea {
 }
 
 ::selection {
-  background: #d6e2f5;
+  background: var(--selection);
 }
 
 .num {
@@ -195,11 +308,11 @@ input, select, textarea {
 
 .btn-primary {
   background: var(--primary);
-  color: #ffffff;
+  color: var(--on-primary);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: #2e2e2e;
+  background: var(--primary-hover);
 }
 
 .btn-secondary {
@@ -224,7 +337,7 @@ input, select, textarea {
 .btn-destructive {
   background: var(--surface);
   color: var(--negative);
-  border-color: #f0c4c6;
+  border-color: var(--negative-border);
 }
 
 .btn-destructive:hover:not(:disabled) {
@@ -483,7 +596,7 @@ input, select, textarea {
   border: none;
   border-radius: var(--radius-control);
   background: transparent;
-  color: #3d3d3d;
+  color: var(--ink-soft);
   font-size: 0.9375rem;
   font-weight: 500;
   text-align: left;
@@ -505,7 +618,7 @@ input, select, textarea {
 
 .nav-item svg {
   flex: none;
-  color: #5f5f5f;
+  color: var(--muted);
 }
 
 .nav-courses {
@@ -636,7 +749,7 @@ input, select, textarea {
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
   background: var(--surface);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14);
+  box-shadow: var(--shadow-menu);
 }
 
 .course-options-menu button {
@@ -720,7 +833,7 @@ input, select, textarea {
 
 .input::placeholder,
 .textarea::placeholder {
-  color: #6b6b6b;
+  color: var(--placeholder);
 }
 
 .input:focus-visible,
@@ -728,7 +841,7 @@ input, select, textarea {
 .textarea:focus-visible {
   outline: none;
   border-color: var(--text);
-  box-shadow: 0 0 0 3px rgba(29, 95, 191, 0.18);
+  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
 .input-wrap {
@@ -810,7 +923,7 @@ input, select, textarea {
   padding: 0 14px;
   background: none;
   border: none;
-  color: #4b5563;
+  color: var(--tab-ink);
   font-size: 1rem;
   font-weight: 600;
   cursor: pointer;
@@ -862,7 +975,7 @@ input, select, textarea {
 }
 
 .segmented button[aria-pressed='true'] {
-  background: var(--surface);
+  background: var(--segment-selected);
   color: var(--text);
 }
 
@@ -981,8 +1094,8 @@ input, select, textarea {
   justify-content: center;
   font-size: 0.78rem;
   font-weight: 700;
-  color: #2a2a2a;
-  background: #ececec;
+  color: var(--avatar-ink);
+  background: var(--avatar-bg);
   font-family: var(--font-display);
 }
 
@@ -1040,7 +1153,7 @@ input, select, textarea {
   top: 0;
   bottom: 0;
   border-radius: 999px;
-  background: #8a8a8a;
+  background: var(--neutral-fill);
 }
 
 .attend-fill.is-short {
@@ -1092,7 +1205,7 @@ input, select, textarea {
   border-radius: 8px;
   background: var(--active);
   border: 1px solid var(--border);
-  color: #5c4a2e;
+  color: var(--todo-ink);
 }
 
 .todo-main {
@@ -1160,7 +1273,7 @@ input, select, textarea {
 }
 
 .course-card:hover {
-  border-color: #c9c9c9;
+  border-color: var(--border-hover);
 }
 
 .course-card:focus-within {
@@ -1228,7 +1341,7 @@ input, select, textarea {
 .course-meta {
   margin-top: 4px;
   font-size: 0.86rem;
-  color: #3d3d3d;
+  color: var(--ink-soft);
   font-family: var(--font-display);
 }
 
@@ -1496,8 +1609,8 @@ input, select, textarea {
   height: 38px;
   place-items: center;
   border-radius: 50%;
-  background: #dcfae5;
-  color: #18763a;
+  background: var(--pill-positive-bg);
+  color: var(--mark-positive-ink);
 }
 
 .assignment-preview-copy,
@@ -1936,8 +2049,8 @@ input, select, textarea {
 }
 
 .pill-data {
-  background: #e3ecf9;
-  color: #143f80;
+  background: var(--pill-data-bg);
+  color: var(--pill-data-ink);
 }
 
 /* Inline notes sit beside the thing they report on */
@@ -2850,8 +2963,8 @@ input, select, textarea {
 }
 
 .calendar-icon-button.is-danger:hover {
-  background: rgba(165, 55, 55, 0.1);
-  color: #a53737;
+  background: var(--danger-wash);
+  color: var(--danger-ink);
 }
 
 .calendar-note-form {
@@ -3124,8 +3237,8 @@ input, select, textarea {
 }
 
 .announcement-preview-mark.is-material {
-  background: #e2ebfa;
-  color: #315f9c;
+  background: var(--mark-data-bg);
+  color: var(--mark-data-ink);
 }
 
 .announcement-preview-byline {
@@ -3212,6 +3325,22 @@ input, select, textarea {
 /* --------------------------------------------------------------------------
    Sign in
    -------------------------------------------------------------------------- */
+.auth-page {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  padding: 64px 16px;         /* the theme toggle fits in the strip above the card */
+  background: var(--ground);
+}
+
+.auth-theme {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+}
+
 .auth-card {
   width: 100%;
   max-width: 980px;
@@ -3258,12 +3387,12 @@ input, select, textarea {
 }
 
 .demo-account:hover {
-  border-color: #c9c9c9;
+  border-color: var(--border-hover);
 }
 
 .demo-account[aria-pressed='true'] {
   border-color: var(--text);
-  background: #fafafa;
+  background: var(--selected-surface);
 }
 
 .form-pair {
@@ -3296,7 +3425,7 @@ input, select, textarea {
 
 .demo-chip[aria-pressed='true'] {
   background: var(--primary);
-  color: #ffffff;
+  color: var(--on-primary);
   border-color: var(--primary);
 }
 
@@ -3352,7 +3481,7 @@ input, select, textarea {
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background: rgba(10, 10, 10, 0.4);
+  background: var(--overlay);
   overscroll-behavior: contain;
 }
 
@@ -3366,7 +3495,7 @@ input, select, textarea {
   padding: 24px;
   background: var(--surface);
   border-radius: 12px;
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--shadow-modal);
 }
 
 .modal-close {
@@ -3804,7 +3933,7 @@ input, select, textarea {
 }
 
 .quiz-option-item.is-correct {
-  border-color: #b7e1c1;
+  border-color: var(--positive-border);
   background: var(--pill-positive-bg);
   color: var(--pill-positive-ink);
   font-weight: 600;
@@ -4059,7 +4188,7 @@ input, select, textarea {
   padding: 0 5px;
   border-radius: 999px;
   background: var(--data);
-  color: #ffffff;
+  color: var(--on-data);
   font-family: var(--font-display);
   font-size: 0.75rem;
   font-weight: 700;
@@ -4594,7 +4723,7 @@ input, select, textarea {
   padding: 9px 11px;
   border-radius: var(--radius-control);
   background: var(--pill-warning-bg);
-  border: 1px solid #fde68a;
+  border: 1px solid var(--warning-border);
   color: var(--pill-warning-ink);
   font-family: var(--font-display);
   font-size: 0.78rem;
@@ -4669,7 +4798,7 @@ input, select, textarea {
 
 .admin-filter-toggle.is-active {
   background: var(--pill-negative-bg);
-  border-color: #f0c4c6;
+  border-color: var(--negative-border);
   color: var(--pill-negative-ink);
 }
 
@@ -4745,13 +4874,13 @@ input, select, textarea {
 }
 
 .audit-pill-warn {
-  background: #fef3c7;
-  color: #92400e;
+  background: var(--audit-warn-bg);
+  color: var(--pill-warning-ink);
 }
 
 .audit-pill-info {
-  background: #e0f2fe;
-  color: #075985;
+  background: var(--audit-info-bg);
+  color: var(--audit-info-ink);
 }
 
 .audit-pill-neutral {
@@ -4919,7 +5048,7 @@ input, select, textarea {
   font-family: var(--font-display);
   font-size: 0.84rem;
   font-weight: 600;
-  color: #3d3d3d;
+  color: var(--ink-soft);
   cursor: pointer;
   transition: background-color 0.12s ease, color 0.12s ease;
 }
@@ -4938,7 +5067,7 @@ input, select, textarea {
 
 .nav-group-toggle-main svg {
   flex: none;
-  color: #5f5f5f;
+  color: var(--muted);
 }
 
 .nav-empty-note {

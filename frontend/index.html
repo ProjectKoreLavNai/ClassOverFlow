@@ -6,6 +6,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>ClassOverflow</title>
     <meta name="theme-color" content="#ffffff" />
+    <script>
+      // Before the first paint, so a dark page never flashes white. src/utils/theme.ts takes over from here.
+      (function () {
+        var choice = null;
+        try { choice = localStorage.getItem('classoverflow_theme'); } catch (e) { /* storage blocked */ }
+        var dark = choice === 'dark' || (choice !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        if (dark) document.querySelector('meta[name="theme-color"]').content = '#1f1d1a';
+      })();
+    </script>
     <meta name="description" content="Centralized classroom management platform with AI-assisted syllabus tracking, lecture planning, and multi-channel notifications." />
 
     <link rel="preconnect" href="https://fonts.googleapis.com" />

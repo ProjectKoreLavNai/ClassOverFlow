@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { Check } from 'lucide-react';
 import { BrandMark } from '../layout/BrandMark';
 import { DEFAULT_MARKS_DISTRIBUTION } from '../../utils/marksDistribution';
+import { ThemeToggle } from '../ui/ThemeToggle';
 import { AttendanceCheck } from './AttendanceCheck';
 import { useReveal } from './useReveal';
 import benches from '../../assets/home/benches.webp';
@@ -96,6 +97,7 @@ export const HomePage: React.FC = () => {
           ))}
         </nav>
         <div className="home-account">
+          <ThemeToggle />
           <a className="btn btn-ghost btn-sm" href="#signin">Sign in</a>
           <a className="btn btn-primary btn-sm home-top-register" href="#register">Create account</a>
         </div>

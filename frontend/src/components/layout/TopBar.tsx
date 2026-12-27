@@ -3,6 +3,7 @@ import { BarChart3, LogOut, Menu, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import api, { type BackendPoll } from '../../services/api';
 import { BrandMark } from './BrandMark';
+import { ThemeToggle } from '../ui/ThemeToggle';
 import { getPersonTint } from '../../utils/courseTheme';
 
 const ProfileModal = lazy(() => import('../profile/ProfileModal').then((m) => ({ default: m.ProfileModal })));
@@ -98,6 +99,7 @@ export const TopBar: React.FC<Props> = React.memo(({ onNavigateHome, onOpenPoll,
               <span className="poll-badge num">{unvotedPollsCount}</span>
             </button>
           )}
+          <ThemeToggle />
           <button
             type="button"
             className="account-button"

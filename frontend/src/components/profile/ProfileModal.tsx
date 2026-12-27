@@ -121,7 +121,7 @@ export const ProfileModal: React.FC<Props> = ({ isOpen, onClose }) => {
       style={{
         position: 'fixed',
         inset: 0,
-        backgroundColor: 'rgba(10, 10, 10, 0.4)',
+        backgroundColor: 'var(--overlay)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -142,7 +142,7 @@ export const ProfileModal: React.FC<Props> = ({ isOpen, onClose }) => {
           position: 'relative',
           backgroundColor: 'var(--color-background)',
           borderRadius: '14px',
-          boxShadow: '0 16px 48px rgba(0, 0, 0, 0.18)'
+          boxShadow: 'var(--shadow-modal)'
         }}
         onClick={(e) => e.stopPropagation()}
       >
