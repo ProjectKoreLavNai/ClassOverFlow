@@ -40,6 +40,7 @@ import { GlideGroup } from '../ui/GlideGroup';
 import { OptionsMenu } from '../ui/OptionsMenu';
 import { SkeletonHandoff } from '../ui/SkeletonHandoff';
 import { ProgressButton } from '../ui/ProgressButton';
+import { ATTENDANCE_MINIMUM } from '../../utils/attendance';
 
 // Lazy-load heavy tabs and modals so opening a course only evaluates the active Stream tab.
 const ClassworkTab = lazy(() => import('./ClassworkTab').then((m) => ({ default: m.ClassworkTab })));
@@ -86,7 +87,6 @@ const COURSE_TABS: Array<{ id: CourseTab; label: string }> = [
   { id: 'people', label: 'People' },
 ];
 
-const ATTENDANCE_MINIMUM = 75;
 const ANNOUNCEMENTS_PAGE_SIZE = 10;
 const STUDENTS_PAGE_SIZE = 25;
 const pct1 = (value: number) => `${value.toFixed(1)}%`;

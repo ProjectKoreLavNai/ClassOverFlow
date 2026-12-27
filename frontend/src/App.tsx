@@ -4,12 +4,14 @@ import { TopBar } from './components/layout/TopBar';
 import { Sidebar } from './components/layout/Sidebar';
 import { PageSkeleton } from './components/ui/Skeleton';
 import type { CalendarEvent, CourseworkTarget } from './services/api';
+import { usePublicPage } from './utils/usePublicPage';
 import {
   DEFAULT_ADMIN_ACCOUNT_FILTER,
   type AdminAccountFilter,
 } from './components/admin/adminMetrics';
 
 // Lazy-load views and modals so each role downloads only the code it actually visits.
+const HomePage = lazy(() => import('./components/home/HomePage').then((m) => ({ default: m.HomePage })));
 const AuthPage = lazy(() => import('./components/auth/AuthPage').then((m) => ({ default: m.AuthPage })));
 const ForbiddenModal = lazy(() => import('./components/security/ForbiddenModal').then((m) => ({ default: m.ForbiddenModal })));
 const ClassroomsHome = lazy(() => import('./components/views/ClassroomsHome').then((m) => ({ default: m.ClassroomsHome })));
@@ -23,6 +25,7 @@ const AIStudioView = lazy(() => import('./components/views/AIStudioView').then((
 
 const MainApplication: React.FC = () => {
   const { session, securityViolation, clearViolation } = useAuth();
+  const publicPage = usePublicPage(session !== null);
   const [activeTab, setActiveTab] = useState<string>('classrooms');
   const [isNavOpen, setIsNavOpen] = useState(false);
   const [openCourseCode, setOpenCourseCode] = useState<string | null>(null);
@@ -85,11 +88,18 @@ const MainApplication: React.FC = () => {
     setIsNavOpen((open) => !open);
   }, []);
 
-  // If user is unauthenticated, show the Split-Card Auth Page
+  // Signed out: the home page first, then the Split-Card Auth Page
   if (!session) {
+    if (publicPage === 'home') {
+      return (
+        <Suspense fallback={null}>
+          <HomePage />
+        </Suspense>
+      );
+    }
     return (
       <Suspense fallback={<PageSkeleton title="sign in" />}>
-        <AuthPage />
+        <AuthPage key={publicPage} initialMode={publicPage} />
       </Suspense>
     );
   }

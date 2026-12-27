@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Eye, EyeOff, ArrowRight, ArrowLeft } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import type { AcademicRole, FilterResult } from '../../types/auth';
@@ -22,7 +22,7 @@ const RECOVERY_FEATURES = [
   ['Department helpdesk', 'In emergency lockouts, CRs and faculty staff can verify your identity.'],
 ];
 
-export const AuthPage: React.FC = () => {
+export const AuthPage: React.FC<{ initialMode?: 'signin' | 'register' }> = ({ initialMode = 'signin' }) => {
   const {
     login,
     register,
@@ -30,7 +30,13 @@ export const AuthPage: React.FC = () => {
     verifyRegistrationEmail,
     switchPersona,
   } = useAuth();
-  const [mode, setMode] = useState<'signin' | 'register' | 'forgot' | 'verify'>('signin');
+  const [mode, setMode] = useState<'signin' | 'register' | 'forgot' | 'verify'>(initialMode);
+
+  // Arriving from a link far down the home page keeps its scroll position otherwise.
+  // Braces matter: scrollTo returns a promise in newer browsers, which is not an effect cleanup.
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, []);
 
   // Sign In State. Development builds start on the demo teacher; production starts empty.
   const firstDemo = DEMO_ACCOUNTS[0];
@@ -198,10 +204,10 @@ export const AuthPage: React.FC = () => {
         <div style={{ padding: '32px', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '20px' }}>
 
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontFamily: 'var(--font-heading)', fontSize: '1.2rem', fontWeight: 700 }}>
+            <a href="#home" className="auth-brand" aria-label="ClassOverflow home">
               <BrandMark />
               <span translate="no">ClassOverflow</span>
-            </div>
+            </a>
 
             {mode === 'forgot' || mode === 'verify' ? (
               <button

@@ -3223,6 +3223,18 @@ input, select, textarea {
   overflow: hidden;
 }
 
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--control-height);
+  color: var(--text);
+  font-family: var(--font-heading);
+  font-size: 1.2rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
 .auth-aside {
   display: flex;
   flex-direction: column;
