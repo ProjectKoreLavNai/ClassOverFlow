@@ -862,10 +862,10 @@ export const CourseDetailView: React.FC<Props> = ({
                 <button
                   onClick={() => void handleCopyCode()}
                   className="btn btn-secondary btn-sm"
-                  aria-label={course.cohortCode ? `Copy code ${course.cohortCode}` : 'Copy code'}
+                  aria-label={course.cohortCode ? `Copy class code ${course.cohortCode}` : 'Copy class code'}
                 >
                   {copiedCode ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-                  <span>Copy code</span>
+                  <span>Class code</span>
                   {course.cohortCode && <span className="course-code-token num" translate="no">{course.cohortCode}</span>}
                 </button>
                 {classCodeFeedback && (
