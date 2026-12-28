@@ -96,7 +96,7 @@ export const CourseEmailDomainSettings: React.FC<Props> = ({ courseId }) => {
             />
           </label>
           <button type="submit" className="btn btn-secondary btn-sm" disabled={isSaving}>
-            {isSaving ? 'Saving…' : 'Save enrollment restriction'}
+            {isSaving ? 'Saving…' : 'Save restriction'}
           </button>
         </form>
       )}

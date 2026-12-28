@@ -170,7 +170,6 @@ export const MarksDistributionModal: React.FC<Props> = ({
               className="btn btn-ghost btn-sm"
               onClick={handleResetDefault}
               title="Reset to default distribution"
-              style={{ fontSize: '0.78rem', height: '28px', padding: '0 8px', whiteSpace: 'nowrap' }}
             >
               <RotateCcw size={13} aria-hidden="true" />
               <span>Reset</span>
@@ -193,7 +192,7 @@ export const MarksDistributionModal: React.FC<Props> = ({
                 key={index}
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: '1fr 100px 36px',
+                  gridTemplateColumns: 'minmax(0, 1fr) 100px 44px',
                   gap: '8px',
                   alignItems: 'center',
                   background: 'var(--surface)',
@@ -247,13 +246,10 @@ export const MarksDistributionModal: React.FC<Props> = ({
                     className="btn btn-ghost btn-sm btn-icon"
                     onClick={() => handleRemoveItem(index)}
                     title="Remove assessment"
-                    style={{
-                      color: 'var(--negative)',
-                      width: '32px',
-                      height: '32px',
-                    }}
+                    aria-label={`Remove ${item.name || 'assessment'}`}
+                    style={{ color: 'var(--negative)' }}
                   >
-                    <Trash2 size={15} />
+                    <Trash2 size={15} aria-hidden="true" />
                   </button>
                 </div>
               </div>

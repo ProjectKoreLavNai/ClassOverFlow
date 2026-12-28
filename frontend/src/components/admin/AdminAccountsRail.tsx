@@ -15,8 +15,8 @@ const ROLE_META: Array<{
   color: string;
 }> = [
   { key: 'student', label: 'Students', color: 'var(--data)' },
-  { key: 'teacher', label: 'Teachers', color: '#2b2926' },
-  { key: 'admin', label: 'Administrators', color: '#7a7267' },
+  { key: 'teacher', label: 'Teachers', color: 'var(--chart-ink)' },
+  { key: 'admin', label: 'Administrators', color: 'var(--chart-muted)' },
 ];
 
 const ROLE_SHORT: Record<string, string> = {

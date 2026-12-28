@@ -325,7 +325,7 @@ export const CRDeskView: React.FC = () => {
                   disabled={loadingCourses || !selectedCourseId || !broadcastMsg.trim()}
                 >
                   <Send size={15} aria-hidden="true" />
-                  <span>Post to Stream &amp; Broadcast</span>
+                  <span>Post notice</span>
                 </ProgressButton>
               </div>
 
@@ -364,14 +364,14 @@ export const CRDeskView: React.FC = () => {
             {!isPollComposerOpen && courses.length > 0 && (
               <button
                 type="button"
-                className="btn btn-primary btn-sm"
+                className="btn btn-secondary btn-sm"
                 onClick={() => {
                   setIsPollComposerOpen(true);
                   setPollFeedback(null);
                 }}
               >
                 <Plus size={14} aria-hidden="true" />
-                <span>New poll</span>
+                <span>Create poll</span>
               </button>
             )}
           </div>
@@ -469,7 +469,7 @@ export const CRDeskView: React.FC = () => {
                     disabled={isCreatingPoll}
                     onClick={() => setPollOptions((current) => [...current, ''])}
                   >
-                    + Add option
+                    Add option
                   </button>
                 )}
               </div>
@@ -499,7 +499,7 @@ export const CRDeskView: React.FC = () => {
                 </button>
                 <button type="submit" className="btn btn-primary btn-sm" disabled={isCreatingPoll}>
                   <Send size={13} aria-hidden="true" />
-                  <span>{isCreatingPoll ? 'Publishing…' : 'Publish to Course Stream'}</span>
+                  <span>{isCreatingPoll ? 'Publishing…' : 'Publish poll'}</span>
                 </button>
               </div>
             </form>

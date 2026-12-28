@@ -113,10 +113,10 @@ export const AIStudioView: React.FC = () => {
                 className="btn btn-primary"
                 disabled={isGeneratingPlan}
                 onClick={handleGeneratePlan}
-                style={{ width: '100%', padding: '0.65rem' }}
+                style={{ width: '100%' }}
               >
                 <Sparkles size={16} />
-                <span>{isGeneratingPlan ? 'Synthesizing with Gemini AI...' : 'Generate Draft Lecture Plan'}</span>
+                <span>{isGeneratingPlan ? 'Drafting plan…' : 'Draft plan'}</span>
               </button>
 
               {generatedDraft && (
@@ -182,10 +182,10 @@ export const AIStudioView: React.FC = () => {
               className="btn btn-primary"
               disabled={isGeneratingSummary}
               onClick={handleGenerateSummary}
-              style={{ width: '100%', padding: '0.65rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.45rem' }}
+              style={{ width: '100%' }}
             >
               <BookOpen size={16} />
-              <span>{isGeneratingSummary ? 'Synthesizing Lecture Summary...' : 'Generate High-Yield Summary'}</span>
+              <span>{isGeneratingSummary ? 'Generating summary…' : 'Generate summary'}</span>
             </button>
           </div>
 
@@ -199,10 +199,9 @@ export const AIStudioView: React.FC = () => {
                   <button
                     onClick={handleCopySummary}
                     className="btn btn-ghost btn-sm"
-                    style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}
                   >
                     {copiedSummary ? <CheckCircle2 size={14} color="var(--color-success)" /> : <Copy size={14} />}
-                    <span>{copiedSummary ? 'Copied to Clipboard' : 'Copy Notes'}</span>
+                    <span>{copiedSummary ? 'Copied' : 'Copy notes'}</span>
                   </button>
                 </div>
 

@@ -52,7 +52,7 @@ export const AdminCoursesView: React.FC<Props> = ({ onNavigateAccounts }) => {
       setCourses((current) => current.filter((entry) => entry.course_id !== course.course_id));
       emitAdminDataChanged();
     } catch (error) {
-      setCourseError(error instanceof Error ? error.message : 'Unable to decommission course');
+      setCourseError(error instanceof Error ? error.message : 'Unable to delete course');
     }
   };
 
@@ -119,7 +119,7 @@ export const AdminCoursesView: React.FC<Props> = ({ onNavigateAccounts }) => {
 
             <span className="panel-note num">
               {filtered.length === courses.length
-                ? `${courses.length} courses · Admin decommission authority`
+                ? `${courses.length} courses`
                 : `${filtered.length} of ${courses.length} courses`}
             </span>
           </div>
@@ -203,12 +203,12 @@ export const AdminCoursesView: React.FC<Props> = ({ onNavigateAccounts }) => {
                         <td style={{ textAlign: 'right' }}>
                           <HoldButton
                             className="btn btn-destructive btn-sm"
-                            action={`decommission ${course.course_code}`}
+                            action={`delete ${course.course_code}`}
                             consequence="The course is removed permanently."
                             onConfirm={() => void decommissionCourse(course)}
                           >
                             <Trash2 size={14} aria-hidden="true" />
-                            <span>Decommission</span>
+                            <span>Delete</span>
                           </HoldButton>
                         </td>
                       </tr>

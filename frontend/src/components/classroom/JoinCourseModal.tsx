@@ -103,7 +103,7 @@ export const JoinCourseModal: React.FC<Props> = ({ isOpen, onClose, onJoined, in
       style={{
         position: 'fixed',
         inset: 0,
-        backgroundColor: 'rgba(10, 10, 10, 0.4)',
+        backgroundColor: 'var(--overlay)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -117,11 +117,11 @@ export const JoinCourseModal: React.FC<Props> = ({ isOpen, onClose, onJoined, in
         style={{
           width: '100%',
           maxWidth: '520px',
-          backgroundColor: '#FFFDF9',
+          backgroundColor: 'var(--surface)',
           borderRadius: '16px',
           padding: '2.25rem',
           position: 'relative',
-          boxShadow: '0 16px 48px rgba(0, 0, 0, 0.18)',
+          boxShadow: 'var(--shadow-modal)',
           border: '1px solid var(--color-border-strong)'
         }}
         onClick={(e) => e.stopPropagation()}
@@ -129,17 +129,8 @@ export const JoinCourseModal: React.FC<Props> = ({ isOpen, onClose, onJoined, in
         {/* Close Button */}
         <button
           onClick={onClose}
-          style={{
-            position: 'absolute',
-            top: '1.25rem',
-            right: '1.25rem',
-            background: 'none',
-            border: 'none',
-            cursor: 'pointer',
-            color: 'var(--color-muted-foreground)',
-            padding: '0.4rem',
-            borderRadius: '6px'
-          }}
+          type="button"
+          className="btn btn-ghost btn-icon modal-close"
           aria-label="Close dialog"
           title="Close dialog"
         >
@@ -202,22 +193,22 @@ export const JoinCourseModal: React.FC<Props> = ({ isOpen, onClose, onJoined, in
               fontSize: '0.88rem',
               backgroundColor:
                 feedback.type === 'success'
-                  ? 'rgba(74, 93, 79, 0.12)'
+                  ? 'var(--pill-positive-bg)'
                   : feedback.type === 'info'
-                  ? 'rgba(197, 160, 89, 0.15)'
+                  ? 'var(--pill-warning-bg)'
                   : 'var(--pill-negative-bg)',
               color:
                 feedback.type === 'success'
-                  ? 'var(--color-success)'
+                  ? 'var(--pill-positive-ink)'
                   : feedback.type === 'info'
-                  ? '#7B5E28'
+                  ? 'var(--pill-warning-ink)'
                   : 'var(--color-accent-secondary)',
               border: `1px solid ${
                 feedback.type === 'success'
-                  ? 'rgba(74, 93, 79, 0.3)'
+                  ? 'var(--positive-border)'
                   : feedback.type === 'info'
-                  ? 'rgba(197, 160, 89, 0.4)'
-                  : '#f0c4c6'
+                  ? 'var(--warning-border)'
+                  : 'var(--negative-border)'
               }`
             }}
           >
@@ -257,7 +248,7 @@ export const JoinCourseModal: React.FC<Props> = ({ isOpen, onClose, onJoined, in
                   padding: '0.75rem 1rem',
                   borderRadius: '8px',
                   border: '1.5px solid var(--color-border-strong)',
-                  backgroundColor: '#FFFFFF',
+                  backgroundColor: 'var(--surface)',
                   fontFamily: 'monospace',
                   fontSize: '1.05rem',
                   fontWeight: 600,
@@ -268,7 +259,7 @@ export const JoinCourseModal: React.FC<Props> = ({ isOpen, onClose, onJoined, in
                 }}
                 onFocus={(e) => {
                   e.target.style.borderColor = 'var(--color-accent)';
-                  e.target.style.boxShadow = '0 0 0 3px rgba(29, 95, 191, 0.18)';
+                  e.target.style.boxShadow = '0 0 0 3px var(--focus-ring)';
                 }}
                 onBlur={(e) => {
                   e.target.style.borderColor = 'var(--color-border-strong)';
@@ -286,9 +277,9 @@ export const JoinCourseModal: React.FC<Props> = ({ isOpen, onClose, onJoined, in
                     alignItems: 'center',
                     gap: '0.3rem',
                     fontSize: '0.76rem',
-                    color: 'var(--color-success)',
+                    color: 'var(--pill-positive-ink)',
                     fontWeight: 700,
-                    backgroundColor: 'rgba(74, 93, 79, 0.12)',
+                    backgroundColor: 'var(--pill-positive-bg)',
                     padding: '0.2rem 0.5rem',
                     borderRadius: '4px'
                   }}
@@ -362,7 +353,7 @@ export const JoinCourseModal: React.FC<Props> = ({ isOpen, onClose, onJoined, in
                     fontWeight: 600,
                     padding: '0.2rem 0.5rem',
                     borderRadius: '4px',
-                    backgroundColor: 'rgba(122, 137, 115, 0.15)'
+                    backgroundColor: 'var(--pill-neutral-bg)'
                   }}
                 >
                   <UserCheck size={13} /> Enrolled
@@ -393,12 +384,13 @@ export const JoinCourseModal: React.FC<Props> = ({ isOpen, onClose, onJoined, in
                   onClick={() => setInvitationId(sample.code)}
                   style={{
                     background: invitationId === sample.code ? 'var(--color-accent-text)' : 'var(--color-surface-sunken)',
-                    color: invitationId === sample.code ? '#FFFFFF' : 'var(--color-foreground)',
+                    color: invitationId === sample.code ? 'var(--color-background)' : 'var(--color-foreground)',
                     border: '1px solid var(--color-border)',
                     borderRadius: '6px',
-                    padding: '0.3rem 0.6rem',
-                    fontSize: '0.78rem',
-                    fontFamily: 'monospace',
+                    minHeight: 'var(--control-height)',
+                    padding: '0 0.9rem',
+                    fontSize: '0.875rem',
+                    fontFamily: 'var(--font-display)',
                     fontWeight: 600,
                     cursor: 'pointer',
                     transition: 'background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease'
@@ -417,7 +409,6 @@ export const JoinCourseModal: React.FC<Props> = ({ isOpen, onClose, onJoined, in
               type="button"
               className="btn btn-secondary"
               onClick={onClose}
-              style={{ padding: '0.65rem 1.25rem' }}
             >
               Cancel
             </button>
@@ -426,7 +417,6 @@ export const JoinCourseModal: React.FC<Props> = ({ isOpen, onClose, onJoined, in
               className="btn btn-primary"
               disabled={isJoining || retry.isWaiting}
               style={{
-                padding: '0.65rem 1.4rem',
                 display: 'flex',
                 alignItems: 'center',
                 gap: '0.45rem'

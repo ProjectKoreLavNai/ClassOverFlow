@@ -172,7 +172,7 @@ export const PollCard: React.FC<Props> = ({
                 onClick={() => onSendResultsToTeacher(poll)}
               >
                 <Send size={12} aria-hidden="true" />
-                <span>Send results to teacher</span>
+                <span>Send results</span>
               </button>
             )}
           </div>

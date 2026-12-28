@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Eye, EyeOff, ArrowRight, ArrowLeft } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import type { AcademicRole, FilterResult } from '../../types/auth';
+import { ThemeToggle } from '../ui/ThemeToggle';
 import { BrandMark } from '../layout/BrandMark';
 import { getPersonTint } from '../../utils/courseTheme';
 import { ForgotPasswordForm } from './ForgotPasswordForm';
@@ -22,7 +23,7 @@ const RECOVERY_FEATURES = [
   ['Department helpdesk', 'In emergency lockouts, CRs and faculty staff can verify your identity.'],
 ];
 
-export const AuthPage: React.FC = () => {
+export const AuthPage: React.FC<{ initialMode?: 'signin' | 'register' }> = ({ initialMode = 'signin' }) => {
   const {
     login,
     register,
@@ -30,7 +31,13 @@ export const AuthPage: React.FC = () => {
     verifyRegistrationEmail,
     switchPersona,
   } = useAuth();
-  const [mode, setMode] = useState<'signin' | 'register' | 'forgot' | 'verify'>('signin');
+  const [mode, setMode] = useState<'signin' | 'register' | 'forgot' | 'verify'>(initialMode);
+
+  // Arriving from a link far down the home page keeps its scroll position otherwise.
+  // Braces matter: scrollTo returns a promise in newer browsers, which is not an effect cleanup.
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, []);
 
   // Sign In State. Development builds start on the demo teacher; production starts empty.
   const firstDemo = DEMO_ACCOUNTS[0];
@@ -183,25 +190,17 @@ export const AuthPage: React.FC = () => {
   const waitLabel = `Try again in ${retry.secondsLeft}s`;
 
   return (
-    <main
-      style={{
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '16px',
-        background: 'var(--ground)'
-      }}
-    >
+    <main className="auth-page">
+      <div className="auth-theme"><ThemeToggle /></div>
       <div className="auth-card">
         {/* Left column: the form */}
         <div style={{ padding: '32px', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '20px' }}>
 
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontFamily: 'var(--font-heading)', fontSize: '1.2rem', fontWeight: 700 }}>
+            <a href="#home" className="auth-brand" aria-label="ClassOverflow home">
               <BrandMark />
               <span translate="no">ClassOverflow</span>
-            </div>
+            </a>
 
             {mode === 'forgot' || mode === 'verify' ? (
               <button
@@ -273,12 +272,12 @@ export const AuthPage: React.FC = () => {
                   required
                 />
               </label>
-              <button type="submit" disabled={isSubmitting || retry.isWaiting} className="btn btn-primary" style={{ width: '100%', height: '40px' }}>
+              <button type="submit" disabled={isSubmitting || retry.isWaiting} className="btn btn-primary" style={{ width: '100%' }}>
                 <span>{retry.isWaiting ? waitLabel : isSubmitting ? 'Verifying…' : 'Verify email'}</span>
                 {!isSubmitting && !retry.isWaiting && <ArrowRight size={15} aria-hidden="true" />}
               </button>
               <button type="button" className="link-button" disabled={isSubmitting || retry.isWaiting} onClick={() => void handleResendVerification()}>
-                Resend verification code
+                Resend code
               </button>
             </form>
           ) : (
@@ -384,7 +383,6 @@ export const AuthPage: React.FC = () => {
                     <button
                       type="button"
                       className="link-button"
-                      style={{ fontFamily: 'var(--font-display)', fontSize: '0.78rem' }}
                       onClick={() => {
                         const email = signInEmail.trim().toLowerCase();
                         if (!email) {
@@ -402,7 +400,6 @@ export const AuthPage: React.FC = () => {
                     <button
                       type="button"
                       className="link-button"
-                      style={{ fontFamily: 'var(--font-display)', fontSize: '0.78rem' }}
                       onClick={() => {
                         setFeedback(null);
                         setMode('forgot');
@@ -412,7 +409,7 @@ export const AuthPage: React.FC = () => {
                     </button>
                   </div>
 
-                  <button type="submit" disabled={isSubmitting || retry.isWaiting} className="btn btn-primary" style={{ width: '100%', height: '40px' }}>
+                  <button type="submit" disabled={isSubmitting || retry.isWaiting} className="btn btn-primary" style={{ width: '100%' }}>
                     <span>{retry.isWaiting ? waitLabel : isSubmitting ? 'Signing in…' : 'Sign in'}</span>
                     {!isSubmitting && !retry.isWaiting && <ArrowRight size={15} aria-hidden="true" />}
                   </button>
@@ -487,7 +484,7 @@ export const AuthPage: React.FC = () => {
                     At least 8 characters, with upper-case, lower-case and a number
                   </p>
 
-                  <button type="submit" disabled={isSubmitting || retry.isWaiting} className="btn btn-primary" style={{ width: '100%', height: '40px' }}>
+                  <button type="submit" disabled={isSubmitting || retry.isWaiting} className="btn btn-primary" style={{ width: '100%' }}>
                     <span>{retry.isWaiting ? waitLabel : isSubmitting ? 'Creating account…' : 'Create account'}</span>
                     {!isSubmitting && !retry.isWaiting && <ArrowRight size={15} aria-hidden="true" />}
                   </button>
@@ -507,7 +504,7 @@ export const AuthPage: React.FC = () => {
             <dl style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               {(mode === 'forgot' ? RECOVERY_FEATURES : FEATURES).map(([term, desc]) => (
                 <div key={term}>
-                  <dt style={{ fontWeight: 500 }}>{term}</dt>
+                  <dt style={{ fontWeight: 700 }}>{term}</dt>
                   <dd className="muted" style={{ fontSize: '0.84rem', marginTop: '2px' }}>{desc}</dd>
                 </div>
               ))}

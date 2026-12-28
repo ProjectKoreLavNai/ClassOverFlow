@@ -151,7 +151,7 @@ export const FilePreview: React.FC<FilePreviewProps> = ({
         <div className="modal-actions">
           <button
             type="button"
-            className="btn btn-secondary"
+            className="btn btn-primary"
             onClick={() => {
               if (blob) saveDownload(blob, fileName);
               else onDownload?.();
@@ -159,7 +159,7 @@ export const FilePreview: React.FC<FilePreviewProps> = ({
           >
             <Download size={15} aria-hidden="true" /> Download
           </button>
-          <button type="button" className="btn btn-primary" onClick={onClose}>Close</button>
+          <button type="button" className="btn btn-secondary" onClick={onClose}>Close</button>
         </div>
         {resizeHandles.map(({ direction, label }) => (
           <button
