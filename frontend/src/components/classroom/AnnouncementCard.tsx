@@ -62,6 +62,7 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
   const [editingCommentText, setEditingCommentText] = useState('');
   const [commentActionError, setCommentActionError] = useState<Record<number, string>>({});
   const [deletingCommentId, setDeletingCommentId] = useState<number | null>(null);
+  const [pendingDeleteCommentId, setPendingDeleteCommentId] = useState<number | null>(null);
   const [showAllComments, setShowAllComments] = useState(false);
   const [preview, setPreview] = useState<{
     fileName: string;
@@ -596,7 +597,7 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
                         <button
                           type="button"
                           className="btn btn-ghost btn-sm"
-                          onClick={() => void handleDeleteComment(comment.comment_id)}
+                          onClick={() => setPendingDeleteCommentId(comment.comment_id)}
                           disabled={deletingCommentId === comment.comment_id}
                           aria-label={isCourseTeacher && !isOwnComment(comment)
                             ? `Delete ${comment.author_name}'s comment`
@@ -644,6 +645,52 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
         )}
       </section>
             </article>
+          </section>
+        </div>
+      )}
+      {pendingDeleteCommentId !== null && (
+        <div
+          className="modal-overlay"
+          onClick={() => setPendingDeleteCommentId(null)}
+        >
+          <section
+            className="modal"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="delete-comment-title"
+            aria-describedby="delete-comment-description"
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') setPendingDeleteCommentId(null);
+            }}
+            style={{ maxWidth: '440px' }}
+          >
+            <h2 id="delete-comment-title" className="modal-title">
+              Delete comment?
+            </h2>
+            <p id="delete-comment-description" className="modal-desc">
+              Are you sure you want to delete this comment? This action cannot be undone.
+            </p>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setPendingDeleteCommentId(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-destructive"
+                onClick={() => {
+                  const commentId = pendingDeleteCommentId;
+                  setPendingDeleteCommentId(null);
+                  void handleDeleteComment(commentId);
+                }}
+              >
+                Delete
+              </button>
+            </div>
           </section>
         </div>
       )}
