@@ -93,7 +93,7 @@ CREATE TABLE announcements (
     announcement_id SERIAL PRIMARY KEY,
     course_id INT NOT NULL REFERENCES courses(course_id) ON DELETE CASCADE,
     posted_by INT NOT NULL REFERENCES teachers(teacher_id) ON DELETE CASCADE,
-    title VARCHAR(200) NOT NULL,
+    title VARCHAR(200),
     content TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

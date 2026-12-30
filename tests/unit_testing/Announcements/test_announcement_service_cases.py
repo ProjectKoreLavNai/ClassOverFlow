@@ -1,5 +1,6 @@
 #run: PYTHONPATH=. venv/bin/pytest -q tests/unit_testing/Announcements/test_announcement_service_cases.py
 import asyncio
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
@@ -113,10 +114,12 @@ def announcement(announcement_id=1, course_id=1, **values):
 def test_a01_announcement_create_and_update_payload_validation():
     assert AnnouncementCreate(title="Valid title", content="Valid content").title == "Valid title"
     assert len(AnnouncementCreate(title="x" * 200, content="Content").title) == 200
+    assert AnnouncementCreate(content="Valid content").title is None
+    assert AnnouncementCreate(title="", content="Valid content").title is None
+    assert AnnouncementCreate(title="   ", content="Valid content").title is None
 
     for payload in (
         {},
-        {"title": "", "content": "Content"},
         {"title": "x" * 201, "content": "Content"},
         {"title": "Title", "content": ""},
         {"title": "Title", "content": "Content", "unexpected": True},
@@ -127,7 +130,8 @@ def test_a01_announcement_create_and_update_payload_validation():
     assert AnnouncementUpdate(title="Updated title").model_dump(exclude_unset=True) == {
         "title": "Updated title"
     }
-    for payload in ({"title": None}, {"content": None}, {"unexpected": True}):
+    assert AnnouncementUpdate(title=None).model_dump(exclude_unset=True) == {"title": None}
+    for payload in ({"content": None}, {"unexpected": True}):
         with pytest.raises(ValidationError):
             AnnouncementUpdate(**payload)
 
@@ -350,3 +354,60 @@ def test_a11_delete_requires_course_owner_and_handles_missing_announcement():
             asyncio.run(AnnouncementService.delete_announcement(1, denied_user))
         assert denied_error.value.status_code == 403
     assert 1 in InMemoryStore.announcements
+
+
+def test_a12_create_retrieve_edit_and_delete_announcement_without_title():
+    created = asyncio.run(
+        AnnouncementService.create_announcement(
+            1,
+            AnnouncementCreate(content="Title-less announcement"),
+            user("teacher@example.edu"),
+        )
+    )
+    announcement_id = created["announcement_id"]
+    assert created["title"] is None
+
+    retrieved = asyncio.run(
+        AnnouncementService.get_announcement(
+            announcement_id,
+            user("student@example.edu"),
+        )
+    )
+    assert retrieved["title"] is None
+    assert retrieved["content"] == "Title-less announcement"
+
+    updated = asyncio.run(
+        AnnouncementService.update_announcement(
+            announcement_id,
+            AnnouncementUpdate(content="Updated title-less announcement"),
+            user("teacher@example.edu"),
+        )
+    )
+    assert updated["title"] is None
+    assert updated["content"] == "Updated title-less announcement"
+
+    updated = asyncio.run(
+        AnnouncementService.update_announcement(
+            announcement_id,
+            AnnouncementUpdate(title=None),
+            user("teacher@example.edu"),
+        )
+    )
+    assert updated["title"] is None
+
+    asyncio.run(
+        AnnouncementService.delete_announcement(
+            announcement_id,
+            user("teacher@example.edu"),
+        )
+    )
+    assert announcement_id not in InMemoryStore.announcements
+
+
+def test_a13_optional_title_migration_and_ddl_are_consistent():
+    migration = Path("app/db/migrations/040_optional_announcement_titles.sql").read_text()
+    ddl = Path("app/db/ClassOverflow_db_DDL.txt").read_text()
+
+    assert "ALTER TABLE public.announcements" in migration
+    assert "ALTER COLUMN title DROP NOT NULL" in migration
+    assert "title VARCHAR(200)," in ddl

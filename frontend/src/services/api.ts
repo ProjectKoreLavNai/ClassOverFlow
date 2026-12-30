@@ -380,7 +380,7 @@ export interface BackendAnnouncement {
   material_title?: string | null;
   material_files?: BackendMaterialFile[];
   attachments?: BackendAnnouncementAttachment[];
-  title: string;
+  title: string | null;
   content: string;
   author_email?: string;
   author_name?: string;
@@ -1848,7 +1848,7 @@ class ApiClient {
 
   public async createAnnouncement(
     courseId: number,
-    payload: { title: string; content: string }
+    payload: { title?: string | null; content: string }
   ): Promise<BackendAnnouncement> {
     const res = await this.request<{ data: BackendAnnouncement }>(`/api/v1/courses/${courseId}/announcements`, {
       method: 'POST',
@@ -1859,7 +1859,7 @@ class ApiClient {
 
   public async updateAnnouncement(
     announcementId: number,
-    payload: { title: string; content: string }
+    payload: { title?: string | null; content?: string }
   ): Promise<BackendAnnouncement> {
     const res = await this.request<{ data: BackendAnnouncement }>(`/api/v1/announcements/${announcementId}`, {
       method: 'PATCH',

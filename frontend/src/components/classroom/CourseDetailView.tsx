@@ -500,7 +500,7 @@ export const CourseDetailView: React.FC<Props> = ({
 
   const handleAnnouncementUpdated = useCallback((updated: {
     announcement_id: number;
-    title: string;
+    title?: string | null;
     content: string;
     attachments?: BackendAnnouncementAttachment[];
   }) => {
@@ -604,7 +604,7 @@ export const CourseDetailView: React.FC<Props> = ({
     try {
       if (announcementId === null) {
         const created = await api.createAnnouncement(course.courseId, {
-          title: postTitle.trim() || 'Course Stream Memo',
+          title: postTitle.trim() || undefined,
           content: postContent.trim(),
         });
         announcementId = created.announcement_id;
@@ -616,7 +616,7 @@ export const CourseDetailView: React.FC<Props> = ({
         const attachments = await api.uploadAnnouncementAttachments(announcementId, postFiles, setUploadProgress);
         handleAnnouncementUpdated({
           announcement_id: announcementId,
-          title: postTitle.trim() || 'Course Stream Memo',
+          title: postTitle.trim() || undefined,
           content: postContent.trim(),
           attachments,
         });
@@ -1070,7 +1070,6 @@ export const CourseDetailView: React.FC<Props> = ({
                           value={postTitle}
                           onChange={(e) => setPostTitle(e.target.value)}
                           placeholder="e.g. Lab moved to Room 402…"
-                          required
                         />
                       </label>
 

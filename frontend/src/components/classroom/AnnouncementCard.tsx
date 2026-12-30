@@ -23,7 +23,7 @@ interface Props {
   canComment: boolean;
   onAnnouncementUpdated: (updated: {
     announcement_id: number;
-    title: string;
+    title?: string | null;
     content: string;
     attachments?: BackendAnnouncementAttachment[];
   }) => void;
@@ -48,7 +48,7 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
   const announcementId = Number(item.id);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
   const [isEditingAnnouncement, setIsEditingAnnouncement] = useState(false);
-  const [editTitle, setEditTitle] = useState(item.title);
+  const [editTitle, setEditTitle] = useState(item.title ?? '');
   const [editContent, setEditContent] = useState(item.content);
   const [editFiles, setEditFiles] = useState<File[]>([]);
   const [announcementActionError, setAnnouncementActionError] = useState<string | null>(null);
@@ -90,7 +90,7 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
     setAnnouncementActionError(null);
     try {
       const updated = await api.updateAnnouncement(announcementId, {
-        title: editTitle.trim(),
+        title: editTitle.trim() || null,
         content: editContent.trim(),
       });
       const newAttachments = editFiles.length > 0
@@ -261,7 +261,7 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
           type="button"
           className="announcement-preview-main"
           aria-haspopup="dialog"
-          aria-label={`Open ${item.materialId != null ? 'material' : 'announcement'}: ${item.title}`}
+          aria-label={`Open ${item.materialId != null ? 'material' : 'announcement'}${item.title?.trim() ? `: ${item.title.trim()}` : ''}`}
           onClick={() => setIsDetailOpen(true)}
         >
           <span className={`announcement-preview-mark ${item.materialId != null ? 'is-material' : ''}`} aria-hidden="true">
@@ -279,7 +279,7 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
                 ? 'Posted a new material'
                 : item.authorRole === 'Class Representative (CR)'
                   ? 'CR notice'
-                  : 'Posted an announcement'}: {item.title}
+                  : 'Posted an announcement'}{item.title?.trim() ? `: ${item.title.trim()}` : ''}
             </strong>
             <span className="announcement-preview-excerpt">{item.content}</span>
           </span>
@@ -298,7 +298,7 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
             className="modal announcement-detail-modal"
             role="dialog"
             aria-modal="true"
-            aria-label={`Details for ${item.title}`}
+            aria-label={`Details for ${item.title?.trim() || 'announcement'}`}
             onClick={(event) => event.stopPropagation()}
             onKeyDown={(event) => {
               if (event.key === 'Escape') setIsDetailOpen(false);
@@ -325,12 +325,12 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
               className="btn btn-ghost btn-sm"
               onClick={() => {
                 setAnnouncementActionError(null);
-                setEditTitle(item.title);
+                setEditTitle(item.title ?? '');
                 setEditContent(item.content);
                 setEditFiles([]);
                 setIsEditingAnnouncement(true);
               }}
-              aria-label={`Edit announcement: ${item.title}`}
+              aria-label={`Edit announcement${item.title?.trim() ? `: ${item.title.trim()}` : ''}`}
               disabled={announcementBusy}
             >
               <Pencil size={13} aria-hidden="true" />
@@ -341,7 +341,7 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
               action="delete this announcement"
               consequence="All its comments are deleted too."
               onConfirm={() => void handleDeleteAnnouncement()}
-              aria-label={`Delete announcement: ${item.title}`}
+              aria-label={`Delete announcement${item.title?.trim() ? `: ${item.title.trim()}` : ''}`}
               disabled={announcementBusy}
             >
               <Trash2 size={13} aria-hidden="true" />
@@ -359,7 +359,6 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
               className="input"
               value={editTitle}
               onChange={(event) => setEditTitle(event.target.value)}
-              required
             />
           </label>
           <label className="field" style={{ marginTop: '10px' }}>
@@ -404,7 +403,7 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
             <button
               type="submit"
               className="btn btn-primary btn-sm"
-              disabled={announcementBusy || !editTitle.trim() || !editContent.trim()}
+              disabled={announcementBusy || !editContent.trim()}
             >
               {announcementBusy ? 'Saving…' : 'Save announcement'}
             </button>
@@ -412,7 +411,9 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
         </form>
       ) : (
         <>
-          <h3 className="post-title" id={`announcement-detail-${item.id}`}>{item.title}</h3>
+          {item.title?.trim() && (
+            <h3 className="post-title" id={`announcement-detail-${item.id}`}>{item.title.trim()}</h3>
+          )}
           <p className="post-body">{item.content}</p>
           {item.materialId != null && item.materialFiles && item.materialFiles.length > 0 && (
             <ul className="file-rows material-announcement-files">
@@ -492,7 +493,7 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
 
       {preview && <FilePreview {...preview} onClose={() => setPreview(null)} />}
 
-      <section aria-label={`Comments on ${item.title}`} className="post-comments">
+      <section aria-label={`Comments on ${item.title?.trim() || 'announcement'}`} className="post-comments">
         {comments.length > 0 && (
           <>
             <div className="post-comments-head">
@@ -625,7 +626,7 @@ export const AnnouncementCard: React.FC<Props> = React.memo(({
               onChange={(event) => setCommentDraft(event.target.value)}
               maxLength={5000}
               placeholder="Add class comment…"
-              aria-label={`Add a comment to ${item.title}`}
+              aria-label={`Add a comment to ${item.title?.trim() || 'announcement'}`}
               required
             />
             <button

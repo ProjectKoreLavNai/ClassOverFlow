@@ -22,7 +22,7 @@ export interface CourseAnnouncement {
   authorEmail?: string;
   authorRole: string;
   authorAvatar: string;
-  title: string;
+  title?: string | null;
   content: string;
   materialId?: number | null;
   materialTitle?: string | null;

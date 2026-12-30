@@ -71,7 +71,7 @@ class AnnouncementRepository:
     def _serialize(row) -> dict:
         return dict(row)
 
-    async def create(self, *, course_id: int, author_id: int, title: str, content: str) -> dict:
+    async def create(self, *, course_id: int, author_id: int, title: str | None, content: str) -> dict:
         result = await self.session.execute(
             text(
                 "INSERT INTO public.announcements (course_id, posted_by, title, content) "

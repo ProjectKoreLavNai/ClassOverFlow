@@ -280,7 +280,7 @@ class AnnouncementService:
                 course_name=course_name,
                 event_type="ANNOUNCEMENT",
                 reference_id=announcement.get("announcement_id"),
-                title=announcement["title"],
+                title=announcement.get("title") or "New announcement",
                 content=announcement["content"],
                 author_name=announcement.get("author_name") or author.get("email", "Instructor"),
                 triggered_by_user=author.get("user_id"),
