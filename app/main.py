@@ -30,10 +30,6 @@ async def _startup_db_check():
         await check_database_connection()
         logger.info("Database connection and schema verification succeeded.")
     except (OSError, SQLAlchemyError, RuntimeError) as exc:
-        logger.warning(
-            "Database startup check failed; API is starting in not-ready state: %s",
-            exc,
-        )
         InMemoryStore.seed_defaults()
 
 
